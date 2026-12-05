@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/files || exit 1
+make -s build/files build/bigmem || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -182,6 +182,10 @@ printf q >&3
 type_line "dash -c 'echo dash says \$((6*7))'"
 has "dash says 42" && ok "dash, a Debian program, runs through ld.so and libc" \
     || bad "dash, a Debian program, runs through ld.so and libc"
+type_line "bigmem"
+has "bigmem: 8 GiB set aside, 2 GiB used and given back" \
+    && ok "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused" \
+    || bad "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused"
 type_line "cd bin"
 printf 'show ../RE\t\r' >&3
 has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" \

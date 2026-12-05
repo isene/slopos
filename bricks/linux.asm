@@ -2,17 +2,19 @@
 ; shell); `make desk` runs the CHasm desktop: frame (the display server), tile (the
 ; window manager), its status bar and glass (the terminal), with bare inside glass.
 ;
-; Each program has its own low addresses, from 0x400000 up to 1 GiB, made of 2 MiB
-; pieces of memory, and its own page directory. A program runs until it waits (for a
+; Each program has its own low addresses, from 0x400000 up to 64 GiB, and its own page
+; tables. A 2 MiB piece of memory comes the first time the program touches that part,
+; so a program may set aside far more room than it uses. A program runs until it waits (for a
 ; key, a byte from another program, a child, some time); then the next one runs. Its
 ; system calls land here, on its own stack. The files are built in and can only be
 ; read; writes to a file go nowhere. Programs talk through pipes, sockets and
 ; terminals made here, and frame draws through a screen device that copies each
 ; finished picture to the real screen.
 LX_VIRT  equ 0x400000           ; where a program starts
-LX_STK   equ 0x3FE00000         ; its stack: the last 2 MiB below 1 GiB
-LX_TOP   equ 0x40000000
-LX_PROCS equ 32                 ; programs at once
+LX_GIB   equ 64                 ; a program's room, in GiB
+LX_TOP   equ LX_GIB << 30
+LX_STK   equ LX_TOP - 0x200000  ; its stack: the last 2 MiB
+LX_PROCS equ 128                ; programs and threads at once
 LX_FDS   equ 32                 ; open files per program
 LX_FILES equ 256                ; open files in all
 LX_CHANS equ 32                 ; byte channels (pipes, sockets, terminals), 64 KiB each
@@ -36,7 +38,7 @@ P_PID    equ 4
 P_PPID   equ 8
 P_STATUS equ 12                 ; how it ended, for wait4
 P_RSP    equ 16                 ; its stack pointer while it waits
-P_PD     equ 24                 ; its page directory
+P_PD     equ 24                 ; its table of page directories, one per GiB
 P_BRK    equ 32                 ; mmap hands out memory from here up
 P_WAKE   equ 40                 ; when to wake it (ms since boot), 0 for no limit
 P_FLAGS  equ 48                 ; dd: 1 = it ignores SIGCHLD, 2 = a SIGCHLD waits
@@ -291,14 +293,22 @@ lx_start:
         mov rcx, PHYS
         add rax, rcx
         mov [lx_rings], rax
-        lea rdi, [lx_procs]     ; each program slot has its page directory
-        lea rsi, [lx_pds]
+        lea rdi, [lx_procs]     ; each program slot has its table of page directories;
+        lea rsi, [lx_pds]       ; past its room it sees what the base sees
         mov ecx, LX_PROCS
 .pd:    mov [rdi + P_PD], rsi
+        mov edx, LX_GIB
+.pdi:   mov rax, [pdpt_low + rdx * 8]
+        mov [rsi + rdx * 8], rax
+        inc edx
+        cmp edx, 512
+        jb .pdi
         add rdi, P_SIZE
         add rsi, 4096
         dec ecx
         jnz .pd
+        lea rax, [lx_pf]        ; a page fault in a program's room brings memory
+        mov [pf_hook], rax
         fninit                  ; the SSE registers a new program starts with
         mov dword [lx_mx], 0x1F80
         ldmxcsr [lx_mx]
@@ -515,7 +525,7 @@ lx_use: mov rax, [rdi + P_PD]
         sub rax, rcx
         add rax, [img_phys]
         or rax, 3
-        mov [pdpt_low], rax
+        mov [pml4], rax
         mov rax, cr3
         mov cr3, rax
         ret
@@ -854,34 +864,173 @@ lx_chunk:
         pop rdi
         ret
 
-; lx_grow: rdi = an address. The current program gets memory up to it. rax = 0 if
-; there is not enough.
-lx_grow:
-        push rbx
-        push r12
-        push r13
-        mov rbx, [lx_cur]
-        mov rbx, [rbx + P_PD]
-        lea r13, [rdi - 1]
-        shr r13, 21             ; the last slot it needs
-        mov r12d, LX_VIRT >> 21
-.s:     cmp r12, r13
-        ja .ok
-        cmp qword [rbx + r12 * 8], 0
-        jne .n
+; lx_slot: rdi = an address in the current program's room. rax = where the page entry
+; of its 2 MiB piece is, or 0 if that GiB has no page directory. Changes rax rcx.
+lx_slot:
+        mov rax, [lx_cur]
+        mov rax, [rax + P_PD]
+        mov rcx, rdi
+        shr rcx, 30
+        mov rax, [rax + rcx * 8]
+        test rax, rax
+        jz .r
+        and rax, -4096
+        mov rcx, PHYS
+        add rax, rcx
+        mov rcx, rdi
+        shr rcx, 21
+        and ecx, 511
+        lea rax, [rax + rcx * 8]
+.r:     ret
+
+; lx_map: rdi = an address in the current program's room. Give its 2 MiB piece memory
+; if it has none. rax = 0 if the machine has no memory left. Changes rax rcx rdx.
+lx_map:
+        mov rdx, [lx_cur]
+        mov rdx, [rdx + P_PD]
+        mov rcx, rdi
+        shr rcx, 30
+        cmp qword [rdx + rcx * 8], 0
+        jne .pd
+        call lx_pdpage          ; a page directory for this GiB
+        test rax, rax
+        jz .r
+        or rax, 3
+        mov [rdx + rcx * 8], rax
+.pd:    call lx_slot
+        cmp qword [rax], 0
+        jne .ok
+        mov rdx, rax
         call lx_chunk
         test rax, rax
-        jz .no
+        jz .r
         or rax, 0x83            ; present, writable, 2 MiB
-        mov [rbx + r12 * 8], rax
-.n:     inc r12
-        jmp .s
-.ok:    mov rax, cr3
-        mov cr3, rax
-        mov eax, 1
-.no:    pop r13
-        pop r12
-        pop rbx
+        mov [rdx], rax
+.ok:    mov eax, 1
+.r:     ret
+
+; lx_pdpage: rax = a zeroed 4 KiB page for a page directory (its physical address), or
+; 0. They come 512 at a time from a 2 MiB piece; lx_wipe hands them back. Changes rax.
+lx_pdpage:
+        push rdx
+        mov rax, [lx_pdfree]
+        test rax, rax
+        jnz .pop
+        call lx_chunk
+        test rax, rax
+        jz .r
+        mov rdx, PHYS
+        add rax, rdx
+        push rcx
+        push rax
+        mov ecx, 511            ; keep the first, put the rest on the list
+.l:     add rax, 4096
+        mov rdx, [lx_pdfree]
+        mov [rax], rdx
+        mov [lx_pdfree], rax
+        dec ecx
+        jnz .l
+        pop rax
+        pop rcx
+        jmp .ph
+.pop:   mov rdx, [rax]
+        mov [lx_pdfree], rdx
+        mov qword [rax], 0
+.ph:    mov rdx, PHYS
+        sub rax, rdx
+.r:     pop rdx
+        ret
+
+; lx_pf: the base's page-fault hook. A program touched room it set aside (below its
+; break, or its stack) that has no memory yet: that 2 MiB piece gets memory and the
+; program goes on. Any other fault goes on to the base, which ends the program.
+lx_pf:  push rax
+        push rcx
+        push rdx
+        push rdi
+        cmp qword [lx_cur], 0
+        je .no
+        test byte [rsp + 40], 1 ; the error code: 1 = the page was there
+        jnz .no
+        mov rdi, cr2
+        cmp rdi, LX_VIRT
+        jb .no
+        mov rax, LX_STK
+        cmp rdi, rax
+        jae .stk
+        call lx_owner           ; it changes rax rcx rdx
+        cmp rdi, [rcx + P_BRK]
+        jb .map
+        jmp .no
+.stk:   mov rax, LX_TOP
+        cmp rdi, rax
+        jae .no
+.map:   cld                     ; the program may have had it set; iretq gives it back
+        call lx_map
+        test rax, rax
+        jz .no
+        pop rdi
+        pop rdx
+        pop rcx
+        pop rax
+        add rsp, 16             ; the fault number and error code
+        iretq
+.no:    pop rdi
+        pop rdx
+        pop rcx
+        pop rax
+        jmp fault.go
+
+; lx_clear: rdi = an address, rsi = a length, both in whole pages. Zero the parts that
+; have memory; the rest is zero when first touched. Changes rax rcx rdx r11.
+lx_clear:
+        push rdi
+        lea r11, [rdi + rsi]
+.c:     cmp rdi, r11
+        jae .r
+        mov rdx, rdi
+        or rdx, 0x1FFFFF
+        inc rdx                 ; the end of this 2 MiB piece
+        cmp rdx, r11
+        cmova rdx, r11
+        call lx_slot
+        test rax, rax
+        jz .n
+        cmp qword [rax], 0
+        je .n
+        mov rcx, rdx
+        sub rcx, rdi
+        xor eax, eax
+        rep stosb
+.n:     mov rdi, rdx
+        jmp .c
+.r:     pop rdi
+        ret
+
+; lx_drop: rdi = an address, rsi = a length. The 2 MiB pieces wholly inside go back to
+; the machine. Changes rax rcx rdx r11.
+lx_drop:
+        push rdi
+        lea r11, [rdi + rsi]
+        add rdi, 0x1FFFFF
+        and rdi, -0x200000      ; the first whole piece
+.d:     lea rdx, [rdi + 0x200000]
+        cmp rdx, r11
+        ja .r
+        call lx_slot
+        test rax, rax
+        jz .n
+        mov rcx, [rax]
+        test rcx, rcx
+        jz .n
+        mov qword [rax], 0
+        invlpg [rdi]
+        shr rcx, 21
+        and ecx, 0x7FFFFFF
+        bts [lx_free], rcx
+.n:     mov rdi, rdx
+        jmp .d
+.r:     pop rdi
         ret
 
 ; lx_wipe: rdi = a program. Hand all its memory back.
@@ -901,17 +1050,31 @@ lx_wipe:
         cmp rax, rcx
         jb .o
         lea r8, [lx_free]
-        xor ecx, ecx
-.s:     mov rax, [rsi + rcx * 8]
+        xor ecx, ecx            ; each GiB's page directory
+.g:     mov r9, [rsi + rcx * 8]
+        test r9, r9
+        jz .gn
+        mov qword [rsi + rcx * 8], 0
+        and r9, -4096
+        mov rax, PHYS
+        add r9, rax
+        xor edx, edx
+.s:     mov rax, [r9 + rdx * 8]
         test rax, rax
         jz .n
-        mov qword [rsi + rcx * 8], 0
+        mov qword [r9 + rdx * 8], 0
         shr rax, 21
         and eax, 0x7FFFFFF
         bts [r8], rax
-.n:     inc ecx
-        cmp ecx, 512
+.n:     inc edx
+        cmp edx, 512
         jb .s
+        mov rax, [lx_pdfree]    ; the page directory goes back on the list
+        mov [r9], rax
+        mov [lx_pdfree], r9
+.gn:    inc ecx
+        cmp ecx, LX_GIB
+        jb .g
         mov rax, cr3
         mov cr3, rax
         mov qword [rdi + P_BRK], 0
@@ -981,22 +1144,15 @@ lx_mfixed:
         cmp rdi, LX_VIRT
         jb lx_einval
         lea r11, [rdi + rsi]    ; r11 = the end
-        cmp r11, LX_STK
+        mov rax, LX_STK
+        cmp r11, rax
         ja lx_einval
-        push rdi
-        mov rdi, r11
-        call lx_grow            ; it changes only rax
-        pop rdi
-        test rax, rax
-        jz .nomem
         push rdi
         call lx_owner           ; it changes rax rcx rdx
         cmp [rcx + P_BRK], r11
         jae .in
         mov [rcx + P_BRK], r11  ; later mmaps go past it
-.in:    mov rcx, rsi
-        xor eax, eax
-        rep stosb               ; zeroed, as mmap gives it
+.in:    call lx_clear           ; zeroed, as mmap gives it
         test r10d, 0x20         ; MAP_ANONYMOUS: done
         jnz .r
         mov edi, r8d
@@ -1020,47 +1176,42 @@ lx_mfixed:
         ret
 .bad:   pop rax
         jmp lx_ebadf
-.nomem: mov rax, -12            ; ENOMEM
-        ret
 
-; lx_take: rsi = whole pages. rax = fresh zeroed memory for the current program.
+; lx_take: rsi = whole pages. rax = fresh zeroed room for the current program; memory
+; comes as it is touched.
 lx_take:
         call lx_owner           ; threads share one break
         mov rax, [rcx + P_BRK]
         lea rdi, [rax + rsi]
-        cmp rdi, LX_STK
+        mov rdx, LX_STK
+        cmp rdi, rdx
         ja .no
-        push rcx
-        push rax
-        push rdi
-        call lx_grow
-        pop rdi
-        pop rdx
-        pop rcx
-        test rax, rax
-        jz .no
         mov [rcx + P_BRK], rdi
-        mov rax, rdx
         ret
 .no:    mov rax, -12            ; ENOMEM
         ret
 
-lx_munmap:                      ; munmap(addr, n): only the last piece handed out comes back
-        lea rsi, [rsi + 0xFFF]
+lx_munmap:                      ; munmap(addr, n): whole 2 MiB pieces go back to the
+        lea rsi, [rsi + 0xFFF]  ; machine, and the last room handed out comes back to mmap
         and rsi, -0x1000
-        call lx_owner
+        cmp rdi, LX_VIRT
+        jb lx_zero
         lea rax, [rdi + rsi]
-        cmp rax, [rcx + P_BRK]
-        jne lx_zero
+        mov rdx, LX_STK
+        cmp rax, rdx
+        ja lx_zero
         cmp rsp, rdi            ; a thread taking away its own stack as it ends: keep it
         jb .give
         cmp rsp, rax
         jb lx_zero
-.give:  mov [rcx + P_BRK], rdi
-        mov rcx, rsi            ; zeroed again, as the next mmap expects it
-        xor eax, eax
-        rep stosb
-        ret
+.give:  call lx_drop
+        call lx_owner
+        lea rax, [rdi + rsi]
+        cmp rax, [rcx + P_BRK]
+        jne lx_zero
+        mov [rcx + P_BRK], rdi
+        call lx_clear           ; zeroed again, as the next mmap expects it
+        jmp lx_zero
 
 ; ---- Programs ----
 
@@ -1085,7 +1236,7 @@ lx_newproc:
         rep stosq
         pop rdi
         mov [rdx + P_PD], rdi
-        mov ecx, 512
+        mov ecx, LX_GIB         ; no page directories yet; past them, the base's
         rep stosq
         inc dword [lx_nextpid]
         mov eax, [lx_nextpid]
@@ -1465,8 +1616,22 @@ lx_copy:
         mov r12, [lx_cur]
         mov r8, [r12 + P_PD]
         mov r9, [rbx + P_PD]
-        xor r13d, r13d
-.s:     mov rsi, [r8 + r13 * 8]
+        xor r13d, r13d          ; each GiB that has a page directory
+.g:     mov r10, [r8 + r13 * 8]
+        test r10, r10
+        jz .gn
+        call lx_pdpage
+        test rax, rax
+        jz .nomem
+        mov r11, rax
+        or rax, 3
+        mov [r9 + r13 * 8], rax
+        mov rax, PHYS
+        add r11, rax
+        and r10, -4096
+        add r10, rax
+        xor edx, edx            ; each 2 MiB piece with memory: a copy
+.s:     mov rsi, [r10 + rdx * 8]
         test rsi, rsi
         jz .sn
         call lx_chunk
@@ -1474,16 +1639,19 @@ lx_copy:
         jz .nomem
         mov rdi, rax
         or rax, 0x83
-        mov [r9 + r13 * 8], rax
+        mov [r11 + rdx * 8], rax
         and rsi, -0x200000
         mov rcx, PHYS
         add rsi, rcx
         add rdi, rcx
         mov ecx, 0x200000 / 8
         rep movsq
-.sn:    inc r13d
-        cmp r13d, 512
+.sn:    inc edx
+        cmp edx, 512
         jb .s
+.gn:    inc r13d
+        cmp r13d, LX_GIB
+        jb .g
         call lx_owner
         mov rax, [rcx + P_BRK]
         mov [rbx + P_BRK], rax
@@ -1783,7 +1951,8 @@ lx_check:
         cmp r9, LX_VIRT
         jb .no
         add r9, [r8 + 40]
-        cmp r9, LX_STK
+        mov r11, LX_STK
+        cmp r9, r11
         ja .no
 .next:  movzx r9d, word [rax + 54]
         add r8, r9
@@ -1904,23 +2073,9 @@ lx_load:
         mov r10, r9
         call lx_span
         pop rbx
-.end:   push r9
-        mov rdi, r9
-        call lx_grow            ; memory for them
-        pop r9
-        test rax, rax
-        jz .no
-        call lx_chunk           ; and for the stack
-        test rax, rax
-        jz .no
-        or rax, 0x83
-        mov rcx, [lx_cur]
-        mov rdx, [rcx + P_PD]
-        mov [rdx + 511 * 8], rax
-        mov rax, cr3
-        mov cr3, rax
-        add r9, 0xFFF
+.end:   add r9, 0xFFF           ; memory for it and its stack comes as it is touched
         and r9, -0x1000
+        mov rcx, [lx_cur]
         mov [rcx + P_BRK], r9   ; mmap starts past the program
         mov r10, r14            ; copy each loadable piece into place
         call lx_place
@@ -1934,7 +2089,7 @@ lx_load:
 .stack: lea rsi, [lx_args + 8]  ; the strings go at the top of the stack
         mov rcx, [lx_args_end]
         sub rcx, rsi
-        mov edx, LX_TOP
+        mov rdx, LX_TOP
         sub rdx, rcx
         and rdx, -16
         mov rdi, rdx
@@ -4810,6 +4965,9 @@ lx_bare:
         LXF EXE, "/bin/glassconf", "programs/glassconf"
         LXF EXE, "/bin/tileconf", "programs/tileconf"
         LXF EXE, "/bin/stripconf", "programs/stripconf"
+%ifdef BARE
+        LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)
+%endif
 %ifdef DESK
         LXF EXE, "/bin/frame", "programs/frame"
         LXF EXE, "/bin/tile", "programs/tile"
@@ -4874,6 +5032,7 @@ lx_fsnow:       resq 1          ; the FS base loaded now
 lx_seed:        resq 1          ; getrandom's state
 lx_args_end:    resq 1
 lx_ib:          resq 1          ; where lx_load put a program's loader
+lx_pdfree:      resq 1          ; free page-directory pages, a list through their first word
 lx_nextpid:     resd 1
 lx_kb_head:     resd 1
 lx_kb_tail:     resd 1
@@ -4893,7 +5052,7 @@ lx_pbuf:        resb 256        ; a whole path, made by lx_find
 lx_nbuf:        resb 112        ; a socket name
 lx_line:        resb 128        ; a message being put together
         alignb 4096
-lx_pds:         resb LX_PROCS * 4096    ; each program's page directory
+lx_pds:         resb LX_PROCS * 4096    ; each program's table of page directories
 lx_args:        resb LX_ARGS    ; dd words, dd settings, then the strings
                 resb 8192       ; a stack for execve and endings, off the program's own
 lx_kstack_top:

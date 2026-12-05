@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.12 (2026-12-05)
+
+- A program has 64 GiB of addresses in place of 1 GiB, and memory comes
+  2 MiB at a time the first time it touches a part (a page fault brings
+  it). WebKit sets aside 8 GiB at start; that now works on a 256 MiB
+  machine. `munmap` hands whole 2 MiB pieces back.
+- 128 programs and threads at once, up from 32.
+- The base has a page-fault hook a brick can fill (`pf_hook`).
+- `test/bigmem.asm`, in the bare image as `bigmem`, checks both.
+
 ## 0.0.11 (2026-12-05)
 
 - GTK4 runs: zenity, with 129 shared libraries, shows its dialog on the

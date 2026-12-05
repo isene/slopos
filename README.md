@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.11-blue)
+![Version](https://img.shields.io/badge/version-0.0.12-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -148,10 +148,12 @@ file; `q` brings bare back.
 
 ![show on SlopOS](img/show.png)
 
-Each program gets its own memory: its own first GiB of addresses, made
-of 2 MiB pieces. `fork` copies the pieces, `execve` replaces them, and
-when a program waits (for a key, a byte from another program, a child)
-the next one runs.
+Each program gets its own 64 GiB of addresses. A 2 MiB piece of memory
+comes the first time the program touches that part, so a program may set
+aside more room than the machine has; WebKit sets aside 8 GiB as it
+starts. `munmap` gives whole pieces back, `fork` copies the pieces a
+program has, `execve` replaces them, and when a program waits (for a
+key, a byte from another program, a child) the next one runs.
 
 ## Running the CHasm desktop
 
@@ -247,7 +249,8 @@ memory map, then calls ExitBootServices.
 
 It builds its own page tables: the first 512 GiB of memory stay where they
 are, and SlopOS itself appears at `0xFFFFFFFF80000000`. From there on, all
-code uses plain fixed addresses.
+code uses plain fixed addresses. While a program runs, the first 64 GiB
+are its own.
 
 Then it points the CPU's interrupt table at its own entry points, moves the
 hardware interrupts to vectors 32 to 47, and sends `START`.

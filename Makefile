@@ -35,7 +35,11 @@ build/files: files.list tools/mkfiles
 	tools/mkfiles files.list build/files.asm
 	nasm -f bin build/files.asm -o $@
 
-slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/bare programs/show README.md
+build/bigmem: test/bigmem.asm
+	mkdir -p build
+	nasm -f elf64 test/bigmem.asm -o build/bigmem.o && ld build/bigmem.o -o $@
+
+slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/bare programs/show README.md build/bigmem
 	nasm -f bin -dBARE slopos.asm -o $@
 
 bare: ESP = build/bare

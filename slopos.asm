@@ -310,8 +310,13 @@ irq_on: mov ecx, edi
 
 ; power: reboot (edi = 0) or switch off (edi = 2), through UEFI's runtime services.
 power:  cli
-        lea rax, [pd_low]       ; the first GiB as UEFI left it, for its code there
-        lea rcx, [image]
+        lea rcx, [image]        ; the low addresses as UEFI left them, for its code there
+        lea rax, [pdpt_low]
+        sub rax, rcx
+        add rax, [img_phys]
+        or rax, 3
+        mov [pml4], rax
+        lea rax, [pd_low]
         sub rax, rcx
         add rax, [img_phys]
         or rax, 3
@@ -429,7 +434,12 @@ irq:    push rax
 
 ; A CPU fault. In a brick: unplug it, report it, go on. In the base: stop.
 ; A brick that set catchers[its number] handles its own faults there instead.
-fault:  mov eax, [current]      ; stack: fault number, error code, address
+fault:  cmp qword [rsp], 14     ; a page fault: a brick may give the page and go on
+        jne .go
+        cmp qword [pf_hook], 0
+        je .go
+        jmp [pf_hook]
+.go:    mov eax, [current]      ; stack: fault number, error code, address
         test eax, eax
         js .base
         mov rcx, [catchers + rax * 8]
@@ -604,6 +614,8 @@ current:        resd 1          ; the brick running now, -1 for the base
 unplugged:      resb NBRICKS    ; 1 for a brick that broke
         alignb 8
 catchers:       resq NBRICKS    ; where a brick catches its own faults, 0 for none
+pf_hook:        resq 1          ; a brick that gives memory on a page fault (it goes on
+                                ; to fault.go when the fault is not its own), 0 for none
 img_phys:       resq 1          ; the physical address of image
 tss:            resb 104
         alignb 4096
