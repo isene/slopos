@@ -1,0 +1,5 @@
+# What SlopOS reads from its boot disk as \files, copied from the Linux that builds it
+# (paths as on Debian and Ubuntu), with the shared libraries each program needs.
+/bin/dash
+/usr/bin/xmessage
+/usr/bin/xev

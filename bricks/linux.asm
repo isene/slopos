@@ -235,6 +235,22 @@ lx_start:
 .fl:    lea rax, [lx_ram]
         sub rax, rdx
         mov [rdx], rax
+        mov rdx, PHYS           ; a folder the image has too is taken out, so a
+        add rdx, [files_at]     ; listing shows it once
+.fd:    lea rax, [lx_ram]
+        cmp rdx, rax
+        je .nof
+        cmp dword [rdx + 16], DIR
+        jne .fn
+        push rdx
+        lea rdi, [rdx + 24]
+        call lx_find
+        pop rdx
+        cmp rax, rdx
+        je .fn
+        mov byte [rdx + 24], 0
+.fn:    add rdx, [rdx]
+        jmp .fd
 .nof:   mov eax, [current]      ; a program that breaks is ended, not the brick
         lea rcx, [lx_caught]
         mov [catchers + rax * 8], rcx

@@ -30,12 +30,10 @@ run: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd
 window: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd
 	$(QEMU) -serial stdio
 
-build/host/dash:
-	mkdir -p build/host
-	cp /bin/dash /lib/x86_64-linux-gnu/libc.so.6 /lib64/ld-linux-x86-64.so.2 build/host/
-
-build/files: files.asm build/host/dash
-	nasm -f bin files.asm -o $@
+build/files: files.list tools/mkfiles
+	mkdir -p build
+	tools/mkfiles files.list build/files.asm
+	nasm -f bin build/files.asm -o $@
 
 slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/bare programs/show README.md
 	nasm -f bin -dBARE slopos.asm -o $@

@@ -151,7 +151,9 @@ has "pointer v0." && ok "pointer, the Fe2O3 file manager, starts its threads and
 top=$(ink "$T/i.ppm" 000000 13)
 [ "$top" -gt 200 ] && ok "a UTF-8 character takes one cell, so pointer's top line stays ($top pixels)" \
     || bad "a UTF-8 character takes one cell, so pointer's top line stays ($top pixels)"
+n=$(lines | grep -oF '[?1049l' | wc -l)
 printf q >&3
+for _ in $(seq 100); do [ "$(lines | grep -oF '[?1049l' | wc -l)" -gt "$n" ] && break; sleep 0.1; done
 type_line bareconf
 has "W:save" && ok "bareconf opens" || bad "bareconf opens"
 printf q >&3
@@ -225,5 +227,12 @@ sleep 4
 bar=$(ink "$T/k.ppm" 262626 -30)
 [ "$bar" -gt 5000 ] && ok "tock, the Fe2O3 calendar, makes its files and draws ($bar pixels of its bar)" \
     || bad "tock, the Fe2O3 calendar, makes its files and draws ($bar pixels of its bar)"
+keys q
+sleep 1
+keys slash u s r slash b i n slash x m e s s a g e spc h i ret
+sleep 4
+win=$(ink "$T/l.ppm" ffffff 20)
+[ "$win" -gt 500 ] && ok "xmessage, a Debian X11 program, opens its window ($win pixels)" \
+    || bad "xmessage, a Debian X11 program, opens its window ($win pixels)"
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; tail -c 800 "$T/serial"; }
 exit $fails

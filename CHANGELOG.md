@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.10 (2026-12-05)
+
+- xmessage, a Debian X11 program, opens its window on the desktop. It
+  is blank: frame has no X11 core fonts.
+- `files.list` names what goes in `\files`, and `tools/mkfiles` copies
+  each program with the shared libraries `ldd` lists for it. It replaces
+  `files.asm`.
+- A folder that is both in the image and in `\files` is listed once.
+
 ## 0.0.9 (2026-12-05)
 
 - SlopOS reads `\files` from its boot disk at start, while UEFI still

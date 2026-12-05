@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.9-blue)
+![Version](https://img.shields.io/badge/version-0.0.10-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -205,15 +205,23 @@ Most Linux programs are not one file: they load shared libraries as they
 start. dash, the shell Debian uses for scripts, runs on SlopOS this way.
 Type `dash -c 'echo $((6*7))'` in bare.
 
-The build copies three files from the Linux it runs on (paths as on
-Debian and Ubuntu) into `build/host`: `/bin/dash`, the C library
-`libc.so.6`, and `ld-linux-x86-64.so.2`, the loader that puts shared
-libraries in place. They are not in this repo. `files.asm` packs them
-into `build/files`, and `make bare` and `make desk` put that file beside
+`files.list` names the programs to bring along, and `tools/mkfiles`
+copies them from the Linux that builds SlopOS (paths as on Debian and
+Ubuntu), with each shared library `ldd` says a program needs: for dash,
+the C library `libc.so.6` and `ld-linux-x86-64.so.2`, the loader that
+puts shared libraries in place. They are not in this repo. They go into
+`build/files`, and `make bare` and `make desk` put that file beside
 SlopOS on the boot disk as `\files`. SlopOS reads it while UEFI still
-runs, so a program too big for the image can live there. The brick loads dash and
-the loader side by side and starts the loader, as Linux does. The loader
-opens libc, puts its pieces in place with `mmap`, and starts dash.
+runs, so a program too big for the image can live there.
+
+The brick loads dash and the loader side by side and starts the loader,
+as Linux does. The loader opens libc, puts its pieces in place with
+`mmap`, and starts dash.
+
+On the desktop, `/usr/bin/xmessage hi` opens a window: xmessage is a
+Debian X11 program with 15 shared libraries, talking to frame. The
+window has no text yet, since frame has no X11 fonts of its own (the
+old core fonts that xmessage asks for).
 
 dash needs `-c` or a script for now. A SlopOS terminal has no line mode
 (where the terminal gathers a typed line and shows it as you type), so
