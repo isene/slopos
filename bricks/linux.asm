@@ -28,6 +28,7 @@ MO_N     equ 32                 ; 2 MiB pieces in each, so 64 MiB at most
 LX_RAM   equ 0x40000000         ; room for files made while it runs: the top GiB of
 lx_ram   equ -LX_RAM            ; addresses, given memory 2 MiB at a time as they grow
 RAM_HDR  equ 280                ; such a file's entry: 24 bytes, a 256-byte path, then its bytes
+DK_SECTORS equ (LX_RAM >> 9) + 4096     ; a disk for the files: a 2 MiB head, then all of lx_ram
 LX_ARGS  equ 8192               ; room for the words and settings execve passes on
 DIR      equ 0x41ED             ; file modes: a folder, a program, a text, a device
 EXE      equ 0x81ED
@@ -214,7 +215,16 @@ lx_tick:                        ; wake the programs whose time has come
         jb .p0
         call tcp_timer
         mov rax, [lx_now]
-.p0:    lea rcx, [lx_procs]
+.p0:    mov rcx, [lx_dnext]     ; and once a second, save the files that changed
+        test rcx, rcx
+        jz .p1
+        cmp rax, rcx
+        jb .p1
+        add rax, 1000
+        mov [lx_dnext], rax
+        call lx_flush
+        mov rax, [lx_now]
+.p1:    lea rcx, [lx_procs]
 .p:     cmp dword [rcx + P_STATE], SLEEP
         jne .n
         mov rdx, [rcx + P_WAKE]
@@ -489,6 +499,7 @@ lx_start:
         wrmsr
         call lx_rtc
         call lx_netinit
+        call lx_diskinit
         mov byte [lx_last], 10  ; the cursor starts at the left edge
         lea rsi, [lx_boot]
         mov edx, lx_boot_len
@@ -5306,6 +5317,321 @@ lx_getsockopt:                  ; getsockopt(fd, level, name, val, len): zeros, 
         rep stosb
         ret
 
+; ---- The disk: the files programs make, kept over a restart ----
+; A second virtio disk in QEMU, driven the legacy way as the network card is. Its
+; first sector reads SLOPDISK, then how many bytes of lx_ram are in use; lx_ram
+; itself starts 2 MiB in. At start the brick reads it all back. Then once a second
+; it writes each 2 MiB piece that changed: the CPU marks a piece's page entry dirty
+; whenever anything writes to it, so the brick needs no list of what changed.
+; One request at a time, and the brick spins until the disk is done with it.
+
+; lx_diskinit: find a disk that has the mark, and load the files it keeps.
+lx_diskinit:
+        push rbx
+        push r12
+        xor ebx, ebx
+.slot:  xor ecx, ecx
+        call lx_pci
+        cmp eax, 0x10011AF4     ; virtio (0x1AF4), a disk (0x1001)
+        jne .next
+        call lx_dtry
+        test eax, eax
+        jnz .found
+.next:  inc ebx
+        cmp ebx, 32
+        jb .slot
+        jmp .out                ; no disk: the files last until the machine stops
+.found: mov rax, [lx_dsec + 8]  ; the bytes in use
+        mov rcx, LX_RAM - 8
+        cmp rax, rcx
+        ja .bad
+        mov [lx_dused], rax
+        lea r12, [rax + 8 + 0x1FFFFF]
+        shr r12, 21             ; the pieces they fill
+        xor ebx, ebx
+.ld:    call lx_chunk
+        test rax, rax
+        jz .bad
+        lea rcx, [rax + 0x83]   ; present, writable, 2 MiB
+        mov [lx_rampd + rbx * 8], rcx
+        mov rsi, rax
+        lea rdx, [rbx + 1]
+        shl rdx, 12             ; piece i starts at sector (i + 1) * 4096
+        mov ecx, 0x200000
+        xor eax, eax            ; read
+        call lx_drw
+        test eax, eax
+        jnz .bad
+        inc ebx
+        cmp ebx, r12d
+        jb .ld
+        mov rax, [lx_dused]
+        mov [lx_ram_used], rax
+        call lx_dtidy
+        mov rax, [lx_now]
+        add rax, 1000
+        mov [lx_dnext], rax
+        jmp .out
+.bad:   mov dword [lx_dio], 0   ; it does not fit, or will not read: leave it be,
+        mov rax, lx_ram         ; and start with no files made
+        mov qword [rax], 0
+        lea rsi, [lx_nodisk]
+        mov edx, lx_nodisk_len
+        call print
+.out:   pop r12
+        pop rbx
+        ret
+
+; lx_dtry: set up the virtio disk in slot ebx and read its first sector into
+; lx_dsec. eax = 1 when it is big enough and has the mark, else 0 (and it is off).
+lx_dtry:
+        mov ecx, 4
+        call lx_pci
+        or eax, 5               ; it may answer I/O and reach memory itself
+        out dx, ax
+        mov ecx, 0x10
+        call lx_pci
+        and eax, 0xFFFC
+        mov [lx_dio], eax
+        lea edx, [rax + 0x12]
+        xor eax, eax            ; status: start again from nothing
+        out dx, al
+        mov al, 3               ; then: seen, and a driver knows it
+        out dx, al
+        sub edx, 0x12 - 4
+        xor eax, eax            ; no features
+        out dx, eax
+        add edx, 0x18 - 4
+        in eax, dx              ; its size in sectors, high half
+        test eax, eax
+        jnz .big
+        sub edx, 4
+        in eax, dx
+        cmp eax, DK_SECTORS
+        jb .no
+.big:   lea rdi, [lx_dq]        ; its queue, empty
+        mov ecx, 3 * 4096 / 8
+        xor eax, eax
+        rep stosq
+        mov edx, [lx_dio]
+        add edx, 0x0E
+        xor eax, eax            ; queue 0
+        out dx, ax
+        sub edx, 2
+        in ax, dx               ; its size, which the disk sets
+        movzx eax, ax
+        cmp eax, 3
+        jb .no
+        cmp eax, 256
+        ja .no
+        mov [lx_dqn], eax
+        lea rdi, [lx_dq]
+        shl eax, 4
+        lea rcx, [rdi + rax]
+        mov [lx_dqa], rcx       ; after the descriptors: the requests it may take
+        mov word [rcx], 1       ; and no interrupts: the brick waits by looking
+        mov eax, [lx_dqn]
+        imul eax, eax, 18
+        add eax, 6 + 4095
+        and eax, -4096
+        add rax, rdi
+        mov [lx_dqu], rax       ; on a new page, those it is done with
+        mov rax, rdi
+        call lx_phys
+        shr rax, 12
+        mov edx, [lx_dio]
+        add edx, 8
+        out dx, eax             ; where the queue is, in pages
+        lea rax, [lx_dhdr]      ; descriptor 0: what to do, then 1
+        call lx_phys
+        mov [lx_dq], rax
+        mov dword [lx_dq + 8], 16
+        mov dword [lx_dq + 12], 1 << 16 | 1
+        mov word [lx_dq + 30], 2        ; descriptor 1, the bytes, then 2
+        lea rax, [lx_dst]       ; descriptor 2: the disk writes how it went
+        call lx_phys
+        mov [lx_dq + 32], rax
+        mov dword [lx_dq + 40], 1
+        mov word [lx_dq + 44], 2
+        mov edx, [lx_dio]
+        add edx, 0x12
+        mov al, 7               ; status: ready
+        out dx, al
+        lea rax, [lx_dsec]
+        call lx_phys
+        mov rsi, rax
+        xor edx, edx
+        mov ecx, 512
+        xor eax, eax
+        call lx_drw
+        test eax, eax
+        jnz .no
+        mov rax, 'SLOPDISK'
+        cmp [lx_dsec], rax
+        jne .no
+        mov eax, 1
+        ret
+.no:    mov edx, [lx_dio]
+        test edx, edx
+        jz .z
+        add edx, 0x12
+        xor eax, eax            ; not ours: off again
+        out dx, al
+.z:     mov dword [lx_dio], 0
+        xor eax, eax
+        ret
+
+; lx_drw: one request to the disk, waited for. eax = 0 to read, 1 to write;
+; rdx = the first sector, rsi = the memory (a physical address), ecx = bytes.
+; eax = 0 when it went well; when it did not, the disk is switched off.
+lx_drw:
+        mov [lx_dhdr], eax
+        mov [lx_dhdr + 8], rdx
+        mov [lx_dq + 16], rsi
+        mov [lx_dq + 24], ecx
+        xor eax, 1              ; a read: the disk writes to memory (2)
+        lea eax, [rax * 2 + 1]  ; and descriptor 2 follows (1)
+        mov [lx_dq + 28], ax
+        mov byte [lx_dst], 0xFF
+        mov rsi, [lx_dqa]
+        movzx eax, word [rsi + 2]
+        mov ecx, [lx_dqn]
+        dec ecx
+        and ecx, eax
+        mov word [rsi + 4 + rcx * 2], 0 ; descriptor 0 starts it
+        inc eax
+        mov [rsi + 2], ax
+        mov edx, [lx_dio]
+        add edx, 0x10
+        xor eax, eax            ; queue 0 has a request
+        out dx, ax
+        mov ecx, 1 << 27        ; seconds, at most
+        mov rdx, [lx_dqu]
+.w:     mov ax, [rdx + 2]
+        cmp ax, [rsi + 2]
+        je .done
+        pause
+        dec ecx
+        jnz .w
+        jmp .off
+.done:  mov edx, [lx_dio]
+        add edx, 0x13
+        in al, dx               ; lower its interrupt line, if it raised it anyway
+        cmp byte [lx_dst], 0
+        jne .off
+        xor eax, eax
+        ret
+.off:   mov dword [lx_dio], 0
+        mov qword [lx_dnext], 0
+        mov eax, 1
+        ret
+
+; lx_flush: write each piece of lx_ram that changed since the last time, then the
+; first sector if the bytes in use changed.
+lx_flush:
+        push rbx
+        push r12
+        mov r12, [lx_ram_used]
+        add r12, 8 + 0x1FFFFF
+        shr r12, 21             ; the pieces in use
+        xor ebx, ebx
+.p:     cmp ebx, r12d
+        jae .head
+        mov rax, [lx_rampd + rbx * 8]
+        test al, 0x40           ; dirty: written to since its last save
+        jz .n
+        and qword [lx_rampd + rbx * 8], ~0x40
+        mov rdi, rbx
+        shl rdi, 21
+        mov rcx, lx_ram
+        invlpg [rdi + rcx]      ; so the next write marks it again
+        mov rsi, 0x000FFFFFFFE00000
+        and rsi, rax            ; where it is in memory
+        lea rdx, [rbx + 1]
+        shl rdx, 12
+        mov ecx, 0x200000
+        mov eax, 1              ; write
+        call lx_drw
+        test eax, eax
+        jnz .r
+.n:     inc ebx
+        jmp .p
+.head:  mov rax, [lx_ram_used]
+        cmp rax, [lx_dused]
+        je .r
+        mov [lx_dused], rax
+        mov [lx_dsec + 8], rax
+        lea rax, [lx_dsec]
+        call lx_phys
+        mov rsi, rax
+        xor edx, edx
+        mov ecx, 512
+        mov eax, 1
+        call lx_drw
+.r:     pop r12
+        pop rbx
+        ret
+
+; lx_dtidy: after a load, drop the places files left behind (removed, renamed, or
+; moved to grow) and the files made under /tmp, and let a file a program made hide
+; the built-in file of the same name.
+lx_dtidy:
+        push rbx
+        cld
+        mov rsi, lx_ram
+        mov rdi, rsi
+.e:     mov rcx, [rsi]
+        jrcxz .end
+        lea rdx, [rsi + rcx]
+        cmp byte [rsi + 24], 0
+        je .drop
+        cmp dword [rsi + 24], '/tmp'
+        jne .keep
+        cmp byte [rsi + 28], '/'
+        je .drop
+.keep:  cmp rsi, rdi
+        je .same
+        rep movsb
+        jmp .e
+.same:  mov rsi, rdx
+        mov rdi, rdx
+        jmp .e
+.drop:  mov rsi, rdx
+        jmp .e
+.end:   cmp rsi, rdi
+        je .hide
+        mov rax, rdi
+        mov rcx, lx_ram
+        sub rax, rcx
+        mov [lx_ram_used], rax
+        lea rcx, [rsi + 8]      ; the list ends sooner: zero what was past its new end,
+        sub rcx, rdi            ; as a new file expects of the room it lands in
+        xor eax, eax
+        rep stosb
+.hide:  mov rsi, lx_ram         ; each file made...
+.f:     cmp qword [rsi], 0
+        je .r
+        lea rbx, [lx_files]     ; ...against each built-in one
+.b:     mov rax, lx_ram
+        cmp rbx, rax
+        je .fn
+        lea rdi, [rbx + 24]
+        lea rcx, [rsi + 24]
+.c:     mov al, [rdi]
+        cmp al, [rcx]
+        jne .bn
+        inc rdi
+        inc rcx
+        test al, al
+        jnz .c
+        mov byte [rbx + 24], 0
+.bn:    add rbx, [rbx]
+        jmp .b
+.fn:    add rsi, [rsi]
+        jmp .f
+.r:     pop rbx
+        ret
+
 ; ---- The network: QEMU's virtio card, and TCP over IPv4 ----
 ; One card on PCI bus 0, driven the legacy way, through I/O ports: queue 0 brings
 ; frames in, queue 1 sends them. Our address is the one QEMU gives its guest, and
@@ -7577,6 +7903,8 @@ lx_mode:
 
 lx_noroom:      db "linux: no memory for programs", 10
 lx_noroom_len   equ $ - lx_noroom
+lx_nodisk:      db "linux: the files on the disk will not load, so it stays as it is", 10
+lx_nodisk_len   equ $ - lx_nodisk
 lx_nostart:     db "linux: cannot start a program", 10
 lx_nostart_len  equ $ - lx_nostart
 lx_pre:         db "linux: ", 0
@@ -7703,6 +8031,7 @@ lx_bare:
         LXTXT "/etc/hosts", {"127.0.0.1 localhost", 10, "::1 localhost", 10}
         LXTXT "/etc/nsswitch.conf", {"hosts: files dns", 10}
         LXTXT "/etc/resolv.conf", {"nameserver 10.0.2.3", 10}   ; QEMU's name server
+        LXF DIR, "/tmp"
 %ifdef DESK
         LXF DIR, "/dev/dri"
         LXDEV FT_DRM, "/dev/dri/card0"
@@ -7716,7 +8045,6 @@ lx_bare:
         LXF TXT, "/home/slop/.glassrc", "programs/glassrc"
         LXF DIR, "/home/slop/.astro"
         LXF TXT, "/home/slop/.astro/config.yml", "programs/astro.yml"
-        LXF DIR, "/tmp"
         LXF DIR, "/tmp/.X11-unix"
         LXF DIR, "/usr"
         LXF DIR, "/usr/share"
@@ -7766,6 +8094,15 @@ lx_mems:        resb LX_MEMS * MO_LEN
 lx_vqa:         resq 2          ; the card's queues: where each lists the buffers it may
 lx_vqu:         resq 2          ; take, and where it lists those it is done with
 lx_tcpdue:      resq 1          ; when the first TCP timer is due, 0 for none
+lx_dnext:       resq 1          ; when to save the files that changed, 0 for no disk
+lx_dused:       resq 1          ; the bytes of lx_ram in use, as the disk has it
+lx_dqa:         resq 1          ; the disk's queue: the requests it may take,
+lx_dqu:         resq 1          ; and those it is done with
+lx_dqn:         resd 1          ; its size
+lx_dio:         resd 1          ; the disk's I/O ports, 0 for no disk
+lx_dhdr:        resq 2          ; a request: read or write, then the first sector
+lx_dst:         resb 1          ; how it went: 0 for well
+lx_dsec:        resb 512        ; the disk's first sector
 lx_vqn:         resd 2          ; and their sizes
 lx_nio:         resd 1          ; the network card's I/O ports, 0 for no card
 lx_nirq:        resd 1          ; its interrupt line
@@ -7804,6 +8141,7 @@ lx_line:        resb 128        ; a message being put together
         alignb 4096
 lx_vq:          resb 2 * 3 * 4096       ; the card's two queues
 lx_nbufs:       resb 2 * NET_BUFS * 2048        ; frames in, then frames out
+lx_dq:          resb 3 * 4096   ; the disk's queue
 lx_pds:         resb LX_PROCS * 4096    ; each program's table of page directories
 lx_args:        resb LX_ARGS    ; dd words, dd settings, then the strings
                 resb 8192       ; a stack for execve and endings, off the program's own

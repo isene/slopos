@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.20 (2026-12-05)
+
+- Files survive a restart. The linux brick drives a second virtio disk
+  (`disk.img`, made by `make` and kept by `make clean`) and loads the
+  files on it at start. Once a second it writes each 2 MiB piece of the
+  file memory that changed; the CPU marks those itself, so no write is
+  slower. At start it drops files under `/tmp` and the room deleted
+  files left, and a changed built-in file hides the original. `make
+  test` restarts bare on its disk and reads the files back.
+- The bare image has a `/tmp` folder, as the desktop image had.
+
 ## 0.0.19 (2026-12-05)
 
 - gaze loads pages over https: `web.list` brings GLib's TLS module

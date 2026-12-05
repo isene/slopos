@@ -25,7 +25,7 @@ boot() {
     qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m "${2:-256}" ${NET:--net none} -display none \
         -drive if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd \
         -drive if=pflash,format=raw,file="$T/vars.fd" \
-        -drive if=virtio,format=raw,file=fat:rw:"$T/esp" \
+        -drive if=virtio,format=raw,file=fat:rw:"$T/esp" ${DISK:+-drive if=virtio,format=raw,file=$DISK} \
         -serial pipe:"$T/s" -monitor pipe:"$T/m" 2>/dev/null &
     Q=$!
     cat "$T/s.out" > "$T/serial" &
@@ -141,7 +141,9 @@ while True:
     s.sendto(d, a)' &
 E=$!
 trap 'kill $Q $E 2>/dev/null; rm -rf "$T"' EXIT
-NET="-nic user,model=virtio-net-pci,guestfwd=tcp:10.0.2.100:80-cmd:cat" boot "$T/bare.efi"
+printf SLOPDISK > "$T/disk.img"        # a disk for the files programs make
+truncate -s 1026M "$T/disk.img"
+NET="-nic user,model=virtio-net-pci,guestfwd=tcp:10.0.2.100:80-cmd:cat" DISK="$T/disk.img" boot "$T/bare.efi"
 has "slop@" && ok "bare, the CHasm shell, starts unchanged" || bad "bare, the CHasm shell, starts unchanged"
 type_line pwd
 seen "/" && ok "bare runs pwd" || bad "bare runs pwd"
@@ -234,8 +236,23 @@ printf 'show ../RE\t\r' >&3
 has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" \
     || bad "tab completion reads the folder, and .. goes up"
 printf q >&3
+type_line "pwd > /tmp/gone"
+type_line "pwd > /README.md"
 type_line exit
 has "[bare has ended]" && ok "exit ends bare" || bad "exit ends bare"
+sleep 2                 # the brick writes the files that changed to the disk once a second
+DISK="$T/disk.img" boot "$T/bare.efi"
+has "slop@"
+type_line "show /new.txt"
+has "/new.txt  L1-1/1" && printf q >&3 && type_line "show /note" && has "/note  L1-3/3" \
+    && ok "the files bare and scribe made are there after a restart, from the disk" \
+    || bad "the files bare and scribe made are there after a restart, from the disk"
+printf q >&3
+type_line "show /README.md"
+has "/README.md  L1-2/2" && printf q >&3 && type_line "show /tmp/gone" \
+    && has "show: cannot open file: /tmp/gone" \
+    && ok "a changed built-in file stays changed after a restart, and /tmp starts empty" \
+    || bad "a changed built-in file stays changed after a restart, and /tmp starts empty"
 
 exec 3>&- 4>&-
 boot "$T/desk.efi" 2048

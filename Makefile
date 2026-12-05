@@ -10,8 +10,12 @@ NET = -nic user,model=virtio-net-pci,ipv6=off
 QEMU = qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m $(MEM) $(NET) \
 	-drive if=pflash,format=raw,readonly=on,file=$(OVMF)/OVMF_CODE_4M.fd \
 	-drive if=pflash,format=raw,file=build/vars.fd \
-	-drive if=virtio,format=raw,file=fat:rw:$(ESP)
+	-drive if=virtio,format=raw,file=fat:rw:$(ESP) \
+	-drive if=virtio,format=raw,file=$(DISK)
 ESP = build/esp
+# the disk that keeps the files programs make: SLOPDISK, then room for 1 GiB;
+# make clean leaves it
+DISK = disk.img
 
 slopos.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc
 	nasm -f bin slopos.asm -o $@
@@ -27,10 +31,14 @@ build/vars.fd:
 	mkdir -p build
 	cp $(OVMF)/OVMF_VARS_4M.fd $@
 
-run: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd
+$(DISK):
+	printf SLOPDISK > $@
+	truncate -s 1026M $@
+
+run: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd $(DISK)
 	$(QEMU) -nographic
 
-window: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd
+window: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd $(DISK)
 	$(QEMU) -serial stdio
 
 build/files: files.list tools/mkfiles
@@ -46,7 +54,7 @@ slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/
 	nasm -f bin -dBARE slopos.asm -o $@
 
 bare: ESP = build/bare
-bare: slopos-bare.efi build/vars.fd build/files
+bare: slopos-bare.efi build/vars.fd build/files $(DISK)
 	mkdir -p build/bare/EFI/BOOT
 	cp slopos-bare.efi build/bare/EFI/BOOT/BOOTX64.EFI
 	cp build/files build/bare/files
@@ -57,7 +65,7 @@ slopos-desk.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/
 
 desk: ESP = build/desk
 desk: MEM = 2048
-desk: slopos-desk.efi build/vars.fd build/files
+desk: slopos-desk.efi build/vars.fd build/files $(DISK)
 	mkdir -p build/desk/EFI/BOOT
 	cp slopos-desk.efi build/desk/EFI/BOOT/BOOTX64.EFI
 	cp build/files build/desk/files
@@ -71,7 +79,7 @@ build/webfiles: files.list web.list tools/mkfiles
 
 web: ESP = build/web
 web: MEM = 3072
-web: slopos-desk.efi build/vars.fd build/webfiles
+web: slopos-desk.efi build/vars.fd build/webfiles $(DISK)
 	mkdir -p build/web/EFI/BOOT
 	cp slopos-desk.efi build/web/EFI/BOOT/BOOTX64.EFI
 	cp build/webfiles build/web/files
