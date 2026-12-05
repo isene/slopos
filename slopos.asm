@@ -6,6 +6,7 @@ bits 64
 default rel
 
 VBASE   equ 0xFFFFFFFF80000000  ; where we run: our own page tables map us here
+CODE_SEL equ 0x08               ; our code segment; data is the next one, 0x10
 Q_LEN   equ 256                 ; messages the queue can hold (a power of two)
 MM_MAX  equ 65536               ; room for UEFI's memory map
 
@@ -112,14 +113,24 @@ start:                          ; rcx = our handle, rdx = UEFI's system table
         test rax, rax
         jnz .map                ; the map changed under us: read it again
         cli                     ; the machine is ours now
-        lea rdi, [pdpt_low]     ; the first 512 GiB stay where they are, in 1 GiB pages
-        mov eax, 0x83
+        lea rdi, [pd_low]       ; the first 512 GiB stay where they are: the first GiB
+        mov eax, 0x83           ; in 2 MiB pages, which a brick may move, the rest in 1 GiB pages
         xor ecx, ecx
+.pd:    mov [rdi + rcx * 8], rax
+        add rax, 0x200000
+        inc ecx
+        cmp ecx, 512
+        jb .pd
+        lea rdi, [pdpt_low]
+        mov ecx, 1
 .low:   mov [rdi + rcx * 8], rax
         add rax, 0x40000000
         inc ecx
         cmp ecx, 512
         jb .low
+        lea rax, [pd_low]
+        or rax, 3
+        mov [pdpt_low], rax
         lea rax, [pdpt_low]
         or rax, 3
         mov [pml4], rax
@@ -147,7 +158,16 @@ start:                          ; rcx = our handle, rdx = UEFI's system table
         mov rax, .high
         jmp rax
 .high:  lea rsp, [stack_top]
-        call idt_setup
+        lgdt [gdtr]             ; our own segments, so a system call finds them
+        mov eax, CODE_SEL + 8
+        mov ds, eax
+        mov es, eax
+        mov ss, eax
+        push CODE_SEL
+        lea rax, [.cs]
+        push rax
+        retfq
+.cs:    call idt_setup
         call pic_setup
         mov dword [current], -1
         mov edi, START
@@ -388,6 +408,11 @@ gop_guid:
         dd 0x9042a9de
         dw 0x23dc, 0x4a38
         db 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a
+gdt:    dq 0
+        dq 0x00AF9A000000FFFF   ; 0x08: 64-bit code
+        dq 0x00CF92000000FFFF   ; 0x10: data
+gdtr:   dw 23
+        dq gdt
 idtr:   dw 48 * 16 - 1
         dq idt
 base_broke:
@@ -447,6 +472,7 @@ pdpt_low:       resq 512
 pdpt_high:      resq 512
 pd_high:        resq 512
 pt_high:        resq 512
+pd_low:         resq 512
 msg:            resb 32         ; the message being handed out
 queue:          resb Q_LEN * 32
 idt:            resb 48 * 16

@@ -1,5 +1,8 @@
 ; screen: draws TEXT on the screen UEFI handed over, in the 8x13 font.
 ; Each font pixel is a square, sized so that about 40 lines fit.
+; It reads the escape codes a terminal program writes: colours (ESC [ ... m),
+; cursor moves (A B C D G H d f), erasing (J K) and save and restore (s u).
+; Other codes are read and dropped.
 SC_COLS equ 256                 ; the most text the screen keeps
 SC_ROWS equ 128
 SC_INK  equ 0xF2E8CF            ; colours as 0xRRGGBB
@@ -39,6 +42,10 @@ screen:
         cmp eax, ecx
         cmova eax, ecx
         mov [sc_rows], eax
+        mov edi, SIZE           ; tell the other bricks
+        mov esi, [sc_cols]
+        mov edx, eax
+        call send
         mov eax, SC_INK
         mov ecx, SC_PAPER
         cmp dword [fb_fmt], 0
@@ -48,18 +55,17 @@ screen:
         bswap ecx
         shr ecx, 8
 .col:   mov [sc_ink], eax
+        mov [sc_fg], eax
         mov [sc_paper], ecx
         jmp screen_clear
 .text:  push rbx
         push r12
         lea rbx, [rdi + 8]
         mov r12d, [rdi + 4]
-        mov r8d, [sc_ink]       ; hide the cursor
-        mov r9d, [sc_paper]
-        call screen_here
+        call screen_here        ; hide the cursor
 .ch:    movzx eax, byte [rbx]
         inc rbx
-        call screen_put
+        call screen_byte
         dec r12d
         jnz .ch
         pop r12
@@ -71,10 +77,15 @@ screen:
 screen_clear:
         mov eax, [sc_rows]
         imul eax, [sc_cols]
+        mov edx, eax
         mov ecx, eax
         lea rdi, [sc_text]
         mov al, ' '
         rep stosb
+        mov ecx, edx
+        lea rdi, [sc_inks]
+        mov eax, [sc_ink]
+        rep stosd
         mov dword [sc_col], 0
         mov dword [sc_row], 0
         mov ecx, [fb_pitch]
@@ -83,12 +94,304 @@ screen_clear:
         mov eax, [sc_paper]
         rep stosd
 screen_cursor:                  ; the cursor: the cell under it in reverse
+        mov edi, [sc_col]
+        mov esi, [sc_row]
+        mov ecx, esi
+        imul ecx, [sc_cols]
+        add ecx, edi
         mov r8d, [sc_paper]
-        mov r9d, [sc_ink]
+        mov r9d, [sc_inks + rcx * 4]
+        jmp screen_cell
 screen_here:                    ; draw the cell under the cursor
         mov edi, [sc_col]
         mov esi, [sc_row]
+screen_draw:                    ; draw the cell at column edi, row esi, in its own ink
+        mov ecx, esi
+        imul ecx, [sc_cols]
+        add ecx, edi
+        mov r8d, [sc_inks + rcx * 4]
+        mov r9d, [sc_paper]
         jmp screen_cell
+
+; One byte of TEXT, through the escape-code reader.
+screen_byte:
+        mov ecx, [sc_state]
+        jmp [.states + rcx * 8]
+.states: dq .plain, .esc, .csi, .str, .stresc
+.plain: cmp al, 27
+        jne screen_put
+        mov dword [sc_state], 1
+        ret
+.esc:   mov dword [sc_state], 0 ; after ESC
+        cmp al, '['
+        je .csi0
+        cmp al, ']'             ; a title or a link, up to BEL or ESC and a backslash
+        je .str0
+        cmp al, 'P'
+        jne .ret
+.str0:  mov dword [sc_state], 3
+        ret
+.csi0:  mov dword [sc_state], 2
+        lea rdi, [sc_par]
+        mov ecx, 13             ; the numbers, their count and the private mark
+        xor eax, eax
+        rep stosd
+        ret
+.str:   cmp al, 7               ; inside a string: BEL or ESC ends it
+        je .end
+        cmp al, 27
+        jne .ret
+        mov dword [sc_state], 4
+        ret
+.stresc:
+.end:   mov dword [sc_state], 0
+.ret:   ret
+.csi:   lea ecx, [eax - '0']    ; inside ESC [: numbers, then one final letter
+        cmp ecx, 9
+        ja .notdig
+        mov edx, [sc_np]
+        imul eax, [sc_par + rdx * 4], 10
+        add eax, ecx
+        mov [sc_par + rdx * 4], eax
+        ret
+.notdig:
+        cmp al, ';'
+        jne .notsep
+        cmp dword [sc_np], 7
+        jae .ret
+        inc dword [sc_np]
+        ret
+.notsep:
+        cmp al, '@'
+        jae .final
+        mov [sc_priv], al       ; ? > = : codes of other types, dropped at the end
+        ret
+.final: mov dword [sc_state], 0
+        inc dword [sc_np]       ; now the count of numbers
+        cmp byte [sc_priv], 0
+        jne .ret
+        lea rdi, [.letters]
+        mov ecx, .jumps - .letters
+        repne scasb
+        jne .ret
+        lea rcx, [.letters + 1]
+        sub rdi, rcx
+        jmp [.jumps + rdi * 8]
+.letters: db "mABCDGdHfJKsu"
+.jumps: dq .sgr, .up, .down, .right, .left, .col, .row, .pos, .pos, .ed, .el, .save, .load
+.n:     mov eax, [sc_par]       ; the first number, at least 1
+        mov ecx, 1
+        test eax, eax
+        cmovz eax, ecx
+        ret
+.up:    call .n
+        neg eax
+        jmp .vert
+.down:  call .n
+.vert:  mov esi, [sc_row]
+        add esi, eax
+        mov edi, [sc_col]
+        jmp screen_go
+.left:  call .n
+        neg eax
+        jmp .horiz
+.right: call .n
+.horiz: mov edi, [sc_col]
+        add edi, eax
+        mov esi, [sc_row]
+        jmp screen_go
+.col:   mov edi, [sc_par]
+        dec edi
+        mov esi, [sc_row]
+        jmp screen_go
+.row:   mov esi, [sc_par]
+        dec esi
+        mov edi, [sc_col]
+        jmp screen_go
+.pos:   mov esi, [sc_par]
+        dec esi
+        mov edi, [sc_par + 4]
+        dec edi
+        jmp screen_go
+.save:  mov eax, [sc_col]
+        mov [sc_saved], eax
+        mov eax, [sc_row]
+        mov [sc_saved + 4], eax
+        ret
+.load:  mov edi, [sc_saved]
+        mov esi, [sc_saved + 4]
+        jmp screen_go
+.ed:    mov eax, [sc_rows]      ; erase in the screen: 0 from the cursor on,
+        imul eax, [sc_cols]     ; 1 up to the cursor, 2 and 3 all of it
+        mov edx, [sc_row]
+        imul edx, [sc_cols]
+        add edx, [sc_col]
+        xor edi, edi
+        xor esi, esi
+        cmp dword [sc_par], 1
+        je .to
+        ja .all
+        sub eax, edx
+        mov edx, eax
+        mov edi, [sc_col]
+        mov esi, [sc_row]
+        jmp screen_blank
+.to:    inc edx
+        jmp screen_blank
+.all:   mov edx, eax
+        jmp screen_blank
+.el:    mov esi, [sc_row]       ; erase in the line, the same three ways
+        mov edx, [sc_cols]
+        xor edi, edi
+        cmp dword [sc_par], 1
+        je .elto
+        ja screen_blank
+        mov edi, [sc_col]
+        sub edx, edi
+        jmp screen_blank
+.elto:  mov edx, [sc_col]
+        inc edx
+        jmp screen_blank
+.sgr:   push rbx                ; colours: each number in turn
+        xor ebx, ebx
+.p:     cmp ebx, [sc_np]
+        jae .pdone
+        mov eax, [sc_par + rbx * 4]
+        inc ebx
+        test eax, eax
+        jz .dflt
+        cmp eax, 39
+        je .dflt
+        cmp eax, 38
+        je .ext
+        cmp eax, 48
+        je .bg
+        lea ecx, [eax - 30]
+        cmp ecx, 8
+        jb .pal
+        lea ecx, [eax - 90]
+        cmp ecx, 8
+        jae .p
+        add ecx, 8
+.pal:   mov eax, ecx
+        call screen_colour
+        mov [sc_fg], eax
+        jmp .p
+.dflt:  mov eax, [sc_ink]
+        mov [sc_fg], eax
+        jmp .p
+.ext:   cmp dword [sc_par + rbx * 4], 5 ; 38;5;N: colour N, 38;2;R;G;B: that colour
+        jne .rgb
+        movzx ecx, byte [sc_par + rbx * 4 + 4]
+        add ebx, 2
+        jmp .pal
+.rgb:   cmp dword [sc_par + rbx * 4], 2
+        jne .p
+        movzx eax, byte [sc_par + rbx * 4 + 4]
+        shl eax, 8
+        mov al, [sc_par + rbx * 4 + 8]
+        shl eax, 8
+        mov al, [sc_par + rbx * 4 + 12]
+        add ebx, 4
+        call screen_rgb
+        mov [sc_fg], eax
+        jmp .p
+.bg:    cmp dword [sc_par + rbx * 4], 5 ; backgrounds: skipped, the paper stays
+        je .skip2
+        cmp dword [sc_par + rbx * 4], 2
+        jne .p
+        add ebx, 2
+.skip2: add ebx, 2
+        jmp .p
+.pdone: pop rbx
+        ret
+
+; Move the cursor to column edi, row esi, kept on the screen.
+screen_go:
+        xor eax, eax
+        test edi, edi
+        cmovs edi, eax
+        test esi, esi
+        cmovs esi, eax
+        mov eax, [sc_cols]
+        dec eax
+        cmp edi, eax
+        cmovg edi, eax
+        mov eax, [sc_rows]
+        dec eax
+        cmp esi, eax
+        cmovg esi, eax
+        mov [sc_col], edi
+        mov [sc_row], esi
+        ret
+
+; Blank edx cells from column edi, row esi on. Cells already blank are not drawn again.
+screen_blank:
+        push rbx
+        push r12
+        push r13
+        mov ebx, edi
+        mov r12d, esi
+        mov r13d, edx
+.b:     test r13d, r13d
+        jz .done
+        mov ecx, r12d
+        imul ecx, [sc_cols]
+        add ecx, ebx
+        mov eax, [sc_ink]
+        cmp byte [sc_text + rcx], ' '
+        jne .draw
+        cmp [sc_inks + rcx * 4], eax
+        je .next
+.draw:  mov byte [sc_text + rcx], ' '
+        mov [sc_inks + rcx * 4], eax
+        mov edi, ebx
+        mov esi, r12d
+        call screen_draw
+.next:  inc ebx
+        cmp ebx, [sc_cols]
+        jb .count
+        xor ebx, ebx
+        inc r12d
+.count: dec r13d
+        jmp .b
+.done:  pop r13
+        pop r12
+        pop rbx
+        ret
+
+; Colour number eax (0-255, as xterm numbers them), as the screen wants it.
+screen_colour:
+        cmp eax, 16
+        jae .cube
+        mov eax, [sc_basic + rax * 4]
+        jmp screen_rgb
+.cube:  cmp eax, 232
+        jae .grey
+        sub eax, 16             ; 6 steps each of red, green, blue
+        mov ecx, 6
+        xor edx, edx
+        div ecx
+        movzx r8d, byte [sc_level + rdx]
+        xor edx, edx
+        div ecx
+        movzx edx, byte [sc_level + rdx]
+        movzx eax, byte [sc_level + rax]
+        shl eax, 16
+        shl edx, 8
+        or eax, edx
+        or eax, r8d
+        jmp screen_rgb
+.grey:  sub eax, 232            ; 24 greys
+        imul eax, 10
+        add eax, 8
+        imul eax, 0x010101
+screen_rgb:                     ; eax = 0xRRGGBB, as the screen wants it
+        cmp dword [fb_fmt], 0
+        jne .ret
+        bswap eax
+        shr eax, 8
+.ret:   ret
 
 ; Write character al at the cursor and move on.
 screen_put:
@@ -98,15 +401,17 @@ screen_put:
         je .cr
         cmp al, 8
         je .bs
+        cmp al, 32
+        jb .ret                 ; other control bytes: nothing to draw
         mov edi, [sc_col]
         mov esi, [sc_row]
         mov ecx, esi
         imul ecx, [sc_cols]
         add ecx, edi
         mov [sc_text + rcx], al
-        mov r8d, [sc_ink]
-        mov r9d, [sc_paper]
-        call screen_cell
+        mov eax, [sc_fg]
+        mov [sc_inks + rcx * 4], eax
+        call screen_draw
         mov eax, [sc_col]
         inc eax
         mov [sc_col], eax
@@ -131,6 +436,7 @@ screen_scroll:
         mov ecx, [sc_rows]
         dec ecx
         imul ecx, [sc_cols]
+        mov edx, ecx
         lea rdi, [sc_text]
         mov esi, [sc_cols]
         lea rsi, [sc_text + rsi]
@@ -138,15 +444,21 @@ screen_scroll:
         mov ecx, [sc_cols]
         mov al, ' '
         rep stosb
+        mov ecx, edx
+        lea rdi, [sc_inks]
+        mov esi, [sc_cols]
+        lea rsi, [sc_inks + rsi * 4]
+        rep movsd
+        mov ecx, [sc_cols]
+        mov eax, [sc_ink]
+        rep stosd
         push rbx
         push r12
         xor r12d, r12d
 .r:     xor ebx, ebx
 .c:     mov edi, ebx
         mov esi, r12d
-        mov r8d, [sc_ink]
-        mov r9d, [sc_paper]
-        call screen_cell
+        call screen_draw
         inc ebx
         cmp ebx, [sc_cols]
         jb .c
@@ -210,6 +522,10 @@ screen_cell:
         pop rbx
         ret
 
+sc_basic:       dd 0x000000, 0xCD0000, 0x00CD00, 0xCDCD00, 0x0000EE, 0xCD00CD, 0x00CDCD, 0xE5E5E5
+                dd 0x7F7F7F, 0xFF0000, 0x00FF00, 0xFFFF00, 0x5C5CFF, 0xFF00FF, 0x00FFFF, 0xFFFFFF
+sc_level:       db 0, 95, 135, 175, 215, 255
+
 section .bss
 sc_scale:       resd 1
 sc_cols:        resd 1
@@ -218,5 +534,14 @@ sc_col:         resd 1
 sc_row:         resd 1
 sc_ink:         resd 1
 sc_paper:       resd 1
+sc_fg:          resd 1          ; the ink new text gets
+sc_state:       resd 1          ; the escape-code reader: 0 plain text, 1 after ESC,
+                                ; 2 inside ESC [, 3 inside a string, 4 ESC in a string
+sc_par:         resd 8          ; the numbers of an ESC [ code
+sc_np:          resd 1          ; how many
+sc_pad:         resd 3          ; read past the numbers by a short 38 or 48 code
+sc_priv:        resd 1          ; a ? > = mark: a code we drop
+sc_saved:       resd 2          ; the cursor ESC [ s saved: column, row
 sc_text:        resb SC_COLS * SC_ROWS
+sc_inks:        resd SC_COLS * SC_ROWS  ; each cell's ink
 section .text

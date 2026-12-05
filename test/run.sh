@@ -6,21 +6,29 @@ cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
-mkdir -p "$T/esp/EFI/BOOT"
-nasm -f bin -dTEST slopos.asm -o "$T/esp/EFI/BOOT/BOOTX64.EFI" || exit 1
-cp $OVMF/OVMF_VARS_4M.fd "$T/vars.fd"
-mkfifo "$T/s.in" "$T/s.out" "$T/m.in" "$T/m.out"
-# An IDE disk made one boot in three stall in the firmware; virtio does not.
-qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m 256 -net none -display none \
-    -drive if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd \
-    -drive if=pflash,format=raw,file="$T/vars.fd" \
-    -drive if=virtio,format=raw,file=fat:rw:"$T/esp" \
-    -serial pipe:"$T/s" -monitor pipe:"$T/m" 2>/dev/null &
-Q=$!
+nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
+nasm -f bin -dBARE slopos.asm -o "$T/bare.efi" || exit 1
+Q=
 trap 'kill $Q 2>/dev/null; rm -rf "$T"' EXIT
-cat "$T/s.out" > "$T/serial" &
-cat "$T/m.out" > "$T/monitor" &
-exec 3>"$T/s.in" 4>"$T/m.in"
+# boot IMAGE: start QEMU on it, with its serial port on fd 3 and its monitor on fd 4
+boot() {
+    rm -rf "$T/esp" "$T"/s.* "$T"/m.* "$T/serial"
+    mkdir -p "$T/esp/EFI/BOOT"
+    cp "$1" "$T/esp/EFI/BOOT/BOOTX64.EFI"
+    cp $OVMF/OVMF_VARS_4M.fd "$T/vars.fd"
+    mkfifo "$T/s.in" "$T/s.out" "$T/m.in" "$T/m.out"
+    # An IDE disk made one boot in three stall in the firmware; virtio does not.
+    qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m 256 -net none -display none \
+        -drive if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd \
+        -drive if=pflash,format=raw,file="$T/vars.fd" \
+        -drive if=virtio,format=raw,file=fat:rw:"$T/esp" \
+        -serial pipe:"$T/s" -monitor pipe:"$T/m" 2>/dev/null &
+    Q=$!
+    cat "$T/s.out" > "$T/serial" &
+    cat "$T/m.out" > "$T/monitor" &
+    exec 3>"$T/s.in" 4>"$T/m.in"
+}
+boot "$T/test.efi"
 
 fails=0
 ok()   { echo "PASS $1"; }
@@ -34,6 +42,14 @@ seen() {
     done
     return 1
 }
+# has TEXT: wait up to 20 s for TEXT anywhere in the serial output
+has() {
+    for _ in $(seq 200); do
+        lines | grep -qF -- "$1" && return 0
+        sleep 0.1
+    done
+    return 1
+}
 seen_re() {
     for _ in $(seq 200); do
         lines | grep -qxE -- "$1" && return 0
@@ -43,13 +59,13 @@ seen_re() {
 }
 type_line() { printf '%s\r' "$1" >&3; }
 keys() { for k in "$@"; do echo "sendkey $k" >&4; sleep 0.05; done; }
-# ink FILE: how many pixels on a screen dump are the text colour
+# ink FILE [RRGGBB]: how many pixels on a screen dump have that colour (the text colour if none)
 ink() {
     rm -f "$1"
     echo "screendump $1" >&4
     for _ in $(seq 50); do [ -s "$1" ] && break; sleep 0.1; done
     sleep 0.5
-    python3 -c 'import sys; print(open(sys.argv[1], "rb").read().count(b"\xf2\xe8\xcf"))' "$1"
+    python3 -c 'import sys; print(open(sys.argv[1], "rb").read().count(bytes.fromhex(sys.argv[2])))' "$1" "${2:-f2e8cf}"
 }
 
 seen "slop> " && ok "boots to a prompt" || bad "boots to a prompt"
@@ -84,5 +100,18 @@ seen "crash (unplugged)" && seen "keyboard" \
 type_line off
 for _ in $(seq 100); do kill -0 $Q 2>/dev/null || break; sleep 0.1; done
 kill -0 $Q 2>/dev/null && bad "off switches the machine off" || ok "off switches the machine off"
+
+exec 3>&- 4>&-
+boot "$T/bare.efi"
+has "slop@" && ok "bare, the CHasm shell, starts unchanged" || bad "bare, the CHasm shell, starts unchanged"
+type_line pwd
+seen "/" && ok "bare runs pwd" || bad "bare runs pwd"
+red=$(ink "$T/c.ppm" ff0000)
+[ "$red" -gt 100 ] && ok "the screen draws bare's red prompt ($red red pixels)" \
+    || bad "the screen draws bare's red prompt ($red red pixels)"
+type_line ls
+has "bare: fork failed" && ok "a program to start fails plainly" || bad "a program to start fails plainly"
+type_line exit
+has "[bare has ended]" && ok "exit ends bare" || bad "exit ends bare"
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; tail -c 800 "$T/serial"; }
 exit $fails

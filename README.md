@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.1-blue)
+![Version](https://img.shields.io/badge/version-0.0.2-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -14,7 +14,8 @@
 SlopOS is a tiny operating system in x86-64 assembly, built like Lego: a
 base, and bricks that snap onto it. It boots on a UEFI PC, draws text on
 the screen, reads the keyboard and the serial port, and runs a small shell.
-The whole thing is one 12 KB file.
+The whole thing is one 12 KB file. It also runs bare, the CHasm shell,
+from the same file Linux runs, unchanged.
 
 It started as a question: can Claude Code write a working OS? The name is
 a joke on the "AI slop" fight. It does not try to save battery.
@@ -31,8 +32,8 @@ The whole design fits in six lines:
 
 1. **One file boots.** `slopos.efi` is a UEFI program. UEFI hands over the
    screen and a map of the memory, then SlopOS takes the machine.
-2. **One place to live.** One CPU, one address space. No processes, no
-   system calls, no memory allocator: every buffer has a fixed size.
+2. **One place to live.** One CPU, one address space. No processes and
+   no memory allocator: every buffer has a fixed size.
 3. **One message shape.** 32 bytes: a type, a number `n`, and three data
    words. Text rides inside the message, 24 bytes at a time, so bricks
    never share memory.
@@ -51,9 +52,10 @@ Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
 | Brick | What it does |
 |-------|--------------|
 | serial   | Prints `TEXT` to the first serial port; turns bytes from it into `KEY`s |
-| screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines |
+| screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines; reads terminal colour and cursor codes |
 | keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
+| linux    | Runs bare in place of the shell, answering its Linux system calls (`make bare`) |
 
 ## The message types
 
@@ -65,6 +67,8 @@ Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
 | `CLEAR` | Wipe the screen |
 | `IRQ`   | Hardware interrupt line `n` fired |
 | `FAULT` | A brick broke and was unplugged: `n` is the CPU fault, then the brick and the address |
+| `RESUME` | The linux brick runs its program a bit further (it sends this to itself) |
+| `SIZE`  | How much text the screen fits: `n` columns, the first data word rows |
 
 New types go in `types.inc`.
 
@@ -103,10 +107,29 @@ make            # needs nasm; makes slopos.efi
 make test       # boots it in QEMU and types at it; needs qemu-system-x86_64 and OVMF
 make run        # try it in this terminal, over the serial port (Ctrl-A X quits)
 make window     # the same in a QEMU window, to see the screen
+make bare       # run bare, the CHasm shell, in place of the shell
 ```
 
 On Debian and Ubuntu, `apt install nasm qemu-system-x86 ovmf` gives all
 three.
+
+## Running bare
+
+![bare on SlopOS](img/bare.png)
+
+[bare](https://github.com/isene/bare) is the CHasm shell, a Linux program
+in assembly. `make bare` builds SlopOS with the linux brick in place of the
+shell, and the brick carries a copy of bare (`programs/bare`), byte for byte
+the file Linux runs.
+
+The brick copies bare to its usual address (`0x400000`) in 8 MiB of free
+memory and starts it. When bare makes a system call, the CPU jumps into
+the brick, which answers 27 of them: keys for `read`, `TEXT` for `write`,
+a terminal for `ioctl`, and plain "no" for files. bare runs until it waits
+for a key; then the loop goes on with other messages.
+
+So bare edits lines, keeps history and runs its own commands, such as `cd`
+and `pwd`. It cannot start other programs: there are no files to start.
 
 ## On a real PC
 
@@ -130,7 +153,8 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 ## What it cannot do yet
 
 No disk, files, network, USB, mouse, timer or sound. No power saving
-beyond halting the CPU between interrupts.
+beyond halting the CPU between interrupts. bare can start no programs,
+since there are no files and no processes.
 
 ## License
 
