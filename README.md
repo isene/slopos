@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.14-blue)
+![Version](https://img.shields.io/badge/version-0.0.15-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -20,7 +20,8 @@ the whole CHasm desktop, with frame (the display server), tile (the
 window manager) and glass (the terminal), and Fe2O3 programs written in
 Rust: scribe (the editor), pointer (the file manager), tock (the
 calendar), astro and the CHasm configurators. Debian's own shell, dash,
-runs too, with its shared C library, and so does WebKit's test browser.
+runs too, with its shared C library, and so do WebKit's test browser
+and gaze.
 
 It started as a question: can Claude Code write a working OS? The name is
 a joke on the "AI slop" fight. It does not try to save battery.
@@ -135,7 +136,7 @@ the file Linux runs.
 
 The brick loads bare at its usual address (`0x400000`) and starts it.
 When bare makes a system call, the CPU jumps into the brick, which
-answers 111 of them: keys for `read`, `TEXT` for `write`, a terminal for
+answers 112 of them: keys for `read`, `TEXT` for `write`, a terminal for
 `ioctl`, and files for `open`, `stat` and `getdents64`. bare runs until it
 waits for a key; then the loop goes on with other messages.
 
@@ -239,6 +240,12 @@ The files come to 451 MB and live in memory, so QEMU gets 3 GiB. With no
 network, a page has to come in its address.
 
 ![WebKit's MiniBrowser on SlopOS](img/minibrowser.png)
+
+[gaze](https://github.com/isene/gaze), a GTK4 browser built on WebKit,
+runs the same way: add the path of its binary to `web.list`, run `make
+web`, and start it in glass with a `data:` address.
+
+![gaze on SlopOS](img/gaze.png)
 
 `xmessage hi` opens a window too, from the older X11 toolkit. It has no
 text yet, since frame has no X11 fonts of its own (the old core fonts

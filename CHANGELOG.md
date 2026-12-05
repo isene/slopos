@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.15 (2026-12-05)
+
+- gaze, a GTK4 browser built on WebKit, runs and shows a page: add its
+  binary to `web.list` and run `make web`.
+- `pwrite64`, which sqlite writes its files with. 112 system calls.
+- `test/share.asm` checks that `pwrite64` leaves the file position alone.
+
 ## 0.0.14 (2026-12-05)
 
 - WebKit runs: `make web` adds WebKitGTK's MiniBrowser (`web.list`, 451

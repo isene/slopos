@@ -4,7 +4,8 @@
 ; First a vfork child (clone with CLONE_VM and CLONE_VFORK, as posix_spawn does) must
 ; have run before its parent goes on, an fd a thread opens must be its program's, and
 ; a SOCK_SEQPACKET socket must keep each packet apart. sysinfo must tell the memory,
-; /proc/self/maps must open, and a timerfd must fire once.
+; /proc/self/maps must open, a timerfd must fire once, and pwrite must leave the
+; file position alone.
 ; Build: nasm -f elf64 share.asm -o share.o && ld share.o -o share
 SIZE    equ 4 << 20
 
@@ -147,6 +148,52 @@ _start:
         call tread                      ; and only once
         cmp rax, -11
         jne fail
+        mov r15b, 'w'
+        mov eax, 2                      ; open("pw.tmp", O_RDWR | O_CREAT | O_TRUNC)
+        lea rdi, [pwname]
+        mov esi, 0x242
+        mov edx, 0o600
+        syscall
+        test rax, rax
+        js fail
+        mov r12d, eax
+        mov eax, 1                      ; write "abcd"
+        mov edi, r12d
+        lea rsi, [pkt]
+        mov edx, 4
+        syscall
+        cmp rax, 4
+        jne fail
+        mov eax, 18                     ; pwrite(fd, "x", 1, 1)
+        mov edi, r12d
+        lea rsi, [xbyte]
+        mov edx, 1
+        mov r10d, 1
+        syscall
+        cmp rax, 1
+        jne fail
+        mov eax, 1                      ; write "e": it goes at the end still
+        mov edi, r12d
+        lea rsi, [pkt + 4]
+        mov edx, 1
+        syscall
+        cmp rax, 1
+        jne fail
+        mov eax, 17                     ; pread(fd, sbuf, 8, 0) gives "axcde"
+        mov edi, r12d
+        lea rsi, [sbuf]
+        mov edx, 8
+        xor r10d, r10d
+        syscall
+        cmp rax, 5
+        jne fail
+        cmp dword [sbuf], 'axcd'
+        jne fail
+        cmp byte [sbuf + 4], 'e'
+        jne fail
+        mov eax, 87                     ; unlink it
+        lea rdi, [pwname]
+        syscall
         mov eax, 57                     ; fork
         syscall
         test rax, rax
@@ -321,6 +368,7 @@ say:    mov edi, 1
 section .data
 name:   db "share", 0
 maps:   db "/proc/self/maps", 0
+pwname: db "pw.tmp", 0
 one:    dq 1
 xbyte:  db "x"
 pkt:    db "abcde"
@@ -336,7 +384,7 @@ smsg:   dq 0, 0, siov, 1, scm, 24, 0
 rmsg:   dq 0, 0, riov, 1, cbuf, 32, 0
 pfd:    dd 0
         dw 1, 0                         ; POLLIN
-ok:     db "share: vfork, threads, packets, sysinfo, maps, timers, fd passing, memfd and eventfd work", 10
+ok:     db "share: vfork, threads, packets, sysinfo, maps, timers, pwrite, fd passing, memfd and eventfd work", 10
 ok_len  equ $ - ok
 no:     db "share: failed at ?", 10
 no_len  equ $ - no

@@ -187,9 +187,9 @@ has "bigmem: 8 GiB set aside, 2 GiB used and given back" \
     && ok "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused" \
     || bad "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused"
 type_line "share"
-has "share: vfork, threads, packets, sysinfo, maps, timers, fd passing, memfd and eventfd work" \
-    && ok "vfork waits, threads share fds, packets stay apart, timers fire, a memfd and an eventfd pass a socket" \
-    || bad "vfork waits, threads share fds, packets stay apart, timers fire, a memfd and an eventfd pass a socket"
+has "share: vfork, threads, packets, sysinfo, maps, timers, pwrite, fd passing, memfd and eventfd work" \
+    && ok "vfork waits, threads share fds, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket" \
+    || bad "vfork waits, threads share fds, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket"
 type_line "cd bin"
 printf 'show ../RE\t\r' >&3
 has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" \

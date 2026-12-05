@@ -786,6 +786,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXCALL 14, lx_zero      ; rt_sigprocmask
         LXCALL 16, lx_ioctl
         LXCALL 17, lx_pread
+        LXCALL 18, lx_pwrite
         LXCALL 19, lx_readv
         LXCALL 20, lx_writev
         LXCALL 21, lx_access
@@ -3423,6 +3424,20 @@ lx_pread:                       ; pread(fd, buf, n, offset): files only
         push rax
         mov [rax + F_POS], r10
         call lx_fread
+        pop rcx
+        pop qword [rcx + F_POS]
+        ret
+
+lx_pwrite:                      ; pwrite(fd, buf, n, offset): files only
+        call lx_fd
+        test rax, rax
+        jz lx_ebadf
+        cmp dword [rax + F_TYPE], FT_FILE
+        jne lx_einval
+        push qword [rax + F_POS]
+        push rax
+        mov [rax + F_POS], r10
+        call lx_fwrite
         pop rcx
         pop qword [rcx + F_POS]
         ret
