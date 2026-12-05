@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.8 (2026-12-05)
+
+- Programs with shared libraries run. The brick loads the loader a
+  program names (`ld-linux-x86-64.so.2`) beside it and starts the
+  loader, which then puts libc in place with `mmap` at fixed addresses.
+  dash, Debian's shell, runs: `dash -c 'echo $((6*7))'`.
+- A program built to go anywhere in memory (a PIE) now loads too.
+- `openat`, `newfstatat` and `prlimit64`: 102 system calls.
+- The build copies dash, libc and the loader from the Linux it runs on
+  into `build/host`. They are not in the repo.
+
 ## 0.0.7 (2026-12-05)
 
 - Programs can write files. A new or changed file lives in 8 MiB of

@@ -30,7 +30,13 @@ run: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd
 window: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd
 	$(QEMU) -serial stdio
 
-slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/bare programs/show README.md
+HOST = build/host/dash
+
+$(HOST):
+	mkdir -p build/host
+	cp /bin/dash /lib/x86_64-linux-gnu/libc.so.6 /lib64/ld-linux-x86-64.so.2 build/host/
+
+slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/bare programs/show README.md $(HOST)
 	nasm -f bin -dBARE slopos.asm -o $@
 
 bare: ESP = build/bare
@@ -39,7 +45,7 @@ bare: slopos-bare.efi build/vars.fd
 	cp slopos-bare.efi build/bare/EFI/BOOT/BOOTX64.EFI
 	$(QEMU) -nographic
 
-slopos-desk.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md
+slopos-desk.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md $(HOST)
 	nasm -f bin -dDESK slopos.asm -o $@
 
 desk: ESP = build/desk

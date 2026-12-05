@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.7-blue)
+![Version](https://img.shields.io/badge/version-0.0.8-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -19,7 +19,8 @@ programs from the same files Linux runs, unchanged: bare, the CHasm shell,
 the whole CHasm desktop, with frame (the display server), tile (the
 window manager) and glass (the terminal), and Fe2O3 programs written in
 Rust: scribe (the editor), pointer (the file manager), tock (the
-calendar), astro and the CHasm configurators.
+calendar), astro and the CHasm configurators. Debian's own shell, dash,
+runs too, with its shared C library.
 
 It started as a question: can Claude Code write a working OS? The name is
 a joke on the "AI slop" fight. It does not try to save battery.
@@ -134,7 +135,7 @@ the file Linux runs.
 
 The brick loads bare at its usual address (`0x400000`) and starts it.
 When bare makes a system call, the CPU jumps into the brick, which
-answers 99 of them: keys for `read`, `TEXT` for `write`, a terminal for
+answers 102 of them: keys for `read`, `TEXT` for `write`, a terminal for
 `ioctl`, and files for `open`, `stat` and `getdents64`. bare runs until it
 waits for a key; then the loop goes on with other messages.
 
@@ -198,6 +199,23 @@ each program keeps its thread-local data), `epoll` (to wait for keys),
 (`clone` and `futex`). A program whose crates build C code, such as
 astro, also needs `CC_x86_64_unknown_linux_musl=clang`.
 
+## Running programs with shared libraries
+
+Most Linux programs are not one file: they load shared libraries as they
+start. dash, the shell Debian uses for scripts, runs on SlopOS this way.
+Type `dash -c 'echo $((6*7))'` in bare.
+
+The build copies three files from the Linux it runs on (paths as on
+Debian and Ubuntu) into `build/host`: `/bin/dash`, the C library
+`libc.so.6`, and `ld-linux-x86-64.so.2`, the loader that puts shared
+libraries in place. They are not in this repo. The brick loads dash and
+the loader side by side and starts the loader, as Linux does. The loader
+opens libc, puts its pieces in place with `mmap`, and starts dash.
+
+dash needs `-c` or a script for now. A SlopOS terminal has no line mode
+(where the terminal gathers a typed line and shows it as you type), so
+dash on its own waits for a line that never comes.
+
 ## On a real PC
 
 Copy `slopos.efi` to a FAT32 USB stick as `EFI/BOOT/BOOTX64.EFI`, switch
@@ -220,7 +238,8 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 ## What it cannot do yet
 
 No disk, network, USB, mouse or sound. The only files are the ones
-built in, and nothing written to a file is kept. No power saving beyond
+built in, and what a program writes is gone at the next start. Terminals
+have no line mode. No power saving beyond
 halting the CPU between interrupts.
 
 ## License

@@ -4,6 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
+make -s build/host/dash || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -175,6 +176,9 @@ for _ in $(seq 100); do [ "$(lines | grep -oF '[?1049l' | wc -l)" -gt "$n" ] && 
 type_line "show /new.txt"
 has "/new.txt  L1-1/1" && ok "scribe saves a new file" || bad "scribe saves a new file"
 printf q >&3
+type_line "dash -c 'echo dash says \$((6*7))'"
+has "dash says 42" && ok "dash, a Debian program, runs through ld.so and libc" \
+    || bad "dash, a Debian program, runs through ld.so and libc"
 type_line "cd bin"
 printf 'show ../RE\t\r' >&3
 has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" \

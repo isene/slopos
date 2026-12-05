@@ -761,6 +761,9 @@ lx_calls:                       ; the Linux system calls answered here
         LXCALL 292, lx_dup2     ; dup3
         LXCALL 293, lx_pipe2
         LXCALL 318, lx_random   ; getrandom
+        LXCALL 257, lx_openat
+        LXCALL 262, lx_fstatat
+        LXCALL 302, lx_prlimit
         dd -1
 
 lx_zero:
@@ -883,10 +886,10 @@ lx_wipe:
 .keep:  ret
 
 lx_mmap:                        ; mmap(addr, n, prot, flags, fd, offset)
-        test r10d, 0x10         ; MAP_FIXED: not here
-        jnz lx_einval
         lea rsi, [rsi + 0xFFF]
         and rsi, -0x1000        ; whole pages
+        test r10d, 0x10         ; MAP_FIXED: just there
+        jnz lx_mfixed
         test r10d, 0x20         ; MAP_ANONYMOUS
         jnz lx_take
         push rsi
@@ -936,6 +939,56 @@ lx_mmap:                        ; mmap(addr, n, prot, flags, fd, offset)
         cmp rax, -4096
         ja .r
         mov [rdx + DB_ADDR], rax
+        ret
+
+; lx_mfixed: mmap at a given address. A loader for shared libraries takes room for a
+; whole library first, then puts each piece over it this way.
+lx_mfixed:
+        test edi, 0xFFF
+        jnz lx_einval
+        cmp rdi, LX_VIRT
+        jb lx_einval
+        lea r11, [rdi + rsi]    ; r11 = the end
+        cmp r11, LX_STK
+        ja lx_einval
+        push rdi
+        mov rdi, r11
+        call lx_grow            ; it changes only rax
+        pop rdi
+        test rax, rax
+        jz .nomem
+        push rdi
+        call lx_owner           ; it changes rax rcx rdx
+        cmp [rcx + P_BRK], r11
+        jae .in
+        mov [rcx + P_BRK], r11  ; later mmaps go past it
+.in:    mov rcx, rsi
+        xor eax, eax
+        rep stosb               ; zeroed, as mmap gives it
+        test r10d, 0x20         ; MAP_ANONYMOUS: done
+        jnz .r
+        mov edi, r8d
+        call lx_fd
+        test rax, rax
+        jz .bad
+        cmp dword [rax + F_TYPE], FT_FILE
+        jne .bad
+        mov rdx, [rax + F_A]
+        mov rcx, [rdx + 8]
+        sub rcx, r9             ; what the file has past the offset
+        jbe .r
+        cmp rcx, rsi
+        cmova rcx, rsi
+        mov eax, [rdx + 20]
+        lea rsi, [rdx + rax]
+        add rsi, r9
+        mov rdi, [rsp]
+        rep movsb
+.r:     pop rax
+        ret
+.bad:   pop rax
+        jmp lx_ebadf
+.nomem: mov rax, -12            ; ENOMEM
         ret
 
 ; lx_take: rsi = whole pages. rax = fresh zeroed memory for the current program.
@@ -1663,20 +1716,38 @@ lx_check:
         add rax, rdi            ; the file
         cmp dword [rax], 0x464C457F     ; 0x7F "ELF"
         jne .no
-        cmp word [rax + 16], 2  ; a program with fixed addresses
-        jne .no
         cmp word [rax + 18], 0x3E       ; for x86-64
         jne .no
-        mov r8, [rax + 32]
+        xor r10d, r10d          ; a program with fixed addresses
+        cmp word [rax + 16], 2
+        je .ty
+        mov r10d, LX_VIRT       ; one that may go anywhere goes at the start
+        cmp word [rax + 16], 3
+        jne .no
+.ty:    mov r8, [rax + 32]
         add r8, rax             ; its pieces
         movzx ecx, word [rax + 56]
 .ph:    test ecx, ecx
         jz .ok
-        cmp dword [r8], 3       ; it wants a loader for shared libraries: none here
-        je .no
-        cmp dword [r8], 1
+        cmp dword [r8], 3       ; the loader for shared libraries it names must be here
+        jne .ld
+        push rsi                ; execve still needs rsi and rdx
+        push rdx
+        push rax
+        push rcx
+        mov rdi, [r8 + 8]
+        add rdi, rax
+        call lx_find
+        pop rcx
+        test rax, rax
+        pop rax
+        pop rdx
+        pop rsi
+        jz .noent
+.ld:    cmp dword [r8], 1
         jne .next
         mov r9, [r8 + 16]
+        add r9, r10
         cmp r9, LX_VIRT
         jb .no
         add r9, [r8 + 40]
@@ -1691,6 +1762,8 @@ lx_check:
 .acc:   mov rax, -13            ; EACCES
         ret
 .no:    mov rax, -8             ; ENOEXEC
+        ret
+.noent: mov rax, -2             ; ENOENT
         ret
 
 ; lx_gather: copy the words (rsi) and settings (rdx) passed to execve into lx_args,
@@ -1739,6 +1812,8 @@ lx_load:
         push rbx
         push r12
         push r13
+        push r14
+        push r15
         mov eax, [rsi + 20]
         lea rbx, [rsi + rax]    ; the ELF file
         lea rsi, [rsi + 24]     ; its name: the last part of the path
@@ -1761,22 +1836,42 @@ lx_load:
         dec ecx
         jnz .nc
         mov byte [rdi], 0
-.nme:   mov r12, [rbx + 32]     ; where its pieces end
+.nme:   xor r14d, r14d          ; r14 = where it goes: 0 for fixed addresses,
+        cmp word [rbx + 16], 3  ; the start for a program that may go anywhere
+        jne .fx
+        mov r14d, LX_VIRT
+.fx:    mov r10, r14
+        mov r9d, LX_VIRT
+        call lx_span            ; r9 = where its pieces end
+        xor r15d, r15d          ; r15 = the loader for shared libraries it names, or 0
+        mov r12, [rbx + 32]
         add r12, rbx
         movzx r13d, word [rbx + 56]
-        mov r9d, LX_VIRT
-.e:     test r13d, r13d
+.it:    test r13d, r13d
         jz .end
-        cmp dword [r12], 1
-        jne .en
-        mov rax, [r12 + 16]
-        add rax, [r12 + 40]
-        cmp rax, r9
-        cmova r9, rax
-.en:    movzx eax, word [rbx + 54]
+        cmp dword [r12], 3
+        je .itf
+        movzx eax, word [rbx + 54]
         add r12, rax
         dec r13d
-        jmp .e
+        jmp .it
+.itf:   mov rdi, [r12 + 8]
+        add rdi, rbx
+        push r9
+        call lx_find
+        pop r9
+        test rax, rax
+        jz .no
+        mov r15d, [rax + 20]
+        add r15, rax            ; its ELF file
+        add r9, 0x1FFFFF        ; it goes at the next 2 MiB past the program
+        and r9, -0x200000
+        mov [lx_ib], r9
+        push rbx
+        mov rbx, r15
+        mov r10, r9
+        call lx_span
+        pop rbx
 .end:   push r9
         mov rdi, r9
         call lx_grow            ; memory for them
@@ -1795,22 +1890,15 @@ lx_load:
         add r9, 0xFFF
         and r9, -0x1000
         mov [rcx + P_BRK], r9   ; mmap starts past the program
-        mov r12, [rbx + 32]     ; copy each loadable piece into place
-        add r12, rbx
-        movzx r13d, word [rbx + 56]
-.ph:    test r13d, r13d
+        mov r10, r14            ; copy each loadable piece into place
+        call lx_place
+        test r15, r15
         jz .stack
-        cmp dword [r12], 1
-        jne .next
-        mov rdi, [r12 + 16]
-        mov rsi, [r12 + 8]
-        add rsi, rbx
-        mov rcx, [r12 + 32]
-        rep movsb
-.next:  movzx eax, word [rbx + 54]
-        add r12, rax
-        dec r13d
-        jmp .ph
+        push rbx
+        mov rbx, r15
+        mov r10, [lx_ib]
+        call lx_place
+        pop rbx
 .stack: lea rsi, [lx_args + 8]  ; the strings go at the top of the stack
         mov rcx, [lx_args_end]
         sub rcx, rsi
@@ -1820,9 +1908,16 @@ lx_load:
         mov rdi, rdx
         rep movsb
         mov r8, rdx             ; r8 = the strings
+        sub rdx, 16             ; 16 random bytes below them, for AT_RANDOM
+        mov rdi, rdx
+        mov esi, 16
+        push rdx
+        call lx_random
+        pop rdx
+        mov r11, rdx
         mov eax, [lx_args]
         mov ecx, [lx_args + 4]
-        lea r9, [rax + rcx + 13]        ; argc, the words, 0, the settings, 0, auxv
+        lea r9, [rax + rcx + 19]        ; argc, the words, 0, the settings, 0, auxv
         shl r9, 3
         sub rdx, r9
         and rdx, -16            ; the stack pointer, at argc
@@ -1845,6 +1940,7 @@ lx_load:
         jne .ahn
         mov r9, [r12 + 16]
         add r9, [rbx + 32]
+        add r9, r14
         jmp .ahd
 .ahn:   movzx eax, word [rbx + 54]
         add r12, rax
@@ -1869,13 +1965,35 @@ lx_load:
         stosq
         mov eax, 4096
         stosq
+        mov eax, 7              ; AT_BASE: where the loader is
+        stosq
+        xor eax, eax
+        test r15, r15
+        cmovnz rax, [lx_ib]
+        stosq
+        mov eax, 9              ; AT_ENTRY: where the program starts
+        stosq
+        mov rax, [rbx + 24]
+        add rax, r14
+        stosq
+        mov eax, 25             ; AT_RANDOM
+        stosq
+        mov rax, r11
+        stosq
         xor eax, eax            ; AT_NULL
         stosq
         stosq
-        mov rax, [rbx + 24]
+        mov rax, [rbx + 24]     ; start in the program, or in its loader
+        add rax, r14
+        test r15, r15
+        jz .out
+        mov rax, [r15 + 24]
+        add rax, [lx_ib]
         jmp .out
 .no:    xor eax, eax
-.out:   pop r13
+.out:   pop r15
+        pop r14
+        pop r13
         pop r12
         pop rbx
         ret
@@ -1891,6 +2009,47 @@ lx_load:
 .pend:  mov qword [rdi], 0
         add rdi, 8
         ret
+
+; lx_span: rbx = an ELF file, r10 = where it goes. r9 = the higher of r9 and its end.
+lx_span:
+        mov r8, [rbx + 32]
+        add r8, rbx
+        movzx ecx, word [rbx + 56]
+.e:     test ecx, ecx
+        jz .r
+        cmp dword [r8], 1
+        jne .n
+        mov rax, [r8 + 16]
+        add rax, [r8 + 40]
+        add rax, r10
+        cmp rax, r9
+        cmova r9, rax
+.n:     movzx eax, word [rbx + 54]
+        add r8, rax
+        dec ecx
+        jmp .e
+.r:     ret
+
+; lx_place: rbx = an ELF file, r10 = where it goes. Copy its loadable pieces there.
+lx_place:
+        mov r8, [rbx + 32]
+        add r8, rbx
+        movzx edx, word [rbx + 56]
+.p:     test edx, edx
+        jz .r
+        cmp dword [r8], 1
+        jne .n
+        mov rdi, [r8 + 16]
+        add rdi, r10
+        mov rsi, [r8 + 8]
+        add rsi, rbx
+        mov rcx, [r8 + 32]
+        rep movsb
+.n:     movzx eax, word [rbx + 54]
+        add r8, rax
+        dec edx
+        jmp .p
+.r:     ret
 
 ; ---- Time ----
 
@@ -2574,6 +2733,47 @@ lx_enospc:
         ret
 lx_eisdir:
         mov rax, -21            ; EISDIR
+        ret
+
+lx_openat:                      ; openat(folder, path, flags): from the working folder only
+        cmp edi, -100           ; AT_FDCWD
+        je .ok
+        cmp byte [rsi], '/'
+        jne lx_einval
+.ok:    mov rdi, rsi
+        mov rsi, rdx
+        jmp lx_open
+
+lx_fstatat:                     ; newfstatat(folder, path, buf, flags)
+        test r10d, 0x1000       ; AT_EMPTY_PATH with no path: the folder's own file
+        jz .path
+        cmp byte [rsi], 0
+        jne .path
+        mov rsi, rdx
+        jmp lx_fstat
+.path:  cmp edi, -100           ; AT_FDCWD
+        je .ok
+        cmp byte [rsi], '/'
+        jne lx_einval
+.ok:    mov rdi, rsi
+        mov rsi, rdx
+        jmp lx_stat
+
+lx_prlimit:                     ; prlimit64(pid, what, new, old): no limits but these
+        test r10, r10
+        jz lx_zero
+        mov rax, -1             ; RLIM_INFINITY
+        mov rcx, rax
+        cmp esi, 7              ; RLIMIT_NOFILE: the open-file table
+        jne .st
+        mov eax, LX_FDS
+        mov ecx, eax
+.st:    cmp esi, 3              ; RLIMIT_STACK: the 2 MiB a program gets
+        jne .put
+        mov eax, 0x200000
+.put:   mov [r10], rax
+        mov [r10 + 8], rcx
+        xor eax, eax
         ret
 
 lx_stat:                        ; stat(path, buf)
@@ -4553,6 +4753,7 @@ lx_bare:
         LXF EXE, "/bin/glassconf", "programs/glassconf"
         LXF EXE, "/bin/tileconf", "programs/tileconf"
         LXF EXE, "/bin/stripconf", "programs/stripconf"
+        LXF EXE, "/bin/dash", "build/host/dash"
 %ifdef DESK
         LXF EXE, "/bin/frame", "programs/frame"
         LXF EXE, "/bin/tile", "programs/tile"
@@ -4566,6 +4767,11 @@ lx_bare:
         LXDEV FT_TTY, "/dev/tty"
         LXDEV FT_PTM, "/dev/ptmx"
         LXF DIR, "/dev/pts"
+        LXF DIR, "/lib"
+        LXF DIR, "/lib/x86_64-linux-gnu"
+        LXF EXE, "/lib/x86_64-linux-gnu/libc.so.6", "build/host/libc.so.6"
+        LXF DIR, "/lib64"
+        LXF EXE, "/lib64/ld-linux-x86-64.so.2", "build/host/ld-linux-x86-64.so.2"
 %ifdef DESK
         LXF DIR, "/dev/dri"
         LXDEV FT_DRM, "/dev/dri/card0"
@@ -4616,6 +4822,7 @@ lx_host_rsp:    resq 1
 lx_fsnow:       resq 1          ; the FS base loaded now
 lx_seed:        resq 1          ; getrandom's state
 lx_args_end:    resq 1
+lx_ib:          resq 1          ; where lx_load put a program's loader
 lx_nextpid:     resd 1
 lx_kb_head:     resd 1
 lx_kb_tail:     resd 1
