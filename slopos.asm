@@ -296,6 +296,25 @@ print:  push rbx
         pop rbx
         ret
 
+; pci: eax = PCI setting ecx (a dword) of slot ebx on bus 0. dx = the data port.
+pci:    mov eax, ebx
+        shl eax, 11
+        or eax, ecx
+        bts eax, 31
+        mov edx, 0xCF8
+        out dx, eax
+        mov dl, 0xFC
+        in eax, dx
+        ret
+
+; phys: rax = an address in the image. rax = where that is in memory, for a card.
+phys:   push rcx
+        lea rcx, [image]
+        sub rax, rcx
+        add rax, [img_phys]
+        pop rcx
+        ret
+
 ; irq_on: let hardware interrupt line edi (0 to 15) through.
 irq_on: mov ecx, edi
         mov edx, 0x21

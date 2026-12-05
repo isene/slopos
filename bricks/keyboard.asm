@@ -64,12 +64,7 @@ keyboard:
         test al, 0x20           ; a mouse byte
         in al, 0x60
         jnz .mouse
-        push rax
-        movzx esi, al           ; the raw code, for programs that read keys themselves
-        mov edi, SCAN
-        call send
-        pop rax
-        call .scan
+        call kb_code
         jmp .read
 .done:  ret
 .mouse: movzx ecx, byte [kb_mn] ; al = its byte number ecx of a move
@@ -129,7 +124,16 @@ keyboard:
         mov al, cl
         out 0x64, al
         ret
-.scan:  cmp al, 0xE0            ; al = a scan code
+
+; kb_code: al = a scan code (set 1), from this keyboard or a USB one. Pass it on raw as
+; SCAN, for programs that read keys themselves, and as a KEY.
+kb_code:
+        push rax
+        movzx esi, al
+        mov edi, SCAN
+        call send
+        pop rax
+        cmp al, 0xE0
         je .e0
         cmp byte [kb_e0], 0
         mov byte [kb_e0], 0

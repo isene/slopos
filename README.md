@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.24-blue)
+![Version](https://img.shields.io/badge/version-0.0.25-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -61,6 +61,7 @@ Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
 | serial   | Prints `TEXT` to the first serial port; turns bytes from it into `KEY`s |
 | screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines; reads terminal codes; steps aside while a program draws the screen |
 | keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout), and passes each raw code on as `SCAN`; turns the PS/2 mouse's moves into `MOUSE` |
+| usb      | Drives the USB chip (xHCI): turns what USB keyboards and mice report into the same `SCAN`, `KEY` and `MOUSE` |
 | timer    | Ticks 100 times a second and sends `TICK` (comes with the linux brick) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
 | linux    | Runs Linux programs, answering their system calls: bare (`make bare`) or the CHasm desktop (`make desk`) |
@@ -78,9 +79,9 @@ Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
 | `RESUME` | The linux brick runs its program a bit further (it sends this to itself) |
 | `SIZE`  | How much text the screen fits: `n` columns, the first data word rows |
 | `TICK`  | The timer ticked: the first data word is milliseconds since boot |
-| `SCAN`  | `n` is a raw scan code from the PS/2 keyboard |
+| `SCAN`  | `n` is a raw scan code (PS/2 set 1), from the PS/2 or a USB keyboard |
 | `DISPLAY` | `n` is 1 while a program draws the whole screen, 0 when it gives it back |
-| `MOUSE` | The PS/2 mouse moved: `n` is the buttons held, the data words the steps right, down and up on the wheel |
+| `MOUSE` | A mouse moved: `n` is the buttons held, the data words the steps right, down and up on the wheel |
 
 New types go in `types.inc`.
 
@@ -176,8 +177,8 @@ The brick plays the parts of Linux they use:
 
 - a screen, `/dev/dri/card0`: frame draws a picture in memory and asks
   to show it, and the brick copies it to the real screen;
-- a keyboard and mouse, `/dev/input/event0`, fed by the PS/2 keyboard
-  and mouse, and the mouse pointer, which the brick draws over frame's
+- a keyboard and mouse, `/dev/input/event0`, fed by the PS/2 and USB
+  keyboards and mice, and the mouse pointer, which the brick draws over frame's
   picture as a graphics card would;
 - Unix sockets, so tile and glass talk X11 to frame;
 - terminals (`/dev/ptmx`), so glass can run bare, and line mode, where
@@ -278,8 +279,8 @@ Type `dash` in bare for Debian's shell; Ctrl-D ends it.
 
 Copy `slopos.efi` to a FAT32 USB stick as `EFI/BOOT/BOOTX64.EFI`, switch
 off Secure Boot, and boot from the stick. It needs a CPU with 1 GiB pages
-(Intel since 2010, AMD since 2007) and a PS/2 keyboard, which is what most
-laptop keyboards are inside. It has not been tried on real hardware yet.
+(Intel since 2010, AMD since 2007), and a PS/2 keyboard, which is what most
+laptop keyboards are inside, or a USB one plugged in before it boots. It has not been tried on real hardware yet.
 
 ## How it boots
 
@@ -296,8 +297,9 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 
 ## What it cannot do yet
 
-No USB, no disk but QEMU's own (virtio), and no sound card but QEMU's
-AC97. Ctrl-C in a
+USB only for keyboards and mice plugged into the computer itself before it
+boots: no hubs, no USB sticks. No disk but QEMU's own (virtio), and no sound
+card but QEMU's AC97. Ctrl-C in a
 terminal stops nothing: it reaches the program as a key. No power saving beyond
 halting the CPU between interrupts.
 

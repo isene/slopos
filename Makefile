@@ -9,8 +9,10 @@ MEM = 256
 NET = -nic user,model=virtio-net-pci,ipv6=off
 # a sound card, AC97, played through PulseAudio or PipeWire (AUDIO=none for silence)
 AUDIO = pa
+# a USB keyboard and mouse, which take QEMU's keys and moves from the PS/2 ones (USB= for none)
+USB = -device qemu-xhci -device usb-kbd -device usb-mouse
 QEMU = qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m $(MEM) $(NET) \
-	-audiodev $(AUDIO),id=snd -device AC97,audiodev=snd \
+	-audiodev $(AUDIO),id=snd -device AC97,audiodev=snd $(USB) \
 	-drive if=pflash,format=raw,readonly=on,file=$(OVMF)/OVMF_CODE_4M.fd \
 	-drive if=pflash,format=raw,file=build/vars.fd \
 	-drive if=virtio,format=raw,file=fat:rw:$(ESP) \

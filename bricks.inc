@@ -2,6 +2,7 @@
 BRICK serial
 BRICK screen
 BRICK keyboard
+BRICK usb               ; USB keyboards and mice, through an xHCI controller
 %ifdef DESK
   %define LINUX
 %endif

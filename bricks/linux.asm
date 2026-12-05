@@ -5650,7 +5650,7 @@ lx_diskinit:
         push r12
         xor ebx, ebx
 .slot:  xor ecx, ecx
-        call lx_pci
+        call pci
         cmp eax, 0x10011AF4     ; virtio (0x1AF4), a disk (0x1001)
         jne .next
         call lx_dtry
@@ -5705,11 +5705,11 @@ lx_diskinit:
 ; lx_dsec. eax = 1 when it is big enough and has the mark, else 0 (and it is off).
 lx_dtry:
         mov ecx, 4
-        call lx_pci
+        call pci
         or eax, 5               ; it may answer I/O and reach memory itself
         out dx, ax
         mov ecx, 0x10
-        call lx_pci
+        call pci
         and eax, 0xFFFC
         mov [lx_dio], eax
         lea edx, [rax + 0x12]
@@ -5756,19 +5756,19 @@ lx_dtry:
         add rax, rdi
         mov [lx_dqu], rax       ; on a new page, those it is done with
         mov rax, rdi
-        call lx_phys
+        call phys
         shr rax, 12
         mov edx, [lx_dio]
         add edx, 8
         out dx, eax             ; where the queue is, in pages
         lea rax, [lx_dhdr]      ; descriptor 0: what to do, then 1
-        call lx_phys
+        call phys
         mov [lx_dq], rax
         mov dword [lx_dq + 8], 16
         mov dword [lx_dq + 12], 1 << 16 | 1
         mov word [lx_dq + 30], 2        ; descriptor 1, the bytes, then 2
         lea rax, [lx_dst]       ; descriptor 2: the disk writes how it went
-        call lx_phys
+        call phys
         mov [lx_dq + 32], rax
         mov dword [lx_dq + 40], 1
         mov word [lx_dq + 44], 2
@@ -5777,7 +5777,7 @@ lx_dtry:
         mov al, 7               ; status: ready
         out dx, al
         lea rax, [lx_dsec]
-        call lx_phys
+        call phys
         mov rsi, rax
         xor edx, edx
         mov ecx, 512
@@ -5881,7 +5881,7 @@ lx_flush:
         mov [lx_dused], rax
         mov [lx_dsec + 8], rax
         lea rax, [lx_dsec]
-        call lx_phys
+        call phys
         mov rsi, rax
         xor edx, edx
         mov ecx, 512
@@ -5964,7 +5964,7 @@ lx_sndinit:
         push rbx
         xor ebx, ebx
 .slot:  xor ecx, ecx
-        call lx_pci
+        call pci
         cmp eax, 0x24158086     ; Intel (0x8086), 82801AA AC97 (0x2415)
         je .found
         inc ebx
@@ -5972,15 +5972,15 @@ lx_sndinit:
         jb .slot
         jmp .out                ; no card: /dev/dsp says so
 .found: mov ecx, 4
-        call lx_pci
+        call pci
         or eax, 5               ; it may answer I/O and reach memory itself
         out dx, ax
         mov ecx, 0x10
-        call lx_pci
+        call pci
         and eax, 0xFFFC
         mov [lx_sdam], eax      ; the mixer
         mov ecx, 0x14
-        call lx_pci
+        call pci
         and eax, 0xFFFC
         mov r8d, eax            ; the bus master
         lea edx, [r8 + 0x2C]    ; out of cold reset
@@ -6015,7 +6015,7 @@ lx_sndinit:
         jnz .rst
         jmp .out
 .list:  lea rax, [lx_sdbuf]     ; each buffer's place, in the list the card reads
-        call lx_phys
+        call phys
         lea rdi, [lx_sdbdl]
         mov ecx, SD_BUFS
 .bd:    mov [rdi], eax
@@ -6025,7 +6025,7 @@ lx_sndinit:
         dec ecx
         jnz .bd
         lea rax, [lx_sdbdl]
-        call lx_phys
+        call phys
         lea edx, [r8 + 0x10]
         out dx, eax
         mov [lx_sdbm], r8d
@@ -6169,32 +6169,12 @@ lx_dspctl:
 ; every packet goes to its gateway. A TCP connection has two channels, as a socket
 ; has, with the network at their other end, so read, write and poll work unchanged.
 
-; lx_pci: eax = PCI setting ecx (a dword) of slot ebx on bus 0. dx = the data port.
-lx_pci: mov eax, ebx
-        shl eax, 11
-        or eax, ecx
-        bts eax, 31
-        mov edx, 0xCF8
-        out dx, eax
-        mov dl, 0xFC
-        in eax, dx
-        ret
-
-; lx_phys: rax = an address in the image. rax = where that is in memory, for the card.
-lx_phys:
-        push rcx
-        lea rcx, [image]
-        sub rax, rcx
-        add rax, [img_phys]
-        pop rcx
-        ret
-
 ; lx_netinit: find the card, give it its queues and buffers, and switch it on.
 lx_netinit:
         push rbx
         xor ebx, ebx
 .slot:  xor ecx, ecx
-        call lx_pci
+        call pci
         cmp eax, 0x10001AF4     ; virtio (0x1AF4), a network card (0x1000)
         je .found
         inc ebx
@@ -6202,15 +6182,15 @@ lx_netinit:
         jb .slot
         jmp .out                ; no card: no network, and no work for it
 .found: mov ecx, 0x3C
-        call lx_pci
+        call pci
         movzx eax, al
         mov [lx_nirq], eax      ; its interrupt line
         mov ecx, 4
-        call lx_pci
+        call pci
         or eax, 5               ; it may answer I/O and reach memory itself
         out dx, ax
         mov ecx, 0x10
-        call lx_pci
+        call pci
         and eax, 0xFFFC
         mov [lx_nio], eax       ; its registers, as I/O ports
         lea edx, [rax + 0x12]
@@ -6246,7 +6226,7 @@ lx_netinit:
         add rax, rdi
         mov [lx_vqu + rbx * 8], rax     ; and on a new page, those it is done with
         mov rax, rdi
-        call lx_phys
+        call phys
         shr rax, 12
         mov edx, [lx_nio]
         add edx, 8
@@ -6258,7 +6238,7 @@ lx_netinit:
 .d:     mov eax, ecx
         shl eax, 11
         lea rax, [lx_nbufs + rax]
-        call lx_phys
+        call phys
         mov edx, ecx
         shl edx, 4
         mov [lx_vq + rdx], rax  ; in: the card writes it

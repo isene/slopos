@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.25 (2026-12-05)
+
+- USB keyboards and mice. The new usb brick drives the xHCI chip that
+  PCs have had since about 2012, sets up each keyboard and mouse plugged
+  in at boot, and turns their reports into the same scan codes and mouse
+  moves the PS/2 brick sends, so bare, frame and everything above them
+  take them unchanged. It takes the chip from the firmware and gives it
+  the scratch pages it asks for, as real PCs need.
+- `make` gives QEMU a USB keyboard and mouse (`USB=` for PS/2 alone).
+- `make test` moves the pointer with both mice and types into glass on
+  the USB keyboard.
+
 ## 0.0.24 (2026-12-05)
 
 - Sound. The linux brick drives QEMU's AC97 card, and programs play

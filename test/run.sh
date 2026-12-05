@@ -22,7 +22,7 @@ boot() {
     cp $OVMF/OVMF_VARS_4M.fd "$T/vars.fd"
     mkfifo "$T/s.in" "$T/s.out" "$T/m.in" "$T/m.out"
     # An IDE disk made one boot in three stall in the firmware; virtio does not.
-    qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m "${2:-256}" ${NET:--net none} ${SND:-} -display none \
+    qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m "${2:-256}" ${NET:--net none} ${SND:-} ${USB:-} -display none \
         -drive if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd \
         -drive if=pflash,format=raw,file="$T/vars.fd" \
         -drive if=virtio,format=raw,file=fat:rw:"$T/esp" ${DISK:+-drive if=virtio,format=raw,file=$DISK} \
@@ -63,6 +63,12 @@ seen_re() {
 }
 type_line() { printf '%s\r' "$1" >&3; }
 keys() { for k in "$@"; do echo "sendkey $k" >&4; sleep 0.05; done; }
+# mouse NAME: send QEMU's mouse moves to the mouse whose name has NAME in it
+mouse() {
+    echo "info mice" >&4
+    sleep 0.5
+    echo "mouse_set $(tr -d '\r' < "$T/monitor" | grep -a "$1" | tail -1 | grep -oE '#[0-9]+' | tr -d '#')" >&4
+}
 # ink FILE [RRGGBB [ROWS]]: how many pixels on a screen dump have that colour (the text
 # colour if none), in the top ROWS pixel rows if given (the bottom ones if ROWS < 0)
 ink() {
@@ -188,7 +194,9 @@ printf q >&3
 for _ in $(seq 100); do [ "$(lines | grep -oF '[?1049l' | wc -l)" -gt "$n" ] && break; sleep 0.1; done
 type_line bareconf
 has "W:save" && ok "bareconf opens" || bad "bareconf opens"
-printf q >&3
+n=$(lines | grep -oF '[?1049l' | wc -l)
+printf q >&3                    # keys typed before it quits would reach it
+for _ in $(seq 100); do [ "$(lines | grep -oF '[?1049l' | wc -l)" -gt "$n" ] && break; sleep 0.1; done
 type_line "show /nope3"
 has "show: cannot open file: /nope3" && ok "q quits pointer and bareconf" || bad "q quits pointer and bareconf"
 type_line "pwd > /note"
@@ -292,7 +300,7 @@ case "$r" in 0.9*|1.0*) t=${r#*, }; t=${t% turns} ;; *) t=0 ;; esac
     || bad "the sound card plays 1 s of 440 Hz ($r)"
 
 exec 3>&- 4>&-
-boot "$T/desk.efi" 2048
+USB="-device qemu-xhci -device usb-kbd -device usb-mouse" boot "$T/desk.efi" 2048
 has "frame: first PAGE_FLIP rc=0" && ok "frame, the CHasm display server, takes the screen" \
     || bad "frame, the CHasm display server, takes the screen"
 has "tile: fork-exec: glass" && ok "tile starts the status bar and glass" || bad "tile starts the status bar and glass"
@@ -304,20 +312,29 @@ red=$(ink "$T/f.ppm" ff0000 60)
 [ "$red" -gt 100 ] && ok "glass shows bare's red prompt ($red red pixels)" \
     || bad "glass shows bare's red prompt ($red red pixels)"
 p1=$(spot "$T/p1.ppm" 7f7f7f)       # the grey inside frame's arrow
+mouse PS/2
 echo "mouse_move 200 100" >&4
 sleep 1
 p2=$(spot "$T/p2.ppm" 7f7f7f)
 read -r x1 y1 <<< "$p1"
 read -r x2 y2 <<< "$p2"
 [ "$p1" != none ] && [ $((x2 - x1)) = 200 ] && [ $((y2 - y1)) = 100 ] \
-    && ok "frame draws the mouse pointer, and it moves with the mouse ($p1 -> $p2)" \
-    || bad "frame draws the mouse pointer, and it moves with the mouse ($p1 -> $p2)"
+    && ok "frame draws the mouse pointer, and it moves with the PS/2 mouse ($p1 -> $p2)" \
+    || bad "frame draws the mouse pointer, and it moves with the PS/2 mouse ($p1 -> $p2)"
+has "usb: mouse" && mouse "HID Mouse"
+echo "mouse_move -100 -50" >&4
+sleep 1
+p3=$(spot "$T/p3.ppm" 7f7f7f)
+read -r x3 y3 <<< "$p3"
+[ "$p2" != none ] && [ $((x3 - x2)) = -100 ] && [ $((y3 - y2)) = -50 ] \
+    && ok "the pointer moves with the USB mouse too ($p2 -> $p3)" \
+    || bad "the pointer moves with the USB mouse too ($p2 -> $p3)"
 white=$(ink "$T/f.ppm" ffffff 130)
 keys p w d ret
 sleep 2
 white2=$(ink "$T/g.ppm" ffffff 130)
-[ "$white2" -gt $((white + 100)) ] && ok "keys reach bare in glass, through frame ($white -> $white2 white pixels)" \
-    || bad "keys reach bare in glass, through frame ($white -> $white2 white pixels)"
+[ "$white2" -gt $((white + 100)) ] && ok "keys from the USB keyboard reach bare in glass ($white -> $white2 white pixels)" \
+    || bad "keys from the USB keyboard reach bare in glass ($white -> $white2 white pixels)"
 keys s c r i b e spc slash shift-r shift-e shift-a shift-d shift-m shift-e dot m d ret
 sleep 3
 md=$(ink "$T/h.ppm" 5fd7ff -30)
