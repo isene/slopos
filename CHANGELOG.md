@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.16 (2026-12-05)
+
+- A mouse. The keyboard brick reads the PS/2 mouse, with its wheel, and
+  sends a `MOUSE` message for each move. The linux brick turns them into
+  input events on `/dev/input/event0`, so frame moves its pointer, and
+  clicks and the wheel reach X programs (`xev` shows them).
+- The linux brick draws frame's pointer over the screen; it answers
+  DRM's cursor call as a graphics card would.
+- `make test` checks that the pointer shows and moves with the mouse.
+
 ## 0.0.15 (2026-12-05)
 
 - gaze, a GTK4 browser built on WebKit, runs and shows a page: add its

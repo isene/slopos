@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.15-blue)
+![Version](https://img.shields.io/badge/version-0.0.16-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -60,7 +60,7 @@ Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
 |-------|--------------|
 | serial   | Prints `TEXT` to the first serial port; turns bytes from it into `KEY`s |
 | screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines; reads terminal codes; steps aside while a program draws the screen |
-| keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout), and passes each raw code on as `SCAN` |
+| keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout), and passes each raw code on as `SCAN`; turns the PS/2 mouse's moves into `MOUSE` |
 | timer    | Ticks 100 times a second and sends `TICK` (comes with the linux brick) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
 | linux    | Runs Linux programs, answering their system calls: bare (`make bare`) or the CHasm desktop (`make desk`) |
@@ -80,6 +80,7 @@ Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
 | `TICK`  | The timer ticked: the first data word is milliseconds since boot |
 | `SCAN`  | `n` is a raw scan code from the PS/2 keyboard |
 | `DISPLAY` | `n` is 1 while a program draws the whole screen, 0 when it gives it back |
+| `MOUSE` | The PS/2 mouse moved: `n` is the buttons held, the data words the steps right, down and up on the wheel |
 
 New types go in `types.inc`.
 
@@ -169,7 +170,9 @@ The brick plays the parts of Linux they use:
 
 - a screen, `/dev/dri/card0`: frame draws a picture in memory and asks
   to show it, and the brick copies it to the real screen;
-- a keyboard, `/dev/input/event0`, fed by the PS/2 keyboard;
+- a keyboard and mouse, `/dev/input/event0`, fed by the PS/2 keyboard
+  and mouse, and the mouse pointer, which the brick draws over frame's
+  picture as a graphics card would;
 - Unix sockets, so tile and glass talk X11 to frame;
 - terminals (`/dev/ptmx`), so glass can run bare;
 - pipes, `poll`, the clock, and word when a child program ends;
@@ -178,7 +181,8 @@ The brick plays the parts of Linux they use:
   through a socket, which WebKit's helper programs use.
 
 Mod4 (the Windows key) + Return opens another glass, and Mod4+Tab
-changes the layout. The settings are in `programs/`: `tilerc`,
+changes the layout. A click in the QEMU window hands the mouse to
+SlopOS; Ctrl+Alt+G gives it back. The settings are in `programs/`: `tilerc`,
 `striprc`, `glassrc` and `framerc`. The idle desktop costs QEMU about
 1% of one CPU core.
 
@@ -277,7 +281,7 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 
 ## What it cannot do yet
 
-No disk driver, network, USB, mouse or sound. The only files are the
+No disk driver, network, USB or sound. The only files are the
 ones built in and `\files`, read from the boot disk at start, and what a
 program writes is gone at the next start. Terminals
 have no line mode. No power saving beyond

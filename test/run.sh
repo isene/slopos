@@ -79,6 +79,22 @@ rows = int(sys.argv[3])
 part = d[h:h + rows * w * 3] if rows > 0 else d[len(d) + rows * w * 3:] if rows < 0 else d[h:]
 print(part.count(bytes.fromhex(sys.argv[2])))' "$1" "${2:-f2e8cf}" "${3:-0}"
 }
+# spot FILE RRGGBB: the left and top edges of the pixels of that colour on a screen dump
+spot() {
+    rm -f "$1"
+    echo "screendump $1" >&4
+    for _ in $(seq 50); do [ -s "$1" ] && break; sleep 0.1; done
+    sleep 0.5
+    python3 -c '
+import sys
+d = open(sys.argv[1], "rb").read()
+h = d.index(b"255\n") + 4
+w = int(d[:h].split()[1])
+c = bytes.fromhex(sys.argv[2])
+p = d[h:]
+at = [i // 3 for i in range(0, len(p) - 2, 3) if p[i:i + 3] == c]
+print(min(a % w for a in at), min(a // w for a in at)) if at else print("none")' "$1" "$2"
+}
 
 seen "slop> " && ok "boots to a prompt" || bad "boots to a prompt"
 type_line help
@@ -210,6 +226,15 @@ clock=$(ink "$T/f.ppm" eeeeee 22)
 red=$(ink "$T/f.ppm" ff0000 60)
 [ "$red" -gt 100 ] && ok "glass shows bare's red prompt ($red red pixels)" \
     || bad "glass shows bare's red prompt ($red red pixels)"
+p1=$(spot "$T/p1.ppm" 7f7f7f)       # the grey inside frame's arrow
+echo "mouse_move 200 100" >&4
+sleep 1
+p2=$(spot "$T/p2.ppm" 7f7f7f)
+read -r x1 y1 <<< "$p1"
+read -r x2 y2 <<< "$p2"
+[ "$p1" != none ] && [ $((x2 - x1)) = 200 ] && [ $((y2 - y1)) = 100 ] \
+    && ok "frame draws the mouse pointer, and it moves with the mouse ($p1 -> $p2)" \
+    || bad "frame draws the mouse pointer, and it moves with the mouse ($p1 -> $p2)"
 white=$(ink "$T/f.ppm" ffffff 130)
 keys p w d ret
 sleep 2

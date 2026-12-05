@@ -1,4 +1,5 @@
-; keyboard: KEYs from the PS/2 keyboard (the i8042 chip), US layout.
+; keyboard: KEYs from the PS/2 keyboard (US layout) and MOUSE moves from the PS/2
+; mouse. Both sit on one chip, the i8042.
 keyboard:
         mov eax, [rdi]
         cmp eax, IRQ
@@ -8,35 +9,61 @@ keyboard:
         in al, 0x64
         cmp al, 0xFF            ; no chip there
         je .done
+        mov cl, 0xA8            ; the mouse port on
+        call .cmd
         mov cl, 0x20            ; read the chip's settings
         call .cmd
 .full:  in al, 0x64
         test al, 1
         jz .full
         in al, 0x60
-        or al, 0x41             ; interrupt on a key; translate to scan code set 1
-        and al, ~0x10           ; keyboard on
+        or al, 0x43             ; interrupt on a key and on a mouse byte; translate to
+        and al, ~0x30           ; scan code set 1; keyboard and mouse on
         mov ah, al
         mov cl, 0x60            ; write the settings
         call .cmd
         call .ready
         mov al, ah
         out 0x60, al
+        mov byte [kb_mlen], 3
+        mov al, 0xF6            ; the mouse: its defaults
+        call .aux
+        cmp al, 0xFA            ; no answer: no mouse
+        jne .flush
+        lea rsi, [kb_wheel]
+.wh:    lodsb
+        test al, al
+        jz .id
+        call .aux
+        jmp .wh
+.id:    call .byte              ; 3 or 4: it has a wheel and sends 4 bytes a move
+        cmp al, 3
+        je .w4
+        cmp al, 4
+        jne .en
+.w4:    mov byte [kb_mlen], 4
+.en:    mov al, 0xF4            ; send moves
+        call .aux
 .flush: in al, 0x64             ; drop anything left from UEFI
         test al, 1
         jz .on
         in al, 0x60
         jmp .flush
-.on:    mov edi, 1
+.on:    mov edi, 12
+        call irq_on
+        mov edi, 1
         jmp irq_on
-.irq:   cmp dword [rdi + 4], 1
+.irq:   mov eax, [rdi + 4]
+        cmp eax, 1
+        je .read
+        cmp eax, 12
         jne .done
 .read:  in al, 0x64
         test al, 1
         jz .done
-        test al, 0x20           ; a mouse byte: drop it
+        test al, 0x20           ; a mouse byte
         in al, 0x60
-        jnz .read
+        jnz .mouse
         push rax
         movzx esi, al           ; the raw code, for programs that read keys themselves
         mov edi, SCAN
@@ -45,6 +72,55 @@ keyboard:
         call .scan
         jmp .read
 .done:  ret
+.mouse: movzx ecx, byte [kb_mn] ; al = its byte number ecx of a move
+        test ecx, ecx
+        jnz .mb
+        test al, 8              ; a move's first byte has bit 3 set; until one comes,
+        jz .read                ; the bytes are out of step
+.mb:    mov [kb_mp + rcx], al
+        inc ecx
+        mov [kb_mn], cl
+        cmp cl, [kb_mlen]
+        jb .read
+        mov byte [kb_mn], 0
+        call .move
+        jmp .read
+.move:  movzx esi, byte [kb_mp] ; the buttons, and the signs of x and y
+        movzx edx, byte [kb_mp + 1]
+        test esi, 0x10
+        jz .mx
+        sub edx, 256
+.mx:    movzx ecx, byte [kb_mp + 2]
+        test esi, 0x20
+        jz .my
+        sub ecx, 256
+.my:    neg ecx                 ; the mouse counts y up, the screen down
+        mov al, [kb_mp + 3]     ; the wheel: 4 bits, counted toward you
+        shl al, 4
+        sar al, 4
+        neg al
+        movsx r8, al
+        movsxd rdx, edx
+        movsxd rcx, ecx
+        and esi, 7
+        mov edi, MOUSE
+        jmp send
+.aux:   mov ah, al              ; al = a byte for the mouse; al = its answer (0xFA)
+        mov cl, 0xD4
+        call .cmd
+        call .ready
+        mov al, ah
+        out 0x60, al
+.byte:  mov ecx, 1 << 16        ; al = the next byte from the chip, or 0 if none comes
+.bw:    in al, 0x64
+        test al, 1
+        jnz .bgot
+        dec ecx
+        jnz .bw
+        xor eax, eax
+        ret
+.bgot:  in al, 0x60
+        ret
 .ready: in al, 0x64             ; wait until the chip takes a byte
         test al, 2
         jnz .ready
@@ -89,6 +165,8 @@ keyboard:
 .e0:    mov byte [kb_e0], 1
 .ret:   ret
 
+kb_wheel: db 0xF3, 200, 0xF3, 100, 0xF3, 80, 0xF2, 0  ; rates 200, 100, 80 ask for the
+                                ; wheel; then its id
 kb_map:                         ; scan codes 0 to 57, then the same with Shift
         db 0, 27, "1234567890-=", 8, 9, "qwertyuiop[]", 13, 0
         db "asdfghjkl;'`", 0, "\zxcvbnm,./", 0, "*", 0, " "
@@ -99,4 +177,7 @@ section .bss
 kb_shift:       resb 1
 kb_ctrl:        resb 1
 kb_e0:          resb 1
+kb_mn:          resb 1          ; bytes of the mouse's move so far
+kb_mlen:        resb 1          ; bytes a move has: 3, or 4 with a wheel
+kb_mp:          resb 4          ; the move
 section .text

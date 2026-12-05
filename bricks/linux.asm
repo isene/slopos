@@ -157,13 +157,13 @@ LX_ENC   equ 32
 LX_CONN  equ 33
 
 linux:  mov eax, [rdi]
-        cmp eax, DISPLAY
+        cmp eax, MOUSE
         ja .ret
         lea rcx, [lx_on]
         jmp [rcx + rax * 8]
 .ret:   ret
 lx_on:  dq lx_start, lx_key, linux.ret, linux.ret, linux.ret, linux.ret, lx_run
-        dq lx_size, lx_tick, lx_scan, linux.ret
+        dq lx_size, lx_tick, lx_scan, linux.ret, lx_mouse
 
 lx_size:
         mov eax, [rdi + 4]
@@ -244,6 +244,51 @@ lx_scan:
         call lx_kev
         jmp lx_wake
 .ret:   ret
+
+; A mouse move: input events for /dev/input/event0 too, as a Linux mouse makes them.
+lx_mouse:
+        push rbx
+        push r12
+        mov rbx, rdi
+        movzx r12d, byte [lx_mbtn]
+        mov eax, [rbx + 4]
+        mov [lx_mbtn], al
+        xor r12d, eax           ; the buttons that changed
+        xor ecx, ecx
+.b:     bt r12d, ecx
+        jnc .nb
+        push rcx
+        mov edx, [rbx + 4]
+        shr edx, cl
+        and edx, 1              ; 1: pressed, 0: let go
+        add ecx, 0x110          ; BTN_LEFT, BTN_RIGHT, BTN_MIDDLE
+        mov eax, 1              ; EV_KEY
+        call lx_kev
+        pop rcx
+.nb:    inc ecx
+        cmp ecx, 3
+        jb .b
+        xor ecx, ecx            ; REL_X
+        mov edx, [rbx + 8]
+        call .rel
+        mov ecx, 1              ; REL_Y
+        mov edx, [rbx + 16]
+        call .rel
+        mov ecx, 8              ; REL_WHEEL
+        mov edx, [rbx + 24]
+        call .rel
+        xor eax, eax            ; EV_SYN
+        xor ecx, ecx
+        xor edx, edx
+        call lx_kev
+        pop r12
+        pop rbx
+        jmp lx_wake
+.rel:   test edx, edx
+        jz .r
+        mov eax, 2              ; EV_REL
+        jmp lx_kev
+.r:     ret
 
 ; lx_kev: queue an input event: ax = type, cx = code, edx = value.
 lx_kev: mov r8d, [lx_kev_tail]
@@ -5438,7 +5483,7 @@ lx_evdev:
         jmp lx_zero
 .types: test r8d, r8d
         jz lx_zero
-        mov byte [rdx], 3       ; EV_SYN and EV_KEY
+        mov byte [rdx], 7       ; EV_SYN, EV_KEY and EV_REL: keyboard and mouse
         jmp lx_zero
 .name:  lea rsi, [lx_kbname]
         mov rdi, rdx
@@ -5518,6 +5563,7 @@ lx_drmcalls:
         LXCALL 0xC01064B3, lx_dmap      ; MAP_DUMB
         LXCALL 0xC01C64AE, lx_daddfb    ; ADDFB
         LXCALL 0x0000641E, lx_zero      ; SET_MASTER
+        LXCALL 0xC01C64A3, lx_dcursor   ; CURSOR
         LXCALL 0x0000641F, lx_zero      ; DROP_MASTER
         LXCALL 0xC0406400, lx_zero      ; VERSION
         LXCALL 0xC00464AF, lx_zero      ; RMFB
@@ -5701,7 +5747,120 @@ lx_show:
         jmp .row
 .done:  pop r12
         pop rbx
+        mov r9d, 1              ; the pointer over the new picture
+        call lx_curpaint
         jmp lx_zero
+
+; CURSOR: the pointer's picture (a 64x64 dumb buffer, flag 1) or its place (flag 2).
+; The brick draws it over the screen, as a graphics card's cursor plane would.
+lx_dcursor:
+        push rdx
+        xor r9d, r9d            ; put back what is under its old place
+        call lx_curpaint
+        pop rdx
+        test dword [rdx], 1
+        jz .mv
+        mov eax, [rdx + 24]     ; 0 hides it
+        mov [lx_curbo], eax
+.mv:    test dword [rdx], 2
+        jz .draw
+        mov eax, [rdx + 8]
+        mov [lx_curx], eax
+        mov eax, [rdx + 12]
+        mov [lx_cury], eax
+.draw:  mov r9d, 1
+        call lx_curpaint
+        jmp lx_zero
+
+; lx_curpaint: r9d = 1: draw the pointer on the screen; 0: put back the shown
+; picture where it is. Its picture is ARGB with the colours already times alpha.
+lx_curpaint:
+        cmp byte [lx_drawing], 0
+        je .ret
+        mov eax, [lx_curbo]
+        lea ecx, [eax - 1]
+        cmp ecx, LX_DUMBS
+        jae .ret                ; hidden
+        imul eax, eax, DB_SIZE
+        lea r10, [lx_dumb + rax]
+        mov r11, [r10 + DB_ADDR]
+        test r11, r11
+        jz .ret
+        mov eax, [lx_fbshown]
+        lea ecx, [eax - 1]
+        cmp ecx, LX_DUMBS
+        jae .ret
+        imul eax, eax, DB_SIZE
+        lea r8, [lx_dumb + rax]
+        push rbx
+        push r12
+        push r13
+        push r14
+        push r15
+        mov rbx, [r8 + DB_ADDR]
+        xor r12d, r12d          ; its row
+.row:   mov eax, [lx_cury]
+        add eax, r12d           ; the screen's row
+        cmp eax, [fb_h]
+        jae .nrow               ; off the screen (a negative row too)
+        xor r13d, r13d          ; its column
+.col:   mov ecx, [lx_curx]
+        add ecx, r13d
+        cmp ecx, [fb_w]
+        jae .next
+        mov edx, [fb_pitch]
+        imul edx, eax
+        add edx, ecx
+        mov rdi, [fb_base]
+        lea rdi, [rdi + rdx * 4]
+        test r9d, r9d
+        jnz .draw
+        xor edx, edx            ; the shown picture's pixel, or black past its edge
+        cmp ecx, [r8 + DB_W]
+        jae .put
+        cmp eax, [r8 + DB_H]
+        jae .put
+        mov edx, [r8 + DB_PITCH]
+        imul edx, eax
+        add rdx, rbx
+        mov edx, [rdx + rcx * 4]
+        jmp .put
+.draw:  mov edx, [r10 + DB_PITCH]
+        imul edx, r12d
+        add rdx, r11
+        mov edx, [rdx + r13 * 4]
+        mov ecx, edx
+        shr ecx, 24             ; alpha
+        jz .next
+        cmp ecx, 255
+        je .put
+        neg ecx
+        add ecx, 256
+        mov r14d, [rdi]         ; what shows through: red and blue, then green
+        mov r15d, r14d
+        and r14d, 0x00FF00FF
+        and r15d, 0x0000FF00
+        imul r14, rcx
+        imul r15, rcx
+        shr r14, 8
+        shr r15, 8
+        and r14d, 0x00FF00FF
+        and r15d, 0x0000FF00
+        add edx, r14d
+        add edx, r15d
+.put:   mov [rdi], edx
+.next:  inc r13d
+        cmp r13d, [r10 + DB_W]
+        jb .col
+.nrow:  inc r12d
+        cmp r12d, [r10 + DB_H]
+        jb .row
+        pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop rbx
+.ret:   ret
 
 ; lx_mode: write the one mode (struct drm_mode_modeinfo, 68 bytes) at rdi.
 lx_mode:
@@ -5937,6 +6096,10 @@ lx_kb_tail:     resd 1
 lx_kev_head:    resd 1
 lx_kev_tail:    resd 1
 lx_fbshown:     resd 1
+lx_curbo:       resd 1          ; the pointer's picture, 0 for none
+lx_curx:        resd 1          ; where its corner is on the screen
+lx_cury:        resd 1
+lx_mbtn:        resb 1          ; the mouse buttons held
 lx_mx:          resd 1
 lx_rpend:       resb 1          ; a RESUME is on its way
 lx_last:        resb 1          ; the last byte written to the console
