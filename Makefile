@@ -5,7 +5,9 @@
 # make web: the desktop with WebKit's MiniBrowser too (web.list; QEMU gets 3 GiB)
 OVMF ?= /usr/share/OVMF
 MEM = 256
-QEMU = qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m $(MEM) -net none \
+# a network card, TCP and UDP out through QEMU (NET="-net none" for none)
+NET = -nic user,model=virtio-net-pci,ipv6=off
+QEMU = qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m $(MEM) $(NET) \
 	-drive if=pflash,format=raw,readonly=on,file=$(OVMF)/OVMF_CODE_4M.fd \
 	-drive if=pflash,format=raw,file=build/vars.fd \
 	-drive if=virtio,format=raw,file=fat:rw:$(ESP)

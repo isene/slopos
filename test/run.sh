@@ -130,8 +130,18 @@ for _ in $(seq 100); do kill -0 $Q 2>/dev/null || break; sleep 0.1; done
 kill -0 $Q 2>/dev/null && bad "off switches the machine off" || ok "off switches the machine off"
 
 exec 3>&- 4>&-
-# A network card whose 10.0.2.100 port 80 is cat, for the TCP test
-NET="-nic user,model=virtio-net-pci,restrict=on,guestfwd=tcp:10.0.2.100:80-cmd:cat" boot "$T/bare.efi"
+# A network card whose 10.0.2.100 port 80 is cat, for the TCP test, and an echo of UDP
+# on this machine's port 47123, which SlopOS reaches as 10.0.2.2
+python3 -c '
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("127.0.0.1", 47123))
+while True:
+    d, a = s.recvfrom(2048)
+    s.sendto(d, a)' &
+E=$!
+trap 'kill $Q $E 2>/dev/null; rm -rf "$T"' EXIT
+NET="-nic user,model=virtio-net-pci,guestfwd=tcp:10.0.2.100:80-cmd:cat" boot "$T/bare.efi"
 has "slop@" && ok "bare, the CHasm shell, starts unchanged" || bad "bare, the CHasm shell, starts unchanged"
 type_line pwd
 seen "/" && ok "bare runs pwd" || bad "bare runs pwd"
@@ -211,6 +221,14 @@ type_line "net"
 has "net: 256 KiB went to cat and came back in order" \
     && ok "a TCP connection carries 256 KiB to a program outside and back" \
     || bad "a TCP connection carries 256 KiB to a program outside and back"
+has "net: two UDP datagrams went out at once and came back" \
+    && ok "UDP: two datagrams sent at once come back, with the address they came from" \
+    || bad "UDP: two datagrams sent at once come back, with the address they came from"
+type_line "getent hosts localhost"
+s=$SECONDS
+has "::1             localhost" && [ $((SECONDS - s)) -lt 4 ] \
+    && ok "glibc looks up a name at once (getent), with no wait for nscd" \
+    || bad "glibc looks up a name at once (getent), with no wait for nscd"
 type_line "cd bin"
 printf 'show ../RE\t\r' >&3
 has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" \

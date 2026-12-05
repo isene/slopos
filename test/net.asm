@@ -1,9 +1,12 @@
-; net: a test program for TCP. It connects to 10.0.2.100 port 80, where the test has
-; QEMU start cat for each connection, sends 256 KiB through it and checks that every
-; byte comes back in order. The rings on the way hold 64 KiB, so this only works when
-; each end tells the other how much room it has left.
+; net: a test program for TCP and UDP. It connects to 10.0.2.100 port 80, where the
+; test has QEMU start cat for each connection, sends 256 KiB through it and checks that
+; every byte comes back in order. The rings on the way hold 64 KiB, so this only works
+; when each end tells the other how much room it has left. Then it sends two UDP
+; datagrams at once (sendmmsg, as glibc asks for names) to 10.0.2.2 port 47123, where
+; the test echoes them, and checks what comes back and from where.
 ; Build: nasm -f elf64 net.asm -o net.o && ld net.o -o net
 SIZE    equ 256 << 10
+ECHO    equ 47123
 
 default rel
 section .text
@@ -106,10 +109,90 @@ _start:
         mov eax, 3                      ; close
         mov edi, [pfd]
         syscall
+        mov eax, 1
+        mov edi, 1
         lea rsi, [ok]
         mov edx, ok_len
+        syscall
+        mov r15b, 'u'
+        mov eax, 41                     ; socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0)
+        mov edi, 2
+        mov esi, 2 | 0x800
+        xor edx, edx
+        syscall
+        test rax, rax
+        js fail
+        mov [pfd], eax
+        mov r15b, 'b'
+        mov edi, eax
+        mov eax, 42                     ; connect: where datagrams go
+        lea rsi, [echo]
+        mov edx, 16
+        syscall
+        test rax, rax
+        jnz fail
+        mov r15b, 'g'
+        mov dword [len], 16
+        mov eax, 51                     ; getsockname: 10.0.2.15 and a port
+        mov edi, [pfd]
+        lea rsi, [peer]
+        lea rdx, [len]
+        syscall
+        test rax, rax
+        jnz fail
+        cmp dword [peer + 4], 0x0F02000A
+        jne fail
+        cmp word [peer + 2], 0
+        je fail
+        mov r15b, 'm'
+        mov eax, 307                    ; sendmmsg: both at once
+        mov edi, [pfd]
+        lea rsi, [msgs]
+        mov edx, 2
+        xor r10d, r10d
+        syscall
+        cmp rax, 2
+        jne fail
+        cmp dword [msgs + 56], 4        ; each says how much went
+        jne fail
+        lea r12, [d1]                   ; what each should bring back
+        call dgram
+        lea r12, [d2]
+        call dgram
+        mov eax, 3
+        mov edi, [pfd]
+        syscall
+        lea rsi, [uok]
+        mov edx, uok_len
         xor ebx, ebx
         jmp say
+
+; dgram: wait for a datagram, read it with recvfrom and check that it reads as the
+; 4 bytes at r12 and came from the echo.
+dgram:  mov r15b, 'r'
+        mov word [pfd + 4], 1
+        call ready
+        mov dword [len], 16
+        mov eax, 45                     ; recvfrom(fd, buf, n, 0, addr, len)
+        mov edi, [pfd]
+        lea rsi, [in]
+        mov edx, 64
+        xor r10d, r10d
+        lea r8, [peer]
+        lea r9, [len]
+        syscall
+        cmp rax, 4
+        jne fail
+        mov eax, [r12]
+        cmp [in], eax
+        jne fail
+        mov r15b, 'f'
+        mov rax, [echo]
+        cmp [peer], rax
+        jne fail
+        cmp dword [len], 16
+        jne fail
+        ret
 
 ; ready: poll pfd for 5 s at most; it fails unless the fd is ready.
 ready:  mov eax, 7
@@ -139,8 +222,19 @@ addr:   dw 2, 0x5000                    ; AF_INET, port 80 as the wire has it
 len:    dd 16
 pfd:    dd 0
         dw 0, 0
+echo:   dw 2, (ECHO >> 8) | ((ECHO & 255) << 8)
+        db 10, 0, 2, 2
+        dq 0
+d1:     db "one!"
+d2:     db "two!"
+iov1:   dq d1, 4
+iov2:   dq d2, 4
+msgs:   dq 0, 0, iov1, 1, 0, 0, 0, 0    ; two mmsghdr: a msghdr, then msg_len
+        dq 0, 0, iov2, 1, 0, 0, 0, 0
 ok:     db "net: 256 KiB went to cat and came back in order", 10
 ok_len  equ $ - ok
+uok:    db "net: two UDP datagrams went out at once and came back", 10
+uok_len equ $ - uok
 no:     db "net: failed at ?", 10
 no_len  equ $ - no
 

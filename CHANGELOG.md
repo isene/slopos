@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.18 (2026-12-05)
+
+- UDP, and names: the linux brick sends and takes UDP datagrams
+  (`sendto`, `recvfrom`, `sendmmsg`), and has `/etc/hosts`,
+  `/etc/nsswitch.conf` and `/etc/resolv.conf`, which point glibc at
+  QEMU's name server. `getent` comes along, for `getent hosts
+  example.com`. 113 system calls.
+- gaze loads pages over http by name: `gaze http://example.com`.
+- Every `make` boot has the network card.
+- Connecting to a Unix socket whose folder is missing fails at once.
+  glibc asks nscd on every name lookup, and each one waited 10 s for a
+  socket that could never appear.
+- `make test` echoes two UDP datagrams and checks that a lookup answers
+  in under 4 s.
 ## 0.0.17 (2026-12-05)
 
 - A network. The linux brick drives QEMU's virtio network card and

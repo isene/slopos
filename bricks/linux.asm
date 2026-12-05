@@ -180,8 +180,9 @@ TC_DUE   equ 56                 ; dq: when to send again (ms), 0 for no timer
 TC_SIZE  equ 64                 ; (the code multiplies by it with shl 6)
 TS_NEW   equ 1                  ; made, not connected
 TS_DEAD  equ 2                  ; refused, reset or timed out
-TS_SYN   equ 3                  ; asked to connect
-TS_EST   equ 4                  ; connected
+TS_UDP   equ 3                  ; a UDP socket (below TS_SYN, so TCP never finds it)
+TS_SYN   equ 4                  ; asked to connect
+TS_EST   equ 5                  ; connected
 TF_FIN   equ 1                  ; our FIN has gone
 TF_APP   equ 2                  ; the program has closed it
 TF_ACK   equ 4                  ; a segment found no free buffer: send again (net_kick)
@@ -883,8 +884,8 @@ lx_calls:                       ; the Linux system calls answered here
         LXCALL 41, lx_socket
         LXCALL 42, lx_connect
         LXCALL 43, lx_accept
-        LXCALL 44, lx_write     ; sendto: a connected socket
-        LXCALL 45, lx_read      ; recvfrom
+        LXCALL 44, lx_write.from        ; sendto
+        LXCALL 45, lx_read.from ; recvfrom
         LXCALL 46, lx_sendmsg
         LXCALL 47, lx_recvmsg
         LXCALL 48, lx_zero      ; shutdown
@@ -960,6 +961,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXCALL 283, lx_timerfd
         LXCALL 286, lx_timerset
         LXCALL 319, lx_memfd    ; memfd_create
+        LXCALL 307, lx_sendmmsg
         LXCALL 257, lx_openat
         LXCALL 262, lx_fstatat
         LXCALL 302, lx_prlimit
@@ -3476,7 +3478,8 @@ lx_chdir:                       ; chdir(path)
 ; ---- Reading and writing ----
 
 lx_read:                        ; read(fd, buf, n)
-        call lx_fd
+        xor r8d, r8d
+.from:  call lx_fd              ; recvfrom(fd, buf, n, flags, addr, len) comes in here
         test rax, rax
         jz lx_ebadf
         mov ecx, [rax + F_TYPE]
@@ -3487,7 +3490,8 @@ lx_rtab: dq lx_ebadf, lx_ttyread, lx_fread, lx_piperead, lx_ebadf, lx_sockread
         dq lx_evread, lx_einval, lx_randread, lx_timread
 
 lx_write:                       ; write(fd, buf, n)
-        call lx_fd
+        xor r8d, r8d
+.from:  call lx_fd              ; sendto(fd, buf, n, flags, addr, len) comes in here
         test rax, rax
         jz lx_ebadf
         mov ecx, [rax + F_TYPE]
@@ -3529,17 +3533,14 @@ lx_pwrite:                      ; pwrite(fd, buf, n, offset): files only
         ret
 
 lx_writev:                      ; writev(fd, iov, count)
-        call lx_fd              ; a packet socket sends the buffers as one packet
+        xor r8d, r8d
+.from:  call lx_fd              ; a packet socket sends the buffers as one packet
         test rax, rax
         jz .v0
         cmp dword [rax + F_TYPE], FT_SOCK
         jne .v0
         cmp dword [rax + F_PKT], 0
-        je .v0
-        mov rcx, [rax + F_B]
-        test rcx, rcx
-        js lx_sockread.nc
-        jmp lx_pktput
+        jne lx_sockv
 .v0:    push rbx
         push r12
         push r13
@@ -3576,6 +3577,8 @@ lx_writev:                      ; writev(fd, iov, count)
         ret
 
 lx_readv:                       ; readv(fd, iov, count): into the first buffer that has room
+        xor r8d, r8d
+.from:
 .v:     test rdx, rdx
         jz lx_zero
         cmp qword [rsi + 8], 0
@@ -3585,7 +3588,7 @@ lx_readv:                       ; readv(fd, iov, count): into the first buffer t
         jmp .v
 .go:    mov rdx, [rsi + 8]
         mov rsi, [rsi]
-        jmp lx_read
+        jmp lx_read.from
 
 lx_sendmsg:                     ; sendmsg(fd, msg, flags): its buffers, and the fds it
         push rbx                ; passes (SCM_RIGHTS), which travel with its first byte
@@ -3631,11 +3634,41 @@ lx_sendmsg:                     ; sendmsg(fd, msg, flags): its buffers, and the 
 .data:  mov edi, r12d
         mov rsi, [r13 + 16]
         mov rdx, [r13 + 24]
-        call lx_writev
+        mov r8, [r13]           ; msg_name: where a datagram goes
+        call lx_writev.from
         jmp .out
 .bad:   mov rax, -9
 .out:   pop r15
         pop r14
+        pop r13
+        pop r12
+        pop rbx
+        ret
+
+lx_sendmmsg:                    ; sendmmsg(fd, msgs, count, flags): sendmsg for each
+        push rbx
+        push r12
+        push r13
+        push r14
+        mov r12d, edi
+        mov rbx, rsi
+        mov r13d, edx
+        xor r14d, r14d          ; sent
+.m:     cmp r14d, r13d
+        jae .done
+        mov edi, r12d
+        mov rsi, rbx
+        call lx_sendmsg
+        test rax, rax
+        js .err
+        mov [rbx + 56], eax     ; msg_len
+        add rbx, 64
+        inc r14d
+        jmp .m
+.err:   test r14d, r14d
+        jz .out
+.done:  mov eax, r14d
+.out:   pop r14
         pop r13
         pop r12
         pop rbx
@@ -3652,7 +3685,9 @@ lx_recvmsg:                     ; recvmsg(fd, msg, flags): bytes, and the fds th
         mov r15d, edx
         mov rsi, [r13 + 16]
         mov rdx, [r13 + 24]
-        call lx_readv
+        mov r8, [r13]           ; msg_name: who sent a datagram
+        lea r9, [r13 + 8]
+        call lx_readv.from
         mov rbx, rax
         mov dword [r13 + 48], 0 ; msg_flags
         test rax, rax
@@ -4397,24 +4432,37 @@ lx_sockread:
         test rcx, rcx
         js .nc
         cmp dword [rax + F_PKT], 0
-        jne lx_pktread
+        jne .pkt
         xor r8d, r8d
         jmp lx_cread
+.pkt:   cmp dword [rax + F_TCB], 0
+        jne udp_recv
+        jmp lx_pktread
 .nc:    mov rax, -107           ; ENOTCONN
         ret
 lx_sockwrite:
+        cmp dword [rax + F_PKT], 0
+        jne .pkt
         mov rcx, [rax + F_B]
         test rcx, rcx
         js lx_sockread.nc
-        cmp dword [rax + F_PKT], 0
-        je lx_cwrite
-        push rdx                ; one buffer, as one packet
+        jmp lx_cwrite
+.pkt:   push rdx                ; one buffer, as one packet
         push rsi
         mov rsi, rsp
         mov edx, 1
-        call lx_pktput
+        call lx_sockv
         add rsp, 16
         ret
+; lx_sockv: one packet from buffers: rax = the open file, rsi = an iovec, rdx = how
+; many, r8 = where a UDP datagram goes (or 0).
+lx_sockv:
+        cmp dword [rax + F_TCB], 0
+        jne udp_send
+        mov rcx, [rax + F_B]
+        test rcx, rcx
+        js lx_sockread.nc
+        jmp lx_pktput
 
 ; lx_pktput: send one packet: its size (dd), then its bytes, all at once or not at all.
 ; rax = the open file, ecx = the channel, rsi = buffers (iovec), rdx = how many.
@@ -4764,12 +4812,14 @@ lx_socket:                      ; socket(domain, type, protocol)
         mov eax, FT_SOCK
         call lx_fnew
         jmp lx_install
-.inet:  mov eax, esi
+.inet:  cmp dword [lx_nio], 0
+        je .af
+        mov eax, esi
         and eax, 15
+        cmp eax, 2              ; SOCK_DGRAM: UDP
+        je udp_new
         cmp eax, 1              ; SOCK_STREAM: TCP
         jne .af
-        cmp dword [lx_nio], 0
-        je .af
         call tcp_new
         test rax, rax
         jz lx_enfile
@@ -4790,6 +4840,27 @@ lx_socket:                      ; socket(domain, type, protocol)
 
 ; lx_name: rsi = a sockaddr_un, edx = its length, rdi = where to put the name.
 ; A leading 0 (an abstract name) is dropped, so both kinds of X11 names meet.
+; lx_dirof: rsi = a socket's name. rax = the entry of the folder it would be in, or 0
+; when that folder is missing, so that no server can ever listen there.
+lx_dirof:
+        lea rdi, [lx_nbuf]
+        mov rdx, rdi            ; past the last /
+.c:     lodsb
+        stosb
+        cmp al, '/'
+        jne .z
+        mov rdx, rdi
+.z:     test al, al
+        jnz .c
+        lea rax, [lx_nbuf + 1]
+        cmp rdx, rax
+        jbe .yes                ; in the program's folder, or in /
+        mov byte [rdx - 1], 0
+        lea rdi, [lx_nbuf]
+        jmp lx_find
+.yes:   mov eax, 1
+        ret
+
 lx_name:
         add rsi, 2
         sub edx, 2
@@ -4836,7 +4907,15 @@ lx_listener:
         ret
 
 lx_bind:                        ; bind(fd, addr, len): listen on a name
-        push rbx
+        call lx_fd
+        test rax, rax
+        jz .unix
+        cmp dword [rax + F_TYPE], FT_SOCK
+        jne .unix
+        mov ecx, [rax + F_TCB]
+        test ecx, ecx
+        jnz net_bind
+.unix:  push rbx
         call lx_fd
         test rax, rax
         jz .badf
@@ -4957,7 +5036,11 @@ lx_connect:                     ; connect(fd, addr, len)
         mov rdi, rsp
         call lx_name
         mov r12, [lx_now]       ; wait up to 5 s for the name to appear: a server
-        add r12, 5000           ; started at the same time may not be listening yet
+        mov rsi, rsp            ; started at the same time may not be listening yet,
+        call lx_dirof           ; unless its folder is missing (glibc asks nscd)
+        test rax, rax
+        jz .look
+        add r12, 5000
 .look:  mov rsi, rsp
         call lx_listener
         test rax, rax
@@ -5393,17 +5476,82 @@ net_kick:
 
 ; net_frame: a frame that came in at rdi, esi bytes long.
 net_frame:
-        cmp esi, 42             ; shorter than any ARP or TCP packet
+        cmp esi, 42             ; shorter than any ARP, TCP or UDP packet
         jb .r
         mov ax, [rdi + 12]
         cmp ax, 0x0608          ; ARP
         je net_arpin
         cmp ax, 0x0008          ; IPv4
         jne .r
-        cmp byte [rdi + 23], 6  ; TCP
-        jne .r
         cmp dword [rdi + 30], NET_ME
+        jne .r
+        mov al, [rdi + 23]
+        cmp al, 6               ; TCP
         je net_tcpin
+        cmp al, 17              ; UDP
+        je net_udpin
+.r:     ret
+
+; net_udpin: a UDP datagram in the frame at rdi, esi bytes long. It waits in the
+; channel of the socket with its port: its size (dd), from where (dd, dw, dw 0),
+; then its bytes. With no such socket, or no room, it is lost.
+net_udpin:
+        lea r8, [rdi + 14]      ; the IP header
+        test word [r8 + 6], 0xFF3F
+        jnz .r                  ; a piece of a bigger one
+        movzx eax, byte [r8]
+        and eax, 15
+        shl eax, 2
+        lea r9, [r8 + rax]      ; the UDP header
+        movzx ecx, word [r8 + 2]
+        rol cx, 8
+        sub esi, 14
+        cmp ecx, esi
+        ja .r                   ; longer than the frame
+        sub ecx, eax
+        movzx edx, word [r9 + 4]
+        rol dx, 8
+        cmp edx, ecx
+        ja .r
+        sub edx, 8              ; edx = its bytes
+        jb .r
+        mov ax, [r9 + 2]        ; to which port
+        lea rcx, [lx_tcbs]
+        lea r10, [lx_tcbs + LX_TCBS * TC_SIZE]
+.f:     cmp dword [rcx + TC_STATE], TS_UDP
+        jne .n
+        cmp ax, [rcx + TC_LPORT]
+        je .got
+.n:     add rcx, TC_SIZE
+        cmp rcx, r10
+        jb .f
+        ret
+.got:   mov ecx, [rcx + TC_RX]
+        mov eax, ecx
+        shl eax, 4
+        mov r10d, [lx_chans + rax + CH_HEAD]
+        sub r10d, [lx_chans + rax + CH_TAIL]
+        add r10d, 0x10000 - 12  ; room, after the size and address
+        cmp r10d, edx
+        jl .r
+        sub rsp, 16
+        mov [rsp], edx
+        mov eax, [r8 + 12]
+        mov [rsp + 4], eax
+        movzx eax, word [r9]
+        mov [rsp + 8], eax
+        push rcx
+        push r9
+        lea rsi, [rsp + 16]
+        mov edx, 12
+        call chan_put
+        pop rsi
+        pop rcx
+        add rsi, 8
+        mov edx, [rsp]
+        call chan_put
+        add rsp, 16
+        jmp lx_wake
 .r:     ret
 
 ; net_arpin: an ARP packet at rdi, esi bytes. The gateway's tells its MAC; a question
@@ -6089,6 +6237,8 @@ tcp_connect:
         mov eax, [rax + F_TCB]
         shl eax, 6
         lea rbx, [lx_tcbs + rax - TC_SIZE]
+        cmp dword [rbx + TC_STATE], TS_UDP
+        je .udp
         mov rax, -114           ; EALREADY: on its way
         cmp dword [rbx + TC_STATE], TS_SYN
         je .out
@@ -6125,12 +6275,7 @@ tcp_connect:
         mov edx, [r12 + F_TCB]
         mov [lx_chtcb + rcx], dl
         mov [lx_chtcb + rax], dl
-        mov ax, [lx_nport]      ; a port of our own, from 49152 up
-        inc eax
-        or eax, 0xC000
-        mov [lx_nport], ax
-        xchg al, ah
-        mov [rbx + TC_LPORT], ax
+        call net_port
         rdtsc                   ; the first number: hard to guess
         mov [rbx + TC_UNA], eax
         inc eax
@@ -6152,7 +6297,243 @@ tcp_connect:
         shl eax, 4
         mov qword [lx_chans + rax + CH_R], 0
 .full:  mov rax, -105           ; ENOBUFS
+        jmp .out
+.uns:   mov [rbx + TC_RIP], eax
+        mov [rbx + TC_RPORT], ax
+        jmp .out
+.udp:   xor eax, eax            ; UDP: only where datagrams go from now on
+        cmp word [rsi], 0       ; AF_UNSPEC: nowhere (glibc does this)
+        je .uns
+        mov rax, -97
+        cmp word [rsi], 2
+        jne .out
+        mov eax, [rsi + 4]
+        mov [rbx + TC_RIP], eax
+        mov ax, [rsi + 2]
+        mov [rbx + TC_RPORT], ax
+        call net_port
+        xor eax, eax
 .out:   pop r12
+        pop rbx
+        ret
+
+; net_port: connection rbx gets a port of our own, from 49152 up, unless it has one.
+net_port:
+        cmp word [rbx + TC_LPORT], 0
+        jne .r
+        mov ax, [lx_nport]
+        inc eax
+        or eax, 0xC000
+        mov [lx_nport], ax
+        xchg al, ah
+        mov [rbx + TC_LPORT], ax
+.r:     ret
+
+; net_bind: bind on a TCP or UDP socket: ecx = its connection + 1, rsi = a
+; sockaddr_in. It takes that port, or one of our own for port 0.
+net_bind:
+        push rbx
+        shl ecx, 6
+        lea rbx, [lx_tcbs + rcx - TC_SIZE]
+        mov rax, -97
+        cmp word [rsi], 2
+        jne .out
+        mov ax, [rsi + 2]
+        mov [rbx + TC_LPORT], ax
+        call net_port
+        xor eax, eax
+.out:   pop rbx
+        ret
+
+; udp_new: socket() for UDP, esi = its type and flags. It gets a connection slot and
+; one channel, where the datagrams that come in wait.
+udp_new:
+        call tcp_new
+        test rax, rax
+        jz lx_enfile
+        mov r8, rax
+        call chan_new
+        test eax, eax
+        js .full
+        mov [r8 + TC_RX], eax
+        mov ecx, eax
+        shl ecx, 4
+        mov dword [lx_chans + rcx + CH_R], 1
+        mov dword [lx_chans + rcx + CH_W], 1
+        mov dword [r8 + TC_STATE], TS_UDP
+        mov eax, FT_SOCK
+        call lx_fnew
+        test rax, rax
+        jz .nof
+        mov ecx, [r8 + TC_RX]
+        mov [rax + F_A], rcx
+        mov dword [rax + F_PKT], 1
+        sub r8, lx_tcbs
+        shr r8d, 6
+        inc r8d
+        mov [rax + F_TCB], r8d
+        jmp lx_install
+.nof:   mov eax, [r8 + TC_RX]
+        shl eax, 4
+        mov qword [lx_chans + rax + CH_R], 0
+.full:  mov dword [r8 + TC_STATE], 0
+        jmp lx_enfile
+
+; udp_send: one datagram from UDP socket rax: rsi = its buffers (iovec), rdx = how
+; many, r8 = a sockaddr_in to send it to, or 0 for the one it connected to. One that
+; finds every buffer out is lost, as on a busy network.
+udp_send:
+        push rbx
+        push r12
+        push r13
+        push r14
+        mov r12, rsi
+        mov r13, rdx
+        mov ebx, [rax + F_TCB]
+        shl ebx, 6
+        add rbx, lx_tcbs - TC_SIZE
+        mov r14d, [rbx + TC_RIP]        ; r14: the address, its port above it
+        movzx eax, word [rbx + TC_RPORT]
+        test r8, r8
+        jz .to
+        mov rax, -97
+        cmp word [r8], 2
+        jne .out
+        mov r14d, [r8 + 4]
+        movzx eax, word [r8 + 2]
+.to:    shl rax, 32
+        or r14, rax
+        mov rax, -89            ; EDESTADDRREQ
+        test r14d, r14d
+        jz .out
+        xor ecx, ecx
+        xor r11d, r11d          ; its size
+.sum:   cmp rcx, r13
+        jae .sized
+        mov rax, rcx
+        shl rax, 4
+        add r11, [r12 + rax + 8]
+        inc rcx
+        jmp .sum
+.sized: mov rax, -90            ; EMSGSIZE: more than one frame takes
+        cmp r11, 1472
+        ja .out
+        push r11
+        call net_port
+        call net_txbuf
+        test rdi, rdi
+        jz .sent                ; lost
+        lea rsi, [lx_gwmac]
+        mov ax, 0x0008
+        call net_eth            ; to the gateway, IPv4
+        mov r9, rdi             ; the IP header
+        mov r11, [rsp]
+        lea eax, [r11 + 28]
+        xchg al, ah
+        shl eax, 16
+        or eax, 0x45
+        mov [r9], eax
+        mov dword [r9 + 4], 0x00400000  ; no number, do not fragment
+        mov dword [r9 + 8], 0x1140      ; TTL 64, UDP, then the checksum
+        mov dword [r9 + 12], NET_ME
+        mov [r9 + 16], r14d
+        mov rsi, r9
+        mov ecx, 20
+        xor eax, eax
+        call net_sum
+        not eax
+        mov [r9 + 10], ax
+        lea rdi, [r9 + 20]      ; the UDP header: our port, theirs, the size
+        mov ax, [rbx + TC_LPORT]
+        stosw
+        mov rax, r14
+        shr rax, 32
+        stosw
+        mov rax, [rsp]
+        add eax, 8
+        xchg al, ah
+        stosw
+        xor eax, eax            ; and no checksum, which IPv4 allows
+        stosw
+.cp:    test r13, r13           ; the bytes
+        jz .go
+        mov rsi, [r12]
+        mov rcx, [r12 + 8]
+        rep movsb
+        add r12, 16
+        dec r13
+        jmp .cp
+.go:    mov edx, [rsp]
+        add edx, 42             ; Ethernet, IP, UDP
+        call net_send
+.sent:  pop rax
+.out:   pop r14
+        pop r13
+        pop r12
+        pop rbx
+        ret
+
+; udp_recv: take one datagram from UDP socket rax: ecx = its channel, rsi = buf, rdx
+; = n, r8 = where to tell who sent it (or 0), r9 = that room's size. What does not
+; fit is dropped. rax = bytes, or -EAGAIN.
+udp_recv:
+        push rbx
+        push r12
+        push r13
+        push r14
+        push r15
+        push r9
+        mov rbx, rax
+        mov r12d, ecx
+        mov r13, rsi
+        mov r14, rdx
+        mov r15, r8
+.again: mov eax, r12d
+        shl eax, 4
+        mov ecx, [lx_chans + rax + CH_TAIL]
+        cmp ecx, [lx_chans + rax + CH_HEAD]
+        jne .got
+        mov rax, -11
+        test dword [rbx + F_FLAGS], 0x800
+        jnz .out
+        call lx_sleep
+        jmp .again
+.got:   sub rsp, 16             ; its size, address and port
+        mov ecx, r12d
+        mov rdi, rsp
+        mov edx, 12
+        call chan_get
+        mov eax, [rsp]
+        cmp r14, rax
+        cmova r14, rax          ; how much fits
+        mov ecx, r12d
+        mov rdi, r13
+        mov rdx, r14
+        call chan_get
+        mov eax, [rsp]
+        sub eax, r14d
+        mov ecx, r12d
+        shl ecx, 4
+        add [lx_chans + rcx + CH_HEAD], eax     ; the rest is dropped
+        test r15, r15
+        jz .nn
+        mov dword [r15], 2      ; AF_INET, the port, the address
+        mov ax, [rsp + 8]
+        mov [r15 + 2], ax
+        mov eax, [rsp + 4]
+        mov [r15 + 4], eax
+        mov qword [r15 + 8], 0
+        mov rdi, [rsp + 16]
+        test rdi, rdi
+        jz .nn
+        mov dword [rdi], 16
+.nn:    add rsp, 16
+        mov rax, r14
+.out:   pop r9
+        pop r15
+        pop r14
+        pop r13
+        pop r12
         pop rbx
         ret
 
@@ -6162,6 +6543,8 @@ tcp_drop:
         dec eax
         shl eax, 6
         lea rbx, [lx_tcbs + rax]
+        cmp dword [rbx + TC_STATE], TS_UDP
+        je .udp
         or dword [rbx + TC_FLAGS], TF_APP
         cmp dword [rbx + TC_STATE], TS_NEW
         je .free
@@ -6177,6 +6560,11 @@ tcp_drop:
         call tcp_done
         jmp .r
 .free:  call tcp_free
+        jmp .r
+.udp:   mov eax, [rbx + TC_RX]  ; UDP: its channel goes, and the slot
+        shl eax, 4
+        mov qword [lx_chans + rax + CH_R], 0
+        mov dword [rbx + TC_STATE], 0
 .r:     pop rbx
         jmp lx_wake
 
@@ -6455,12 +6843,18 @@ lx_ptab: dq .none, .tty, .both, .pr, .pw, .sock, .lsn, .ptm, .pts, .drm, .kbd, .
 .sock:  mov rcx, [rax + F_A]
         test rcx, rcx
         js .none
-        mov edx, [rax + F_TCB]  ; a TCP socket still connecting: nothing yet
+        mov edx, [rax + F_TCB]
         test edx, edx
         jz .sk
         shl edx, 6
-        cmp dword [lx_tcbs + rdx - TC_SIZE + TC_STATE], TS_SYN
+        mov edx, [lx_tcbs + rdx - TC_SIZE + TC_STATE]
+        cmp edx, TS_SYN         ; a TCP socket still connecting: nothing yet
         je .none
+        cmp edx, TS_UDP
+        jne .sk
+        call lx_cin             ; UDP: datagrams that wait, and room out always
+        or eax, 4
+        ret
 .sk:    push qword [rax + F_B]
         call lx_cin
         pop rcx
@@ -7227,6 +7621,9 @@ lx_bare:
         LXF DIR, "/proc"                ; glibc finds the main thread's stack here
         LXF DIR, "/proc/self"
         LXTXT "/proc/self/maps", {"ffe000000-1000000000 rw-p 00000000 00:00 0 [stack]", 10}
+        LXTXT "/etc/hosts", {"127.0.0.1 localhost", 10, "::1 localhost", 10}
+        LXTXT "/etc/nsswitch.conf", {"hosts: files dns", 10}
+        LXTXT "/etc/resolv.conf", {"nameserver 10.0.2.3", 10}   ; QEMU's name server
 %ifdef DESK
         LXF DIR, "/dev/dri"
         LXDEV FT_DRM, "/dev/dri/card0"

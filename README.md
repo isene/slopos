@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.17-blue)
+![Version](https://img.shields.io/badge/version-0.0.18-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -137,7 +137,7 @@ the file Linux runs.
 
 The brick loads bare at its usual address (`0x400000`) and starts it.
 When bare makes a system call, the CPU jumps into the brick, which
-answers 112 of them: keys for `read`, `TEXT` for `write`, a terminal for
+answers 113 of them: keys for `read`, `TEXT` for `write`, a terminal for
 `ioctl`, and files for `open`, `stat` and `getdents64`. bare runs until it
 waits for a key; then the loop goes on with other messages.
 
@@ -179,10 +179,10 @@ The brick plays the parts of Linux they use:
 - shared memory (`memfd_create`), counts to wait on (`eventfd`), timers
   (`timerfd`), sockets that keep each message apart, and open files sent
   through a socket, which WebKit's helper programs use;
-- TCP connections out, through a virtio network card: SlopOS takes
-  QEMU's address, 10.0.2.15, and its gateway is 10.0.2.2. No names
-  (DNS) yet, and no program can wait for others to connect. `make test`
-  adds the card; `make desk` does not yet.
+- TCP and UDP out, through a virtio network card: SlopOS takes QEMU's
+  address, 10.0.2.15, its gateway is 10.0.2.2 and its name server
+  10.0.2.3. In bare, `getent hosts example.com` looks up a name. No
+  program can wait for others to connect yet.
 
 Mod4 (the Windows key) + Return opens another glass, and Mod4+Tab
 changes the layout. A click in the QEMU window hands the mouse to
@@ -199,7 +199,7 @@ glass or straight in bare: type `scribe README.md`. So do
 [pointer](https://github.com/isene/pointer), the file manager, and the
 configurators bareconf, glassconf, tileconf and stripconf. On the
 desktop, tock shows the calendar, and astro the sky planner, with no
-weather, since SlopOS cannot look up names yet. Fe2O3 programs are
+weather, since SlopOS has no https yet. Fe2O3 programs are
 Rust, so the brick runs them as static musl builds, made with
 
 ```
@@ -244,16 +244,16 @@ desktop tells GTK to draw with cairo (`GSK_RENDERER=cairo`).
 in glass, and WebKitGTK's test browser shows the page. WebKit runs as
 three programs that talk through sockets. It needs GL even when GTK
 draws with cairo, so Mesa draws it on the CPU (`LIBGL_ALWAYS_SOFTWARE=1`).
-The files come to 451 MB and live in memory, so QEMU gets 3 GiB. Until
-SlopOS can look up names, a page has to come in its address.
+The files come to 451 MB and live in memory, so QEMU gets 3 GiB.
 
 ![WebKit's MiniBrowser on SlopOS](img/minibrowser.png)
 
 [gaze](https://github.com/isene/gaze), a GTK4 browser built on WebKit,
 runs the same way: add the path of its binary to `web.list`, run `make
-web`, and start it in glass with a `data:` address.
+web`, and start it in glass with an address: `gaze http://example.com`.
+Pages over https do not load yet.
 
-![gaze on SlopOS](img/gaze.png)
+![gaze on SlopOS, showing example.com](img/gaze.png)
 
 `xmessage hi` opens a window too, from the older X11 toolkit. It has no
 text yet, since frame has no X11 fonts of its own (the old core fonts
@@ -285,7 +285,8 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 
 ## What it cannot do yet
 
-No disk driver, USB or sound, and the network has TCP out alone. The only files are the
+No disk driver, USB, sound or https, and no program can wait for others to
+connect over the network. The only files are the
 ones built in and `\files`, read from the boot disk at start, and what a
 program writes is gone at the next start. Terminals
 have no line mode. No power saving beyond
