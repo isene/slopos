@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.2-blue)
+![Version](https://img.shields.io/badge/version-0.0.3-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -15,7 +15,8 @@ SlopOS is a tiny operating system in x86-64 assembly, built like Lego: a
 base, and bricks that snap onto it. It boots on a UEFI PC, draws text on
 the screen, reads the keyboard and the serial port, and runs a small shell.
 The whole thing is one 12 KB file. It also runs bare, the CHasm shell,
-from the same file Linux runs, unchanged.
+from the same file Linux runs, unchanged, and bare can start show, the
+CHasm pager.
 
 It started as a question: can Claude Code write a working OS? The name is
 a joke on the "AI slop" fight. It does not try to save battery.
@@ -52,10 +53,10 @@ Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
 | Brick | What it does |
 |-------|--------------|
 | serial   | Prints `TEXT` to the first serial port; turns bytes from it into `KEY`s |
-| screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines; reads terminal colour and cursor codes |
+| screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines; reads terminal codes |
 | keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
-| linux    | Runs bare in place of the shell, answering its Linux system calls (`make bare`) |
+| linux    | Runs bare and the programs it starts, answering their Linux system calls (`make bare`) |
 
 ## The message types
 
@@ -124,12 +125,23 @@ the file Linux runs.
 
 The brick copies bare to its usual address (`0x400000`) in 8 MiB of free
 memory and starts it. When bare makes a system call, the CPU jumps into
-the brick, which answers 27 of them: keys for `read`, `TEXT` for `write`,
-a terminal for `ioctl`, and plain "no" for files. bare runs until it waits
-for a key; then the loop goes on with other messages.
+the brick, which answers 35 of them: keys for `read`, `TEXT` for `write`,
+a terminal for `ioctl`, and files for `open`, `stat` and `getdents64`.
+bare runs until it waits for a key; then the loop goes on with other
+messages.
 
-So bare edits lines, keeps history and runs its own commands, such as `cd`
-and `pwd`. It cannot start other programs: there are no files to start.
+Three files are built in, and they can only be read: `/bin/bare`,
+`/bin/show` and `/README.md`. Type `show README.md` and
+[show](https://github.com/isene/show), the CHasm pager, pages through this
+file; `q` brings bare back.
+
+![show on SlopOS](img/show.png)
+
+SlopOS has one set of addresses, so `fork` is faked. The brick copies
+bare's 8 MiB to a second 8 MiB and points the addresses there. The copy
+calls `execve`, which loads show over it. When show ends, the brick points
+the addresses back at bare's 8 MiB, and bare's `wait4` finds show already
+ended.
 
 ## On a real PC
 
@@ -152,9 +164,10 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 
 ## What it cannot do yet
 
-No disk, files, network, USB, mouse, timer or sound. No power saving
-beyond halting the CPU between interrupts. bare can start no programs,
-since there are no files and no processes.
+No disk, network, USB, mouse, timer or sound. The only files are the
+three built in, and nothing can be written. No power saving beyond
+halting the CPU between interrupts. bare runs one program at a time,
+and pipes (`a | b`) do not work.
 
 ## License
 

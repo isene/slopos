@@ -59,13 +59,20 @@ seen_re() {
 }
 type_line() { printf '%s\r' "$1" >&3; }
 keys() { for k in "$@"; do echo "sendkey $k" >&4; sleep 0.05; done; }
-# ink FILE [RRGGBB]: how many pixels on a screen dump have that colour (the text colour if none)
+# ink FILE [RRGGBB [ROWS]]: how many pixels on a screen dump have that colour (the text
+# colour if none), in the top ROWS pixel rows if given
 ink() {
     rm -f "$1"
     echo "screendump $1" >&4
     for _ in $(seq 50); do [ -s "$1" ] && break; sleep 0.1; done
     sleep 0.5
-    python3 -c 'import sys; print(open(sys.argv[1], "rb").read().count(bytes.fromhex(sys.argv[2])))' "$1" "${2:-f2e8cf}"
+    python3 -c '
+import sys
+d = open(sys.argv[1], "rb").read()
+h = d.index(b"255\n") + 4
+w = int(d[:h].split()[1])
+rows = int(sys.argv[3]) or len(d)
+print(d[h:h + rows * w * 3].count(bytes.fromhex(sys.argv[2])))' "$1" "${2:-f2e8cf}" "${3:-0}"
 }
 
 seen "slop> " && ok "boots to a prompt" || bad "boots to a prompt"
@@ -109,8 +116,26 @@ seen "/" && ok "bare runs pwd" || bad "bare runs pwd"
 red=$(ink "$T/c.ppm" ff0000)
 [ "$red" -gt 100 ] && ok "the screen draws bare's red prompt ($red red pixels)" \
     || bad "the screen draws bare's red prompt ($red red pixels)"
-type_line ls
-has "bare: fork failed" && ok "a program to start fails plainly" || bad "a program to start fails plainly"
+type_line "show README.md"
+has "# SlopOS - A Lego-Simple" && has "README.md  L1-" \
+    && ok "bare starts show, which reads a built-in file" || bad "bare starts show, which reads a built-in file"
+top=$(ink "$T/d.ppm" f2e8cf 13)
+[ "$top" -gt 50 ] && ok "a full last line does not scroll the page ($top text pixels on top)" \
+    || bad "a full last line does not scroll the page ($top text pixels on top)"
+grey=$(ink "$T/d.ppm" 585858)
+printf q >&3
+sleep 1
+grey2=$(ink "$T/e.ppm" 585858)
+[ "$grey" -gt 500 ] && [ "$grey2" = 0 ] && ok "q quits show and bare's screen comes back ($grey -> $grey2 grey pixels)" \
+    || bad "q quits show and bare's screen comes back ($grey -> $grey2 grey pixels)"
+type_line "show /nope"
+has "show: cannot open file: /nope" && ok "a program that fails hands back to bare" \
+    || bad "a program that fails hands back to bare"
+type_line "cd bin"
+printf 'show ../RE\t\r' >&3
+has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" \
+    || bad "tab completion reads the folder, and .. goes up"
+printf q >&3
 type_line exit
 has "[bare has ended]" && ok "exit ends bare" || bad "exit ends bare"
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; tail -c 800 "$T/serial"; }

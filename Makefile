@@ -28,7 +28,7 @@ run: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd
 window: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd
 	$(QEMU) -serial stdio
 
-slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/bare
+slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/bare programs/show README.md
 	nasm -f bin -dBARE slopos.asm -o $@
 
 bare: ESP = build/bare

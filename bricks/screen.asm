@@ -95,6 +95,10 @@ screen_clear:
         rep stosd
 screen_cursor:                  ; the cursor: the cell under it in reverse
         mov edi, [sc_col]
+        mov eax, [sc_cols]      ; past the last column (a wrap waits): draw it there
+        dec eax
+        cmp edi, eax
+        cmova edi, eax
         mov esi, [sc_row]
         mov ecx, esi
         imul ecx, [sc_cols]
@@ -104,6 +108,10 @@ screen_cursor:                  ; the cursor: the cell under it in reverse
         jmp screen_cell
 screen_here:                    ; draw the cell under the cursor
         mov edi, [sc_col]
+        mov eax, [sc_cols]
+        dec eax
+        cmp edi, eax
+        cmova edi, eax
         mov esi, [sc_row]
 screen_draw:                    ; draw the cell at column edi, row esi, in its own ink
         mov ecx, esi
@@ -169,8 +177,17 @@ screen_byte:
 .final: mov dword [sc_state], 0
         inc dword [sc_np]       ; now the count of numbers
         cmp byte [sc_priv], 0
+        je .run
+        cmp byte [sc_priv], '?' ; ESC [ ? 1049 h and l: the other screen, for full-screen programs
         jne .ret
-        lea rdi, [.letters]
+        cmp dword [sc_par], 1049
+        jne .ret
+        cmp al, 'h'
+        je screen_away
+        cmp al, 'l'
+        je screen_back
+        ret
+.run:   lea rdi, [.letters]
         mov ecx, .jumps - .letters
         repne scasb
         jne .ret
@@ -404,7 +421,13 @@ screen_put:
         cmp al, 32
         jb .ret                 ; other control bytes: nothing to draw
         mov edi, [sc_col]
-        mov esi, [sc_row]
+        cmp edi, [sc_cols]      ; the last column is full: wrap now, as terminals do
+        jb .put
+        push rax
+        call .nl
+        pop rax
+        xor edi, edi
+.put:   mov esi, [sc_row]
         mov ecx, esi
         imul ecx, [sc_cols]
         add ecx, edi
@@ -412,11 +435,8 @@ screen_put:
         mov eax, [sc_fg]
         mov [sc_inks + rcx * 4], eax
         call screen_draw
-        mov eax, [sc_col]
-        inc eax
-        mov [sc_col], eax
-        cmp eax, [sc_cols]
-        jb .ret
+        inc dword [sc_col]
+        ret
 .nl:    mov dword [sc_col], 0
         mov eax, [sc_row]
         inc eax
@@ -430,6 +450,34 @@ screen_put:
         je .ret
         dec dword [sc_col]
 .ret:   ret
+
+; Keep the text and the cursor aside and start on a clear screen.
+screen_away:
+        cmp byte [sc_alt], 0
+        jne .ret
+        mov byte [sc_alt], 1
+        lea rsi, [sc_text]
+        lea rdi, [sc_alt_text]
+        call screen_swap
+        jmp screen_clear
+.ret:   ret
+
+; Put back the text and the cursor screen_away kept.
+screen_back:
+        cmp byte [sc_alt], 0
+        je .ret
+        mov byte [sc_alt], 0
+        lea rsi, [sc_alt_text]
+        lea rdi, [sc_text]
+        call screen_swap
+        jmp screen_redraw
+.ret:   ret
+
+; Copy the text, inks and cursor from rsi to rdi (sc_text or sc_alt_text).
+screen_swap:
+        mov ecx, SC_COLS * SC_ROWS * 5 + 8
+        rep movsb
+        ret
 
 ; Move all text up one line and draw it again.
 screen_scroll:
@@ -452,6 +500,7 @@ screen_scroll:
         mov ecx, [sc_cols]
         mov eax, [sc_ink]
         rep stosd
+screen_redraw:                  ; draw every cell again
         push rbx
         push r12
         xor r12d, r12d
@@ -530,8 +579,6 @@ section .bss
 sc_scale:       resd 1
 sc_cols:        resd 1
 sc_rows:        resd 1
-sc_col:         resd 1
-sc_row:         resd 1
 sc_ink:         resd 1
 sc_paper:       resd 1
 sc_fg:          resd 1          ; the ink new text gets
@@ -542,6 +589,12 @@ sc_np:          resd 1          ; how many
 sc_pad:         resd 3          ; read past the numbers by a short 38 or 48 code
 sc_priv:        resd 1          ; a ? > = mark: a code we drop
 sc_saved:       resd 2          ; the cursor ESC [ s saved: column, row
-sc_text:        resb SC_COLS * SC_ROWS
+sc_text:        resb SC_COLS * SC_ROWS  ; screen_swap copies these four as one block
 sc_inks:        resd SC_COLS * SC_ROWS  ; each cell's ink
+sc_col:         resd 1
+sc_row:         resd 1
+sc_alt_text:    resb SC_COLS * SC_ROWS  ; what screen_away kept, in the same order
+                resd SC_COLS * SC_ROWS
+                resd 2
+sc_alt:         resb 1          ; on the other screen
 section .text
