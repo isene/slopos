@@ -1,0 +1,126 @@
+# SlopOS
+
+![Version](https://img.shields.io/badge/version-0.0.1-blue)
+![Assembly](https://img.shields.io/badge/language-x86__64%20asm-purple)
+![License](https://img.shields.io/badge/license-Unlicense-green)
+
+SlopOS is a tiny operating system in x86-64 assembly, built like Lego: a
+base, and bricks that snap onto it. It boots on a UEFI PC, draws text on
+the screen, reads the keyboard and the serial port, and runs a small shell.
+The whole thing is one 12 KB file.
+
+It started as a question: can Claude Code write a working OS? The name is
+a joke on the "AI slop" fight. It does not try to save battery.
+
+![SlopOS in QEMU](img/screenshot.png)
+
+## The design
+
+The whole design fits in six lines:
+
+1. **One file boots.** `slopos.efi` is a UEFI program. UEFI hands over the
+   screen and a map of the memory, then SlopOS takes the machine.
+2. **One place to live.** One CPU, one address space. No processes, no
+   system calls, no memory allocator: every buffer has a fixed size.
+3. **One message shape.** 32 bytes: a type, a number `n`, and three data
+   words. Text rides inside the message, 24 bytes at a time, so bricks
+   never share memory.
+4. **One rule.** Every brick hears every message. It acts on the types it
+   knows and ignores the rest. No brick knows another brick exists.
+5. **One loop.** Take the oldest message and hand it to each brick in
+   turn. When no message waits, the CPU halts until an interrupt. An
+   interrupt does nothing but post an `IRQ` message.
+6. **A broken brick is unplugged.** If a brick crashes the CPU, the base
+   takes it out, reports it, and the rest runs on.
+
+Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
+
+## The bricks
+
+| Brick | What it does |
+|-------|--------------|
+| serial   | Prints `TEXT` to the first serial port; turns bytes from it into `KEY`s |
+| screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines |
+| keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout) |
+| shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
+
+## The message types
+
+| Type | Meaning |
+|------|---------|
+| `START` | Sent once, at boot |
+| `KEY`   | `n` is a typed character |
+| `TEXT`  | `n` bytes (1 to 24) of text, in the data words |
+| `CLEAR` | Wipe the screen |
+| `IRQ`   | Hardware interrupt line `n` fired |
+| `FAULT` | A brick broke and was unplugged: `n` is the CPU fault, then the brick and the address |
+
+New types go in `types.inc`.
+
+## Write a brick
+
+A brick is one file in `bricks/` with one label, its name. The base calls
+it with `rdi` pointing at the message. This one answers the key `h`:
+
+```nasm
+; hello: says hi when someone types h
+hello:  cmp dword [rdi], KEY
+        jne .ret
+        cmp dword [rdi + 4], 'h'
+        jne .ret
+        lea rsi, [.hi]
+        mov edx, 4
+        jmp print
+.ret:   ret
+.hi:    db "hi!", 10
+```
+
+Add `BRICK hello` to `bricks.inc` and run `make`. A brick keeps `rbx`,
+`rbp` and `r12` to `r15` as it found them. The base offers:
+
+- `send`: post a message (`edi` type, `esi` n, `rdx`, `rcx`, `r8` data).
+- `print`: send `rdx` bytes from `rsi` as `TEXT`.
+- `irq_on`: let hardware interrupt line `edi` through.
+- `power`: reboot (`edi` 0) or switch off (`edi` 2).
+- What UEFI told it: `fb_base`, `fb_w`, `fb_h`, `fb_pitch` for the screen,
+  `mm_buf`, `mm_size`, `mm_dsize` for the memory map.
+
+## Build and run
+
+```sh
+make            # needs nasm; makes slopos.efi
+make test       # boots it in QEMU and types at it; needs qemu-system-x86_64 and OVMF
+make run        # try it in this terminal, over the serial port (Ctrl-A X quits)
+make window     # the same in a QEMU window, to see the screen
+```
+
+On Debian and Ubuntu, `apt install nasm qemu-system-x86 ovmf` gives all
+three.
+
+## On a real PC
+
+Copy `slopos.efi` to a FAT32 USB stick as `EFI/BOOT/BOOTX64.EFI`, switch
+off Secure Boot, and boot from the stick. It needs a CPU with 1 GiB pages
+(Intel since 2010, AMD since 2007) and a PS/2 keyboard, which is what most
+laptop keyboards are inside. It has not been tried on real hardware yet.
+
+## How it boots
+
+UEFI loads the file anywhere in memory. SlopOS asks for the screen and the
+memory map, then calls ExitBootServices.
+
+It builds its own page tables: the first 512 GiB of memory stay where they
+are, and SlopOS itself appears at `0xFFFFFFFF80000000`. From there on, all
+code uses plain fixed addresses.
+
+Then it points the CPU's interrupt table at its own entry points, moves the
+hardware interrupts to vectors 32 to 47, and sends `START`.
+
+## What it cannot do yet
+
+No disk, files, network, USB, mouse, timer or sound. No power saving
+beyond halting the CPU between interrupts.
+
+## License
+
+[Unlicense](https://unlicense.org/): public domain.

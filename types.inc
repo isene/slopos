@@ -1,0 +1,8 @@
+; The message types. Every brick hears every message and acts on the types it knows.
+; A message is 32 bytes: dd type, dd n, then three data words a, b, c.
+START   equ 0   ; sent once, at boot
+KEY     equ 1   ; n = a typed character
+TEXT    equ 2   ; n = how many bytes (1 to 24); the bytes fill a, b, c
+CLEAR   equ 3   ; wipe the screen
+IRQ     equ 4   ; n = the hardware interrupt line (0 to 15) that fired
+FAULT   equ 5   ; a brick broke and was unplugged: n = CPU fault, a = brick, b = address

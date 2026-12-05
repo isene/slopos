@@ -1,0 +1,457 @@
+; SlopOS: the base the bricks sit on.
+; It boots from UEFI, sets up interrupts, and hands every message to every brick.
+; Build: nasm -f bin slopos.asm -o slopos.efi
+
+bits 64
+default rel
+
+VBASE   equ 0xFFFFFFFF80000000  ; where we run: our own page tables map us here
+Q_LEN   equ 256                 ; messages the queue can hold (a power of two)
+MM_MAX  equ 65536               ; room for UEFI's memory map
+
+%include "types.inc"
+
+%assign NBRICKS 0               ; count the bricks
+%macro BRICK 1
+  %assign NBRICKS NBRICKS + 1
+%endmacro
+%include "bricks.inc"
+%unmacro BRICK 1
+
+        org VBASE
+image:
+; ---- The header UEFI reads: an MZ stub that points at a PE32+ header ----
+        db "MZ"
+        times 0x3c - ($ - image) db 0
+        dd pe - image
+pe:     db "PE", 0, 0
+        dw 0x8664               ; x86-64
+        dw 1                    ; one section
+        dd 0, 0, 0
+        dw opt_end - opt
+        dw 0x0022               ; runs, any address size
+opt:    dw 0x020b               ; PE32+
+        db 0, 0
+        dd code_end - code      ; size of the code
+        dd 0, 0
+        dd start - image        ; where UEFI jumps in
+        dd code - image
+        dq 0                    ; load us anywhere; nothing to fix up
+        dd 0x1000, 0x1000       ; section and file alignment
+        dw 0, 0, 0, 0, 0, 0
+        dd 0
+        dd image_end - image    ; size in memory
+        dd code - image         ; size of the headers
+        dd 0
+        dw 10                   ; an EFI application
+        dw 0
+        dq 0x10000, 0x10000, 0, 0
+        dd 0
+        dd 16
+        times 16 dq 0           ; no tables: no relocations, no imports
+opt_end:
+        db ".text", 0, 0, 0
+        dd image_end - code     ; size in memory, the zeroed part included
+        dd code - image
+        dd code_end - code      ; size in the file
+        dd code - image
+        dd 0, 0
+        dw 0, 0
+        dd 0xE0000060           ; code and data; read, write, run
+        align 0x1000, db 0
+code:
+
+; ---- Boot: take the screen and the memory map from UEFI, then leave it ----
+; Until our page tables are on, we run where UEFI put us: only rip-relative addresses here.
+start:                          ; rcx = our handle, rdx = UEFI's system table
+        push rbx                ; UEFI wants rbx back if we return
+        sub rsp, 48             ; room for UEFI's calls, keeps the stack 16-aligned
+        mov [efi_handle], rcx
+        mov [efi_table], rdx
+        mov eax, 0x80000001
+        cpuid
+        mov rax, 0x8000000000000003     ; EFI_UNSUPPORTED
+        bt edx, 26              ; 1 GiB pages, which our page tables use
+        jnc .fail
+        mov rdx, [efi_table]
+        mov rbx, [rdx + 96]     ; boot services
+        lea rcx, [gop_guid]
+        xor edx, edx
+        lea r8, [gop]
+        call [rbx + 320]        ; LocateProtocol: the screen
+        test rax, rax
+        jnz .map
+        mov rax, [gop]
+        mov rax, [rax + 24]     ; its mode
+        mov rdx, [rax + 8]      ; the mode's details
+        mov ecx, [rdx + 12]
+        cmp ecx, 2              ; 0 and 1 are 32-bit pixels we can write
+        jae .map
+        mov [fb_fmt], ecx
+        mov ecx, [rdx + 4]
+        mov [fb_w], ecx
+        mov ecx, [rdx + 8]
+        mov [fb_h], ecx
+        mov ecx, [rdx + 32]
+        mov [fb_pitch], ecx
+        mov rcx, [rax + 24]
+        mov [fb_base], rcx
+.map:   mov qword [mm_size], MM_MAX
+        lea rcx, [mm_size]
+        lea rdx, [mm_buf]
+        lea r8, [mm_key]
+        lea r9, [mm_dsize]
+        lea rax, [mm_ver]
+        mov [rsp + 32], rax
+        call [rbx + 56]         ; GetMemoryMap
+        test rax, rax
+        jnz .fail
+        mov rcx, [efi_handle]
+        mov rdx, [mm_key]
+        call [rbx + 232]        ; ExitBootServices
+        test rax, rax
+        jnz .map                ; the map changed under us: read it again
+        cli                     ; the machine is ours now
+        lea rdi, [pdpt_low]     ; the first 512 GiB stay where they are, in 1 GiB pages
+        mov eax, 0x83
+        xor ecx, ecx
+.low:   mov [rdi + rcx * 8], rax
+        add rax, 0x40000000
+        inc ecx
+        cmp ecx, 512
+        jb .low
+        lea rax, [pdpt_low]
+        or rax, 3
+        mov [pml4], rax
+        lea rax, [pdpt_high]    ; and we go at VBASE, in 4 KiB pages (2 MiB at most)
+        or rax, 3
+        mov [pml4 + 511 * 8], rax
+        lea rax, [pd_high]
+        or rax, 3
+        mov [pdpt_high + 510 * 8], rax
+        lea rax, [pt_high]
+        or rax, 3
+        mov [pd_high], rax
+        lea rdi, [pt_high]
+        lea rax, [image]
+        or rax, 3
+        mov ecx, image_end - image
+        shr ecx, 12
+.us:    mov [rdi], rax
+        add rdi, 8
+        add rax, 4096
+        dec ecx
+        jnz .us
+        lea rax, [pml4]
+        mov cr3, rax
+        mov rax, .high
+        jmp rax
+.high:  lea rsp, [stack_top]
+        call idt_setup
+        call pic_setup
+        mov dword [current], -1
+        mov edi, START
+        xor esi, esi
+        call send
+        jmp bus_loop
+.fail:  add rsp, 48
+        pop rbx
+        ret                     ; rax = the error, for UEFI
+
+; ---- The loop: take the oldest message and hand it to every brick ----
+bus_loop:
+        cli
+        mov eax, [q_head]
+        cmp eax, [q_tail]
+        jne .take
+        sti
+        hlt                     ; nothing to do: sleep until an interrupt
+        jmp bus_loop
+.take:  shl eax, 5
+        lea rsi, [queue + rax]
+        lea rdi, [msg]
+        mov ecx, 4
+        rep movsq
+        mov eax, [q_head]
+        inc eax
+        and eax, Q_LEN - 1
+        mov [q_head], eax
+        sti
+        xor ebx, ebx
+.next:  cmp byte [unplugged + rbx], 0
+        jne .skip
+        mov [current], ebx
+        lea rdi, [msg]
+        call [bricks + rbx*8]
+.skip:  mov dword [current], -1
+        inc ebx
+        cmp ebx, NBRICKS
+        jb .next
+        jmp bus_loop
+
+; ---- What the base offers bricks ----
+
+; send: put a message on the queue for every brick.
+; edi = type, esi = n, rdx, rcx, r8 = the three data words.
+send:   pushfq
+        cli
+        mov eax, [q_tail]
+        lea r9d, [eax + 1]
+        and r9d, Q_LEN - 1
+        cmp r9d, [q_head]
+        je .full
+        shl eax, 5
+        lea r10, [queue + rax]
+        mov [r10], edi
+        mov [r10 + 4], esi
+        mov [r10 + 8], rdx
+        mov [r10 + 16], rcx
+        mov [r10 + 24], r8
+        mov [q_tail], r9d
+        popfq
+        ret
+.full:  inc dword [q_lost]
+        popfq
+        ret
+
+; print: send rdx bytes from rsi as TEXT messages, 24 bytes each.
+print:  push rbx
+        push r12
+        mov rbx, rsi
+        mov r12, rdx
+.chunk: test r12, r12
+        jz .done
+        mov esi, 24
+        cmp r12, rsi
+        cmovb esi, r12d
+        mov rdx, [rbx]
+        mov rcx, [rbx + 8]
+        mov r8, [rbx + 16]
+        add rbx, rsi
+        sub r12, rsi
+        mov edi, TEXT
+        call send
+        jmp .chunk
+.done:  pop r12
+        pop rbx
+        ret
+
+; irq_on: let hardware interrupt line edi (0 to 15) through.
+irq_on: mov ecx, edi
+        mov edx, 0x21
+        cmp ecx, 8
+        jb .m
+        mov edx, 0xA1
+        sub ecx, 8
+.m:     in al, dx
+        btr eax, ecx
+        out dx, al
+        ret
+
+; power: reboot (edi = 0) or switch off (edi = 2), through UEFI's runtime services.
+power:  cli
+        mov ecx, edi
+        xor edx, edx
+        xor r8d, r8d
+        xor r9d, r9d
+        and rsp, -16
+        sub rsp, 32
+        mov rax, [efi_table]
+        mov rax, [rax + 88]     ; runtime services
+        call [rax + 104]        ; ResetSystem
+.stuck: hlt
+        jmp .stuck
+
+; ---- Interrupts ----
+
+; One 16-byte entry point per vector: 0-31 are CPU faults, 32-47 hardware lines.
+%macro STUB 1
+%%s:
+  %if !(%1 = 8 || (%1 >= 10 && %1 <= 14) || %1 = 17 || %1 = 21 || %1 = 29 || %1 = 30)
+        push 0                  ; no error code from the CPU: push one
+  %endif
+        push %1
+  %if %1 < 32
+        jmp fault
+  %else
+        jmp irq
+  %endif
+        times 16 - ($ - %%s) db 0xcc
+%endmacro
+stubs:
+%assign v 0
+%rep 48
+        STUB v
+  %assign v v + 1
+%endrep
+
+idt_setup:
+        lea rdi, [idt]
+        lea rsi, [stubs]
+        mov r8w, cs
+        xor ecx, ecx
+.e:     mov rax, rsi
+        mov [rdi], ax
+        mov [rdi + 2], r8w
+        mov word [rdi + 4], 0x8E00      ; present, interrupt gate
+        shr rax, 16
+        mov [rdi + 6], ax
+        shr rax, 16
+        mov [rdi + 8], rax
+        add rdi, 16
+        add rsi, 16
+        inc ecx
+        cmp ecx, 48
+        jb .e
+        lidt [idtr]
+        ret
+
+; The two 8259 chips: lines 0-15 become vectors 32-47, all off but the link between them.
+pic_setup:
+        mov al, 0x11
+        out 0x20, al
+        out 0xA0, al
+        mov al, 32
+        out 0x21, al
+        mov al, 40
+        out 0xA1, al
+        mov al, 4
+        out 0x21, al
+        mov al, 2
+        out 0xA1, al
+        mov al, 1
+        out 0x21, al
+        out 0xA1, al
+        mov al, 0xFB
+        out 0x21, al
+        mov al, 0xFF
+        out 0xA1, al
+        ret
+
+; A hardware line fired: say so with an IRQ message, and tell the 8259 we heard it.
+irq:    push rax
+        push rcx
+        push rdx
+        push rsi
+        push rdi
+        push r8
+        push r9
+        push r10
+        push r11
+        mov esi, [rsp + 72]
+        sub esi, 32
+        mov edi, IRQ
+        call send
+        mov al, 0x20
+        cmp esi, 8
+        jb .m
+        out 0xA0, al
+.m:     out 0x20, al
+        pop r11
+        pop r10
+        pop r9
+        pop r8
+        pop rdi
+        pop rsi
+        pop rdx
+        pop rcx
+        pop rax
+        add rsp, 16
+        iretq
+
+; A CPU fault. In a brick: unplug it, report it, go on. In the base: stop.
+fault:  mov eax, [current]      ; stack: fault number, error code, address
+        test eax, eax
+        js .base
+        mov byte [unplugged + rax], 1
+        mov edi, FAULT
+        mov esi, [rsp]
+        mov edx, eax
+        mov rcx, [rsp + 16]
+        xor r8d, r8d
+        call send
+        lea rsp, [stack_top]
+        jmp bus_loop
+.base:  lea rsi, [base_broke]
+        mov edx, 0x3F8
+.say:   lodsb
+        test al, al
+        jz .stop
+        out dx, al
+        jmp .say
+.stop:  cli
+        hlt
+        jmp .stop
+
+; ---- The base's data ----
+gop_guid:
+        dd 0x9042a9de
+        dw 0x23dc, 0x4a38
+        db 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a
+idtr:   dw 48 * 16 - 1
+        dq idt
+base_broke:
+        db 13, 10, "SlopOS: the base broke", 13, 10, 0
+
+bricks:                         ; every brick's handler, in bricks.inc order
+%macro BRICK 1
+        dq %1
+%endmacro
+%include "bricks.inc"
+%unmacro BRICK 1
+
+brick_names:                    ; a length byte, then the name
+%macro BRICK 1
+  %defstr _name %1
+  %strlen _len _name
+        db _len, _name
+%endmacro
+%include "bricks.inc"
+%unmacro BRICK 1
+
+; ---- The bricks ----
+%macro BRICK 1
+  %defstr _name %1
+  %strcat _file "bricks/", _name, ".asm"
+  %include _file
+%endmacro
+%include "bricks.inc"
+%unmacro BRICK 1
+
+%include "font.inc"
+
+        align 0x1000, db 0
+code_end:
+
+section .bss
+efi_handle:     resq 1
+efi_table:      resq 1
+gop:            resq 1
+fb_base:        resq 1          ; the screen's memory, 0 if there is no screen
+fb_w:           resd 1          ; pixels across
+fb_h:           resd 1          ; pixels down
+fb_pitch:       resd 1          ; pixels from one line to the next
+fb_fmt:         resd 1          ; 0: red in the low byte, 1: blue in the low byte
+mm_size:        resq 1          ; bytes in the memory map
+mm_key:         resq 1
+mm_dsize:       resq 1          ; bytes per memory map entry
+mm_ver:         resq 1
+q_head:         resd 1
+q_tail:         resd 1
+q_lost:         resd 1          ; messages dropped on a full queue
+current:        resd 1          ; the brick running now, -1 for the base
+unplugged:      resb NBRICKS    ; 1 for a brick that broke
+        alignb 4096
+pml4:           resq 512        ; our page tables
+pdpt_low:       resq 512
+pdpt_high:      resq 512
+pd_high:        resq 512
+pt_high:        resq 512
+msg:            resb 32         ; the message being handed out
+queue:          resb Q_LEN * 32
+idt:            resb 48 * 16
+mm_buf:         resb MM_MAX
+stack:          resb 65536
+stack_top:
+        alignb 0x1000
+image_end:

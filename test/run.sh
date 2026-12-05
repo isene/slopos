@@ -1,0 +1,88 @@
+#!/bin/bash
+# Boot SlopOS in QEMU with no window, type at it over the serial port and the
+# PS/2 keyboard, and check what comes back. Needs qemu-system-x86_64, OVMF, nasm.
+set -u
+cd "$(dirname "$0")/.."
+nasm -f bin slopos.asm -o slopos.efi || exit 1
+OVMF=/usr/share/OVMF
+T=$(mktemp -d /tmp/slopos-test.XXXX)
+mkdir -p "$T/esp/EFI/BOOT"
+nasm -f bin -dTEST slopos.asm -o "$T/esp/EFI/BOOT/BOOTX64.EFI" || exit 1
+cp $OVMF/OVMF_VARS_4M.fd "$T/vars.fd"
+mkfifo "$T/s.in" "$T/s.out" "$T/m.in" "$T/m.out"
+# An IDE disk made one boot in three stall in the firmware; virtio does not.
+qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m 256 -net none -display none \
+    -drive if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd \
+    -drive if=pflash,format=raw,file="$T/vars.fd" \
+    -drive if=virtio,format=raw,file=fat:rw:"$T/esp" \
+    -serial pipe:"$T/s" -monitor pipe:"$T/m" 2>/dev/null &
+Q=$!
+trap 'kill $Q 2>/dev/null; rm -rf "$T"' EXIT
+cat "$T/s.out" > "$T/serial" &
+cat "$T/m.out" > "$T/monitor" &
+exec 3>"$T/s.in" 4>"$T/m.in"
+
+fails=0
+ok()   { echo "PASS $1"; }
+bad()  { echo "FAIL $1"; fails=$((fails + 1)); }
+lines() { tr -d '\r' < "$T/serial"; }
+# seen TEXT: wait up to 20 s for a whole serial line that reads TEXT
+seen() {
+    for _ in $(seq 200); do
+        lines | grep -qxF -- "$1" && return 0
+        sleep 0.1
+    done
+    return 1
+}
+seen_re() {
+    for _ in $(seq 200); do
+        lines | grep -qxE -- "$1" && return 0
+        sleep 0.1
+    done
+    return 1
+}
+type_line() { printf '%s\r' "$1" >&3; }
+keys() { for k in "$@"; do echo "sendkey $k" >&4; sleep 0.05; done; }
+# ink FILE: how many pixels on a screen dump are the text colour
+ink() {
+    rm -f "$1"
+    echo "screendump $1" >&4
+    for _ in $(seq 50); do [ -s "$1" ] && break; sleep 0.1; done
+    sleep 0.5
+    python3 -c 'import sys; print(open(sys.argv[1], "rb").read().count(b"\xf2\xe8\xcf"))' "$1"
+}
+
+seen "slop> " && ok "boots to a prompt" || bad "boots to a prompt"
+type_line help
+seen "help bricks mem echo clear reboot off" && ok "help lists the commands" || bad "help lists the commands"
+type_line "echo hello slop"
+seen "hello slop" && ok "echo answers over the serial port" || bad "echo answers over the serial port"
+printf 'echp\x7fo fixed\r' >&3
+seen "fixed" && ok "backspace takes back a character" || bad "backspace takes back a character"
+type_line bricks
+seen "keyboard" && seen "screen" && ok "bricks lists the bricks" || bad "bricks lists the bricks"
+type_line frob
+seen "unknown command: frob" && ok "an unknown command says so" || bad "an unknown command says so"
+type_line mem
+for _ in $(seq 50); do mib=$(lines | grep -oE '^[0-9]+ MiB of memory$' | grep -oE '^[0-9]+'); [ -n "$mib" ] && break; sleep 0.1; done
+[ "${mib:-0}" -gt 200 ] && ok "mem counts the memory (${mib} MiB)" || bad "mem counts the memory (${mib:-none})"
+keys e c h o spc shift-k b d ret
+seen "Kbd" && ok "the PS/2 keyboard types, Shift too" || bad "the PS/2 keyboard types, Shift too"
+before=$(ink "$T/a.ppm")
+type_line clear
+sleep 0.5
+after=$(ink "$T/b.ppm")
+[ "$before" -gt 2000 ] && [ "$after" -gt 0 ] && [ "$after" -lt 1000 ] \
+    && ok "the screen shows text, and clear wipes it ($before -> $after ink pixels)" \
+    || bad "the screen shows text, and clear wipes it ($before -> $after ink pixels)"
+printf '!' >&3
+seen_re "brick crash broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
+    && ok "a brick that breaks is reported" || bad "a brick that breaks is reported"
+type_line bricks
+seen "crash (unplugged)" && seen "keyboard" \
+    && ok "it is unplugged, and the rest runs on" || bad "it is unplugged, and the rest runs on"
+type_line off
+for _ in $(seq 100); do kill -0 $Q 2>/dev/null || break; sleep 0.1; done
+kill -0 $Q 2>/dev/null && bad "off switches the machine off" || ok "off switches the machine off"
+[ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; tail -c 800 "$T/serial"; }
+exit $fails
