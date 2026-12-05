@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.9 (2026-12-05)
+
+- SlopOS reads `\files` from its boot disk at start, while UEFI still
+  runs, and the linux brick adds the files in it to its own. dash, libc
+  and the loader moved there out of the image. `files.asm` lists what
+  goes in, and `make bare` and `make desk` copy it to the boot disk.
+
 ## 0.0.8 (2026-12-05)
 
 - Programs with shared libraries run. The brick loads the loader a

@@ -220,7 +220,22 @@ lx_kev: mov r8d, [lx_kev_tail]
 ; ---- Start ----
 
 lx_start:
-        mov eax, [current]      ; a program that breaks is ended, not the brick
+        cmp qword [files_n], 0  ; the files from the boot disk go after the built-in
+        je .nof                 ; ones, before the ones programs make
+        mov rdx, PHYS
+        add rdx, [files_at]
+        lea rcx, [lx_fend]
+        mov rax, rdx
+        sub rax, rcx
+        mov [lx_fend], rax
+.fw:    cmp qword [rdx], 0
+        je .fl
+        add rdx, [rdx]
+        jmp .fw
+.fl:    lea rax, [lx_ram]
+        sub rax, rdx
+        mov [rdx], rax
+.nof:   mov eax, [current]      ; a program that breaks is ended, not the brick
         lea rcx, [lx_caught]
         mov [catchers + rax * 8], rcx
         lea rsi, [mm_buf]       ; the memory UEFI left free, in whole 2 MiB pieces
@@ -4753,7 +4768,6 @@ lx_bare:
         LXF EXE, "/bin/glassconf", "programs/glassconf"
         LXF EXE, "/bin/tileconf", "programs/tileconf"
         LXF EXE, "/bin/stripconf", "programs/stripconf"
-        LXF EXE, "/bin/dash", "build/host/dash"
 %ifdef DESK
         LXF EXE, "/bin/frame", "programs/frame"
         LXF EXE, "/bin/tile", "programs/tile"
@@ -4767,11 +4781,6 @@ lx_bare:
         LXDEV FT_TTY, "/dev/tty"
         LXDEV FT_PTM, "/dev/ptmx"
         LXF DIR, "/dev/pts"
-        LXF DIR, "/lib"
-        LXF DIR, "/lib/x86_64-linux-gnu"
-        LXF EXE, "/lib/x86_64-linux-gnu/libc.so.6", "build/host/libc.so.6"
-        LXF DIR, "/lib64"
-        LXF EXE, "/lib64/ld-linux-x86-64.so.2", "build/host/ld-linux-x86-64.so.2"
 %ifdef DESK
         LXF DIR, "/dev/dri"
         LXDEV FT_DRM, "/dev/dri/card0"
@@ -4796,7 +4805,7 @@ lx_bare:
         LXF TXT, "/usr/share/fonts/truetype/dejavu/LICENSE", "programs/DejaVu-LICENSE"
 %endif
         LXF TXT, "/README.md", "README.md"
-lx_fend: dq lx_ram - lx_fend    ; then the files made while it runs
+lx_fend: dq lx_ram - lx_fend    ; then the files from the boot disk, then the files made
         dq 0, 0, 0              ; with no name of its own
 
 section .bss

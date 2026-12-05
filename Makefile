@@ -30,29 +30,32 @@ run: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd
 window: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd
 	$(QEMU) -serial stdio
 
-HOST = build/host/dash
-
-$(HOST):
+build/host/dash:
 	mkdir -p build/host
 	cp /bin/dash /lib/x86_64-linux-gnu/libc.so.6 /lib64/ld-linux-x86-64.so.2 build/host/
 
-slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/bare programs/show README.md $(HOST)
+build/files: files.asm build/host/dash
+	nasm -f bin files.asm -o $@
+
+slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/bare programs/show README.md
 	nasm -f bin -dBARE slopos.asm -o $@
 
 bare: ESP = build/bare
-bare: slopos-bare.efi build/vars.fd
+bare: slopos-bare.efi build/vars.fd build/files
 	mkdir -p build/bare/EFI/BOOT
 	cp slopos-bare.efi build/bare/EFI/BOOT/BOOTX64.EFI
+	cp build/files build/bare/files
 	$(QEMU) -nographic
 
-slopos-desk.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md $(HOST)
+slopos-desk.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md
 	nasm -f bin -dDESK slopos.asm -o $@
 
 desk: ESP = build/desk
 desk: MEM = 2048
-desk: slopos-desk.efi build/vars.fd
+desk: slopos-desk.efi build/vars.fd build/files
 	mkdir -p build/desk/EFI/BOOT
 	cp slopos-desk.efi build/desk/EFI/BOOT/BOOTX64.EFI
+	cp build/files build/desk/files
 	$(QEMU) -serial stdio
 
 clean:

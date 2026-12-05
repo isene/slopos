@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/host/dash || exit 1
+make -s build/files || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -18,6 +18,7 @@ boot() {
     rm -rf "$T/esp" "$T"/s.* "$T"/m.* "$T/serial"
     mkdir -p "$T/esp/EFI/BOOT"
     cp "$1" "$T/esp/EFI/BOOT/BOOTX64.EFI"
+    cp build/files "$T/esp/files"
     cp $OVMF/OVMF_VARS_4M.fd "$T/vars.fd"
     mkfifo "$T/s.in" "$T/s.out" "$T/m.in" "$T/m.out"
     # An IDE disk made one boot in three stall in the firmware; virtio does not.

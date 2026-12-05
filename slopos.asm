@@ -78,6 +78,7 @@ start:                          ; rcx = our handle, rdx = UEFI's system table
         jnc .fail
         mov rdx, [efi_table]
         mov rbx, [rdx + 96]     ; boot services
+        call files_load
         lea rcx, [gop_guid]
         xor edx, edx
         lea r8, [gop]
@@ -456,7 +457,83 @@ fault:  mov eax, [current]      ; stack: fault number, error code, address
         hlt
         jmp .stop
 
+; files_load: rbx = UEFI's boot services. Read \files from the disk we booted from into
+; memory UEFI marks as ours (files_at, files_n bytes). No such file: files_n stays 0.
+files_load:
+        push rbp
+        mov rbp, rsp
+        sub rsp, 48
+        and rsp, -16
+        mov rcx, [efi_handle]
+        lea rdx, [li_guid]
+        lea r8, [fl_p]
+        call [rbx + 152]        ; HandleProtocol: how we were loaded
+        test rax, rax
+        jnz .r
+        mov rax, [fl_p]
+        mov rcx, [rax + 24]     ; the disk we came from
+        lea rdx, [sfs_guid]
+        lea r8, [fl_p]
+        call [rbx + 152]        ; HandleProtocol: its file system
+        test rax, rax
+        jnz .r
+        mov rcx, [fl_p]
+        lea rdx, [fl_root]
+        call [rcx + 8]          ; OpenVolume
+        test rax, rax
+        jnz .r
+        mov rcx, [fl_root]
+        lea rdx, [fl_file]
+        lea r8, [files_name]
+        mov r9d, 1              ; for reading
+        mov qword [rsp + 32], 0
+        call [rcx + 8]          ; Open
+        test rax, rax
+        jnz .root
+        mov rcx, [fl_file]
+        mov rdx, -1
+        call [rcx + 56]         ; SetPosition: the end
+        mov rcx, [fl_file]
+        lea rdx, [files_n]
+        call [rcx + 48]         ; GetPosition: its size
+        mov rcx, [fl_file]
+        xor edx, edx
+        call [rcx + 56]         ; SetPosition: back to the start
+        mov r8, [files_n]
+        add r8, 0xFFF
+        shr r8, 12
+        xor ecx, ecx            ; any pages
+        mov edx, 2              ; EfiLoaderData, which no brick takes as free
+        lea r9, [files_at]
+        call [rbx + 40]         ; AllocatePages
+        test rax, rax
+        jnz .no
+        mov rcx, [fl_file]
+        lea rdx, [files_n]
+        mov r8, [files_at]
+        call [rcx + 32]         ; Read
+        test rax, rax
+        jz .close
+.no:    mov qword [files_n], 0
+.close: mov rcx, [fl_file]
+        call [rcx + 16]         ; Close
+.root:  mov rcx, [fl_root]
+        call [rcx + 16]
+.r:     mov rsp, rbp
+        pop rbp
+        ret
+
 ; ---- The base's data ----
+li_guid:                        ; EFI_LOADED_IMAGE_PROTOCOL
+        dd 0x5B1B31A1
+        dw 0x9562, 0x11d2
+        db 0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B
+sfs_guid:                       ; EFI_SIMPLE_FILE_SYSTEM_PROTOCOL
+        dd 0x964E5B22
+        dw 0x6459, 0x11d2
+        db 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B
+files_name:
+        dw __utf16__('\files'), 0
 gop_guid:
         dd 0x9042a9de
         dw 0x23dc, 0x4a38
@@ -506,6 +583,11 @@ section .bss
 efi_handle:     resq 1
 efi_table:      resq 1
 gop:            resq 1
+files_at:       resq 1          ; \files from the boot disk: its physical address
+files_n:        resq 1          ; and size, 0 if there was none
+fl_p:           resq 1
+fl_root:        resq 1
+fl_file:        resq 1
 fb_base:        resq 1          ; the screen's memory, 0 if there is no screen
 fb_w:           resd 1          ; pixels across
 fb_h:           resd 1          ; pixels down

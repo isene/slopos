@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.8-blue)
+![Version](https://img.shields.io/badge/version-0.0.9-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -208,7 +208,10 @@ Type `dash -c 'echo $((6*7))'` in bare.
 The build copies three files from the Linux it runs on (paths as on
 Debian and Ubuntu) into `build/host`: `/bin/dash`, the C library
 `libc.so.6`, and `ld-linux-x86-64.so.2`, the loader that puts shared
-libraries in place. They are not in this repo. The brick loads dash and
+libraries in place. They are not in this repo. `files.asm` packs them
+into `build/files`, and `make bare` and `make desk` put that file beside
+SlopOS on the boot disk as `\files`. SlopOS reads it while UEFI still
+runs, so a program too big for the image can live there. The brick loads dash and
 the loader side by side and starts the loader, as Linux does. The loader
 opens libc, puts its pieces in place with `mmap`, and starts dash.
 
@@ -237,8 +240,9 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 
 ## What it cannot do yet
 
-No disk, network, USB, mouse or sound. The only files are the ones
-built in, and what a program writes is gone at the next start. Terminals
+No disk driver, network, USB, mouse or sound. The only files are the
+ones built in and `\files`, read from the boot disk at start, and what a
+program writes is gone at the next start. Terminals
 have no line mode. No power saving beyond
 halting the CPU between interrupts.
 
