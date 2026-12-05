@@ -4,9 +4,10 @@
 ; protocol", and turns them into the SCAN, KEY and MOUSE messages the PS/2 brick sends.
 ; It also sets up one USB disk (a stick), which the linux brick keeps its files on. Its
 ; writes run in the background: each one's interrupt starts the next. Devices may sit
-; behind USB 2 hubs, and a USB 3 hub's USB 2 half. Not yet: devices plugged in after boot.
+; behind USB 2 hubs, and a USB 3 hub's USB 2 half. Devices may come and go while it runs:
+; the controller says when one of its own ports changes, and each hub when one of its do.
 US_SLOTS equ 16                 ; devices at most, hubs among them
-US_PIPES equ 8                  ; keyboards and mice at most (one device may be both)
+US_PIPES equ 16                 ; keyboards, mice and hubs at most (one device may be two)
 US_RINGS equ 1 + US_SLOTS + US_PIPES + 2        ; commands, each device's control, each
 US_SOUT  equ US_RINGS - 2       ; pipe, and the disk's two ways: out
 US_SIN   equ US_RINGS - 1       ; and in
@@ -191,25 +192,8 @@ us_start:
         call us_port
         inc r14d
         jmp .port
-.go:    xor ebx, ebx
-        cmp [us_np], ebx
-        jne .pipe
-        cmp [us_sblk], ebx
-        jne .line               ; a disk alone: its writes end with an interrupt
-        mov dword [r13], 0      ; nothing at all: stop it again
-        jmp us_out
-.pipe:  call us_ask
-        lea rsi, [us_tkbd]
-        cmp byte [us_pkind + rbx], 1
-        je .say
-        lea rsi, [us_tmouse]
-.say:   movzx edx, byte [rsi]
-        inc rsi
-        call print
-        inc ebx
-        cmp ebx, [us_np]
-        jb .pipe
-.line:  mov ecx, [us_line]      ; its line fires on an edge, as the network card's does
+.go:    mov ecx, [us_line]      ; its line fires on an edge, as the network card's does,
+                                ; and stays open for devices plugged in later
         mov edx, 0x4D0
         cmp ecx, 8
         jb .e
@@ -220,6 +204,7 @@ us_start:
         out dx, al
         mov edi, [us_line]
         call irq_on
+        call us_evs             ; what came meanwhile
 us_out: pop r15
         pop r14
         pop r13
@@ -234,6 +219,10 @@ us_port:
         shl rdi, 4
         lea rdi, [r13 + rdi + 0x400]
         mov eax, [rdi]
+        mov ecx, eax
+        and ecx, 0x00FE0000     ; what changed, which writing it back clears,
+        or ecx, 1 << 9          ; with the power left on
+        mov [rdi], ecx
         test eax, 1             ; something plugged in
         jz .ret
         test eax, 2             ; on already: USB 3 ports switch on by themselves
@@ -254,16 +243,20 @@ us_port:
         jz .ret
 .on:    shr eax, 10
         and eax, 15             ; 1 full, 2 low, 3 high, 4 super speed
-        lea edx, [r14 + 1]
-        shl edx, 24             ; on this root port, behind no hub
+        lea rdx, [r14 + 1]
+        shl rdx, 56             ; on this port of the computer itself (hub 0),
+        mov rcx, rdx
+        shr rcx, 32
+        or rdx, rcx             ; which is its root port
         jmp us_dev
 .ret:   ret
 
 ; us_dev: give the device of speed eax an address, read what it is, and keep its
 ; keyboards and mice as pipes, its disk, or, for a hub, the devices behind it. rdx says
 ; where it is: the hub port at each tier below the root (bits 0-19), the root port
-; (24-31), and the high speed hub that splits its low and full speed packets, and that
-; hub's port (32-47).
+; (24-31), the high speed hub that splits its low and full speed packets, and that hub's
+; port (32-47), and the slot of the hub it is on (0: the computer itself), and its port
+; there (48-63).
 us_dev: push rbx
         push r12
         push r13
@@ -280,6 +273,15 @@ us_dev: push rbx
         mov r15d, edx           ; its slot
         cmp edx, US_SLOTS
         ja .out
+        mov ebx, edx
+        call us_rnew            ; its endpoint 0's ring starts afresh
+        mov [us_sloc + r15 * 8], r14
+        mov [us_sspd + r15], r12b
+        mov rax, r14
+        shr rax, 48
+        mov [us_spar + r15], al
+        shr eax, 8
+        mov [us_sport + r15], al        ; so it can be found when it is pulled out
         call us_ictx0
         mov dword [us_ictx + 4], 3      ; the slot and endpoint 0
         mov eax, 1 << 27        ; one endpoint
@@ -410,7 +412,11 @@ us_dev: push rbx
 .intf:  xor r9d, r9d
         cmp byte [us_dbuf + rsi + 3], 0 ; another setting of one: not used
         jne .skip
-        cmp word [us_dbuf + rsi + 5], 0x0608    ; a disk that takes SCSI commands
+        cmp byte [us_dbuf + rsi + 5], 9 ; a hub: its endpoint tells which ports changed
+        jne .msd
+        mov r9d, 4
+        jmp .skip
+.msd:   cmp word [us_dbuf + rsi + 5], 0x0608    ; a disk that takes SCSI commands
         jne .hid
         cmp byte [us_dbuf + rsi + 7], 0x50      ; in bulk-only wrappers
         jne .skip
@@ -429,8 +435,22 @@ us_dev: push rbx
         jmp .desc
 .parsed:
         cmp byte [us_dcls], 9
-        je .hub
-        cmp byte [us_sslot], 0
+        jne .nh
+        cmp r12d, 4             ; a USB 3 hub: not yet (its USB 2 half is a hub of its own)
+        jae .drop
+        mov rax, 0x00080000290006A0     ; GET_DESCRIPTOR: the hub's own
+        mov edx, 8
+        push r11
+        call us_ctl
+        pop r11
+        jne .drop
+        movzx eax, byte [us_dbuf + 2]   ; its ports, 15 at most: a route has room for no more
+        mov ecx, 15
+        cmp eax, ecx
+        cmova eax, ecx
+        mov [us_hn], al
+        jmp .nd
+.nh:    cmp byte [us_sslot], 0
         jne .nd
         cmp byte [us_sout], 0
         je .nd
@@ -450,6 +470,8 @@ us_dev: push rbx
         mov ebx, r13d
 .proto: cmp ebx, [us_np]
         jae .cep
+        cmp byte [us_pkind + rbx], 4
+        je .pn                  ; a hub takes no protocol
         movzx eax, byte [us_pif + rbx]
         shl rax, 32
         or rax, 0x0B21          ; SET_PROTOCOL: the boot one
@@ -470,6 +492,10 @@ us_dev: push rbx
         xor r9d, r9d            ; whose last endpoint is
 .ep:    cmp ebx, [us_np]        ; and each pipe's endpoint
         jae .disk
+        push rbx
+        add ebx, 1 + US_SLOTS
+        call us_rnew
+        pop rbx
         movzx eax, byte [us_pint + rbx] ; how often to ask, as 125 us << eax
         cmp r12d, 3
         jae .hs
@@ -493,6 +519,10 @@ us_dev: push rbx
         jmp .ep
 .disk:  cmp [us_sslot], r15b    ; and the disk's two ways
         jne .sl
+        mov ebx, US_SOUT
+        call us_rnew
+        mov ebx, US_SIN
+        call us_rnew
         movzx ecx, word [us_smps]
         shl ecx, 16
         or ecx, 3 << 1 | 2 << 3 ; bulk out
@@ -513,13 +543,63 @@ us_dev: push rbx
         mov eax, r9d
         shl eax, 27
         xor ecx, ecx
-        call us_slot
-        mov ecx, 12 << 10       ; Configure Endpoint
+        cmp byte [us_dcls], 9
+        jne .sc
+        or eax, 1 << 26         ; a hub, with so many ports
+        movzx ecx, byte [us_hn]
+        shl ecx, 24
+.sc:    call us_slot
+        movzx eax, word [us_dbuf + 3]
+        and eax, 3 << 5         ; how long a high speed hub's splitter thinks
+        shl eax, 11
+        cmp byte [us_dcls], 9
+        jne .cf
+        or [rsi + 8], eax
+.cf:    mov ecx, 12 << 10       ; Configure Endpoint
         call us_ictxcmd
         jne .drop
-        cmp [us_sslot], r15b
-        jne .out
+        mov ebx, r13d           ; ask each new pipe for its first report, and say what came
+.ask:   cmp ebx, [us_np]
+        jae .asked
+        call us_ask
+        lea rsi, [us_tkbd]
+        cmp byte [us_pkind + rbx], 1
+        je .say
+        lea rsi, [us_tmouse]
+        cmp byte [us_pkind + rbx], 2
+        je .say
+        lea rsi, [us_thub]
+.say:   movzx edx, byte [rsi]
+        inc rsi
+        call print
+        inc ebx
+        jmp .ask
+.asked: cmp [us_sslot], r15b
+        jne .hq
         call us_sinit
+        jmp .out
+.hq:    cmp byte [us_dcls], 9
+        jne .out
+        movzx eax, byte [us_dbuf + 5]   ; the hub said how long power takes, in 2 ms,
+        lea eax, [rax * 2 + 100]        ; and a device gets 100 ms to settle
+        push rax
+        movzx r13d, byte [us_hn]
+        mov ebx, 1
+.hpw:   mov rax, rbx            ; switch each port on
+        shl rax, 32
+        or rax, 8 << 16 | 0x0323        ; SET_FEATURE: power
+        xor edx, edx
+        call us_ctl
+        inc ebx
+        cmp ebx, r13d
+        jbe .hpw
+        pop rcx
+        call us_ms
+        mov ebx, 1
+.hsc:   call us_hport           ; and set up what is plugged in
+        inc ebx
+        cmp ebx, r13d
+        jbe .hsc
         jmp .out
 .drop:  mov [us_np], r13d       ; it failed: forget its pipes, and the disk
         cmp [us_sslot], r15b
@@ -531,71 +611,60 @@ us_dev: push rbx
         pop r12
         pop rbx
         ret
-.hub:   cmp r12d, 4             ; a USB 3 hub: not yet (its USB 2 half is a hub of its own)
-        jae .out
-        movzx eax, r11b
-        shl eax, 16
-        or eax, 0x0900          ; SET_CONFIGURATION
-        xor edx, edx
-        call us_ctl
-        jne .out
-        mov rax, 0x00080000290006A0     ; GET_DESCRIPTOR: the hub's own
-        mov edx, 8
-        call us_ctl
-        jne .out
-        movzx r13d, byte [us_dbuf + 2]  ; its ports
-        mov eax, 15             ; a route has room for port 15 at most
-        cmp r13d, eax
-        cmova r13d, eax
-        call us_ictx0           ; tell the controller it is a hub, with so many ports
-        mov dword [us_ictx + 4], 1      ; the slot alone
-        mov eax, 1 << 27 | 1 << 26      ; one endpoint, a hub
-        mov ecx, r13d
-        shl ecx, 24
-        call us_slot
-        movzx eax, word [us_dbuf + 3]
-        and eax, 3 << 5         ; how long its splitter thinks
-        shl eax, 11
-        or [rsi + 8], eax
-        mov ecx, 12 << 10       ; Configure Endpoint
-        call us_ictxcmd
-        jne .out
-        lea rsi, [us_thub + 1]
-        movzx edx, byte [us_thub]
-        call print
-        mov ebx, 1
-.hpw:   mov rax, rbx            ; switch each port on
+
+; us_hport: hub r15d's port ebx changed, or was just switched on (r12d is the hub's speed,
+; r14 where it is): set up a device plugged in there, or forget one pulled out.
+us_hport:
+        call us_hst
+        push rax
+        mov ecx, 16             ; clear each change it reports: features 16 to 20
+.clr:   bt dword [rsp], ecx
+        jnc .cn
+        push rcx
+        mov rax, rbx
         shl rax, 32
-        or rax, 8 << 16 | 0x0323        ; SET_FEATURE: power
+        mov edx, ecx
+        shl edx, 16
+        or edx, 0x0123          ; CLEAR_FEATURE
+        or rax, rdx
         xor edx, edx
         call us_ctl
-        inc ebx
-        cmp ebx, r13d
-        jbe .hpw
-        movzx ecx, byte [us_dbuf + 5]   ; the hub said how long power takes, in 2 ms,
-        lea ecx, [rcx * 2 + 100]        ; and a device gets 100 ms to settle
-        call us_ms
-        mov ebx, 1
-.hport: call .hst
-        test al, 1              ; something plugged in
-        jz .hnext
+        pop rcx
+.cn:    inc ecx
+        cmp ecx, 20
+        jbe .clr
+        mov eax, ebx
+        shl eax, 8
+        or eax, r15d            ; ah = the port, al = the hub
+        call us_find
+        pop rax
+        jecxz .new
+        test eax, 1 << 16       ; its plug changed: the device we knew left
+        jnz .gone
+        test al, 1
+        jnz .ret                ; still there
+.gone:  push rax
+        call us_gone
+        pop rax
+.new:   test al, 1              ; something plugged in
+        jz .ret
         mov rax, rbx
         shl rax, 32
         or rax, 4 << 16 | 0x0323        ; SET_FEATURE: reset
         xor edx, edx
         call us_ctl
-        jne .hnext
+        jne .ret
         push 50                 ; half a second, at most
-.hrw:   mov ecx, 10
+.rw:    mov ecx, 10
         call us_ms
-        call .hst
+        call us_hst
         test eax, 1 << 20       ; the reset is done
-        jnz .hrd
+        jnz .rd
         dec qword [rsp]
-        jnz .hrw
-.hrd:   pop rcx
+        jnz .rw
+.rd:    pop rcx
         test eax, 1 << 20
-        jz .hnext
+        jz .ret
         mov rax, rbx
         shl rax, 32
         or rax, 20 << 16 | 0x0123       ; CLEAR_FEATURE: "reset done"
@@ -603,60 +672,227 @@ us_dev: push rbx
         call us_ctl
         mov ecx, 10             ; the device gets 10 ms to recover
         call us_ms
-        call .hst
+        call us_hst
         test al, 2              ; on
-        jz .hnext
+        jz .ret
         mov r8d, 1              ; its speed, as the controller counts: full,
         test eax, 1 << 9
-        jz .hnl
+        jz .nl
         mov r8d, 2              ; low,
-.hnl:   test eax, 1 << 10
-        jz .hnh
+.nl:    test eax, 1 << 10
+        jz .nh
         mov r8d, 3              ; or high
-.hnh:   mov eax, r14d
+.nh:    mov eax, r14d
         and eax, 0xFFFFF        ; the hub's route
         xor ecx, ecx
         test eax, eax
-        jz .ht0
+        jz .t0
         bsr ecx, eax
         shr ecx, 2
         inc ecx
         shl ecx, 2              ; where the next tier's port goes
         cmp ecx, 20
-        jae .hnext              ; five tiers at most
-.ht0:   mov edx, ebx
+        jae .ret                ; five tiers at most
+.t0:    mov edx, ebx
         shl edx, cl
         or eax, edx             ; the device's route
         mov edx, r14d
         and edx, 0xFF000000     ; the same root port
         or eax, edx
         mov rdx, r14
-        shr rdx, 32             ; the splitter the hub itself goes through,
+        shr rdx, 32
+        movzx edx, dx           ; the splitter the hub itself goes through,
         cmp r12d, 3
-        jne .htt
+        jne .tt
         cmp r8d, 3
-        jae .htt
+        jae .tt
         mov edx, ebx            ; or this hub, if it is a high speed one and the
         shl edx, 8              ; device is not
         or edx, r15d
-.htt:   shl rdx, 32
+.tt:    mov ecx, ebx
+        shl ecx, 8
+        or ecx, r15d
+        shl ecx, 16
+        or edx, ecx             ; and this hub's slot and port
+        shl rdx, 32
         or rdx, rax
         mov eax, r8d
-        call us_dev
-.hnext: inc ebx
-        cmp ebx, r13d
-        jbe .hport
-        jmp .out
-.hst:   mov rax, rbx            ; the state of hub port ebx: eax = what it is, and
-        shl rax, 32             ; what changed << 16
+        jmp us_dev
+.ret:   ret
+
+; us_hst: the state of hub r15d's port ebx: eax = what it is, and what changed << 16.
+us_hst: mov rax, rbx
+        shl rax, 32
         bts rax, 50             ; 4 bytes back,
         or rax, 0xA3            ; GET_STATUS
         mov edx, 4
         call us_ctl
-        jne .hs0
+        jne .no
         mov eax, [us_dbuf]
         ret
-.hs0:   xor eax, eax
+.no:    xor eax, eax
+        ret
+
+; us_find: the slot of the device on port ah of hub al (0: the computer itself) in ecx,
+; or 0 if none.
+us_find:
+        mov ecx, US_SLOTS
+.f:     cmp [us_spar + rcx], al
+        jne .n
+        cmp [us_sport + rcx], ah
+        je .r
+.n:     dec ecx
+        jnz .f
+.r:     ret
+
+; us_gone: the device in slot ecx was pulled out: forget it, and what sat behind it. The
+; keys and buttons it held come up, and if it was the disk, saving stops.
+us_gone:
+        push rbx
+        push r12
+        mov r12d, ecx
+        mov ebx, 1
+.ch:    cmp [us_spar + rbx], r12b       ; the devices on it, if it is a hub
+        jne .cn
+        cmp byte [us_sport + rbx], 0
+        je .cn
+        mov ecx, ebx
+        call us_gone
+.cn:    inc ebx
+        cmp ebx, US_SLOTS
+        jbe .ch
+        xor ebx, ebx
+.pp:    cmp ebx, [us_np]        ; its pipes
+        jae .pd
+        cmp [us_pslot + rbx], r12b
+        jne .pn
+        mov rax, rbx
+        shl rax, 6
+        mov qword [us_rep + rax], 0
+        call us_report          ; an empty report: nothing held
+        mov byte [us_pslot + rbx], 0
+.pn:    inc ebx
+        jmp .pp
+.pd:    mov ebx, [us_np]        ; those at the end are free again
+.tr:    test ebx, ebx
+        jz .tw
+        cmp byte [us_pslot + rbx - 1], 0
+        jne .tw
+        dec ebx
+        jmp .tr
+.tw:    mov [us_np], ebx
+        btr [us_hpend], r12d
+        mov word [us_hbits + r12 * 2], 0
+        mov byte [us_sport + r12], 0
+        cmp [us_sslot], r12b    ; its disk
+        jne .off
+        mov byte [us_sslot], 0
+        mov dword [us_sblk], 0
+        mov byte [us_wbusy], 0
+        lea rsi, [us_tgone + 1]
+        movzx edx, byte [us_tgone]
+        call print
+        mov edi, SAVED          ; a save under way failed, and no more come
+        mov esi, 1
+        call send
+.off:   mov ecx, r12d
+        shl ecx, 24
+        or ecx, 10 << 10        ; Disable Slot
+        xor eax, eax
+        call us_cmd
+        mov qword [us_dcbaa + r12 * 8], 0
+        pop r12
+        pop rbx
+        ret
+
+; us_rport: the computer's port r14d + 1 changed: set up a device plugged in there, or
+; forget one pulled out.
+us_rport:
+        call .reg
+        mov eax, [rdi]
+        push rax
+        lea eax, [r14 + 1]
+        shl eax, 8              ; ah = the port, al = 0: the computer itself
+        call us_find
+        pop rax                 ; its state; ecx = the device we knew there
+        jecxz .new
+        test eax, 1 << 17       ; its plug changed: that device left
+        jnz .gone
+        test al, 1
+        jnz .clr                ; still there
+.gone:  push rax
+        call us_gone
+        pop rax
+.new:   test al, 1
+        jz .clr
+        mov r13, [us_op]
+        jmp us_port             ; which clears what changed
+.clr:   call .reg
+        mov eax, [rdi]
+        and eax, 0x00FE0000     ; what changed, which writing it back clears,
+        or eax, 1 << 9          ; with the power left on
+        mov [rdi], eax
+        ret
+.reg:   mov rdi, [us_op]        ; rdi = its register
+        mov eax, r14d
+        shl eax, 4
+        lea rdi, [rdi + rax + 0x400]
+        ret
+
+; us_chg: handle each port the controller or a hub said changed. Handling one may bring
+; news of more, so it goes on until none is left.
+us_chg: push rbx
+        push r12
+        push r13
+        push r14
+        push r15
+.root:  xor ecx, ecx
+.rq:    mov eax, [us_pchg + rcx * 4]
+        test eax, eax
+        jnz .rb
+        inc ecx
+        cmp ecx, 8
+        jb .rq
+        mov eax, [us_hpend]     ; then the hubs
+        test eax, eax
+        jz .out
+        bsf r15d, eax
+        btr [us_hpend], r15d
+        movzx r13d, word [us_hbits + r15 * 2]
+        mov word [us_hbits + r15 * 2], 0
+        movzx r12d, byte [us_sspd + r15]
+        mov r14, [us_sloc + r15 * 8]
+        mov ebx, 1
+.hp:    bt r13d, ebx
+        jnc .hn
+        call us_hport
+.hn:    inc ebx
+        cmp ebx, 15
+        jbe .hp
+        jmp .root
+.rb:    bsf edx, eax
+        btr [us_pchg + rcx * 4], edx
+        shl ecx, 5
+        lea r14d, [rcx + rdx - 1]       ; the port, counted from 0
+        call us_rport
+        jmp .root
+.out:   pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop rbx
+        ret
+
+; us_rnew: ring ebx starts afresh, for a device that takes over its slot or pipe.
+us_rnew:
+        mov rdi, rbx
+        shl rdi, 8
+        lea rdi, [us_rings + rdi]
+        mov ecx, US_TRBS * 2
+        xor eax, eax
+        rep stosq
+        mov [us_renq + rbx], al
+        mov byte [us_rcyc + rbx], 1
         ret
 
 ; us_slot: the input context's slot part for the device us_dev sets up: eax and ecx are
@@ -680,7 +916,8 @@ us_slot:
         or eax, esi
         mov [us_ictx + rdx + 4], eax
         mov rax, r14
-        shr rax, 32             ; the hub that splits for it, and that hub's port
+        shr rax, 32
+        movzx eax, ax           ; the hub that splits for it, and that hub's port
         mov [us_ictx + rdx + 8], eax
         lea rsi, [us_ictx + rdx]
         ret
@@ -847,6 +1084,7 @@ us_wait:
         cmp cl, [us_evc]
         jne .none
         mov ebx, [us_evr + rax + 8]
+        call us_evpc
         call us_evstep
         call us_erdp
         mov eax, edx
@@ -857,8 +1095,15 @@ us_wait:
         mov ecx, ebx
         push rdx
         call us_xfer
-        pop rdx
-        jc .next
+        jc .pass                ; a report, passed on
+        cmp byte [us_wbusy], 0
+        je .mine
+        cmp al, [us_sslot]
+        jne .mine
+        call us_wev             ; a background write's next step
+.pass:  pop rdx
+        jmp .next
+.mine:  pop rdx
         mov eax, 32
 .typ:   cmp eax, r12d
         jne .next
@@ -873,6 +1118,18 @@ us_wait:
         pop r12
         pop rbx
         ret
+
+; us_evpc: if the event at us_evr + rax (edx its last word) says a port of the computer
+; changed, note which.
+us_evpc:
+        mov ecx, edx
+        shr ecx, 10
+        and ecx, 63
+        cmp ecx, 34
+        jne .r
+        movzx ecx, byte [us_evr + rax + 3]
+        bts [us_pchg], ecx
+.r:     ret
 
 ; us_evstep: step past the event just read.
 us_evstep:
@@ -901,19 +1158,22 @@ us_w64: mov [rdi], eax
         ret
 
 ; us_irq: the controller's line fired: read each report, pass it on, and ask for the next;
-; or take a background write's next step.
+; take a background write's next step; or see to a port that changed.
 us_irq: mov eax, [rdi + 4]
         cmp eax, [us_line]
         jne .ret
-        mov eax, [us_np]
-        or eax, [us_sblk]
-        jz .ret
-        push rbx
-        push r12
         mov rdi, [us_op]
+        test rdi, rdi
+        jz .ret                 ; no controller: line 0 is the timer's
         mov dword [rdi + 4], 8  ; clear "an event came"
         mov rdi, [us_rt]
         mov dword [rdi], 3      ; and "interrupt waiting", which lowers the line
+        jmp us_evs
+.ret:   ret
+
+; us_evs: read the events waiting, then see to the ports that changed.
+us_evs: push rbx
+        push r12
         xor r12d, r12d
 .ev:    mov eax, [us_evi]
         shl eax, 4
@@ -923,6 +1183,7 @@ us_irq: mov eax, [rdi + 4]
         cmp cl, [us_evc]
         jne .done
         mov ebx, [us_evr + rax + 8]
+        call us_evpc
         call us_evstep
         inc r12d
         mov eax, edx
@@ -936,11 +1197,12 @@ us_irq: mov eax, [rdi + 4]
         call us_wev
         jmp .ev
 .done:  test r12d, r12d
-        jz .out
+        jz .chg
         call us_erdp
-.out:   pop r12
+.chg:   call us_chg
+        pop r12
         pop rbx
-.ret:   ret
+        ret
 
 ; us_xfer: a transfer event: edx = its last word, ecx = how it went. If it was a
 ; keyboard's or mouse's report, pass it on, ask for the next, and set CF.
@@ -980,6 +1242,8 @@ us_report:
         lea rsi, [us_rep + rsi]
         cmp byte [us_pkind + rbx], 1
         je us_kbd
+        cmp byte [us_pkind + rbx], 4
+        je .hub
         movsx rdx, byte [rsi + 1]       ; steps right
         movsx rcx, byte [rsi + 2]       ; down
         movsx r8, byte [rsi + 3]        ; wheel up
@@ -987,6 +1251,11 @@ us_report:
         and esi, 7
         mov edi, MOUSE
         jmp send
+.hub:   movzx eax, word [rsi]   ; a hub's: a bit for each port that changed
+        movzx ecx, byte [us_pslot + rbx]
+        or [us_hbits + rcx * 2], ax
+        bts [us_hpend], ecx     ; seen to once the events are read
+        ret
 
 ; us_kbd: a keyboard's report at rsi: Shift and the like as bits, then up to six keys.
 ; Each key that went down or up since the last report becomes scan codes, as from PS/2.
@@ -1331,6 +1600,7 @@ us_tkbd:   db 15, "usb: keyboard", 13, 10
 us_tmouse: db 12, "usb: mouse", 13, 10
 us_tdisk:  db 11, "usb: disk", 13, 10
 us_thub:   db 10, "usb: hub", 13, 10
+us_tgone:  db 16, "usb: disk gone", 13, 10
 us_hidmod: db 0x1D, 0x2A, 0x38, 0xDB, 0x9D, 0x36, 0xB8, 0xDC   ; Ctrl, Shift, Alt, Win,
                                 ; left then right
 us_hid: db 0, 0, 0, 0                                           ; USB key numbers 0 to 0x65
@@ -1386,7 +1656,7 @@ us_np:          resd 1          ; pipes
 us_pmps:        resw US_PIPES   ; per pipe: its largest packet,
 us_pslot:       resb US_PIPES   ; its device's slot,
 us_pdci:        resb US_PIPES   ; its endpoint (as the controller counts),
-us_pkind:       resb US_PIPES   ; 1 keyboard, 2 mouse,
+us_pkind:       resb US_PIPES   ; 1 keyboard, 2 mouse, 4 hub,
 us_pif:         resb US_PIPES   ; its interface,
 us_pint:        resb US_PIPES   ; how often to ask, as the device said
 us_renq:        resb US_RINGS   ; per ring: the next free request,
@@ -1400,4 +1670,12 @@ us_sin:         resb 1          ; in
 us_sslot:       resb 1          ; its slot, 0 for none
 us_wbusy:       resb 1          ; 1 while a background write runs
 us_dcls:        resb 1          ; the kind of device just read: 9 for a hub
+us_hn:          resb 1          ; the ports of the hub being set up
+us_pchg:        resd 8          ; the computer's ports that changed, a bit each
+us_hpend:       resd 1          ; the hubs whose ports changed, a bit per slot,
+us_hbits:       resw US_SLOTS + 1       ; and which of their ports
+us_sloc:        resq US_SLOTS + 1       ; per slot: where its device is (see us_dev),
+us_sspd:        resb US_SLOTS + 1       ; its speed,
+us_spar:        resb US_SLOTS + 1       ; the hub it is on (0: the computer itself),
+us_sport:       resb US_SLOTS + 1       ; and that hub's port (0: the slot is free)
 section .text

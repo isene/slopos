@@ -54,6 +54,14 @@ has() {
     done
     return 1
 }
+# count TEXT N: wait up to 20 s for TEXT to show N times in the serial output
+count() {
+    for _ in $(seq 200); do
+        [ "$(lines | grep -cF -- "$1")" -ge "$2" ] && return 0
+        sleep 0.1
+    done
+    return 1
+}
 seen_re() {
     for _ in $(seq 200); do
         lines | grep -qxE -- "$1" && return 0
@@ -320,7 +328,7 @@ sleep 2
 # the second time the stick sits behind a USB hub with a keyboard, and a mouse sits behind a
 # second hub on that hub
 HUB="-machine kernel-irqchip=split -drive if=none,id=stick,format=raw,file=$T/stick.img -device qemu-xhci,id=xhci
- -device usb-hub,bus=xhci.0,port=1 -device usb-kbd,bus=xhci.0,port=1.1 -device usb-storage,bus=xhci.0,port=1.2,drive=stick
+ -device usb-hub,bus=xhci.0,port=1 -device usb-kbd,bus=xhci.0,port=1.1 -device usb-storage,bus=xhci.0,port=1.2,drive=stick,id=st
  -device usb-hub,bus=xhci.0,port=1.3 -device usb-mouse,bus=xhci.0,port=1.3.2"
 USB="$HUB" boot "$T/bare.efi"
 has "slop@"
@@ -331,10 +339,26 @@ has "usb: hub" && has "usb: disk" && has "/usb.txt  L1-2/2" \
     || bad "behind a USB hub the stick has the files after a restart, and the hub's keyboard types"
 has "usb: mouse" && ok "a mouse behind a hub on that hub is found" || bad "a mouse behind a hub on that hub is found"
 printf q >&3
-type_line "show /big"
+# then a keyboard comes in while SlopOS runs, and QEMU's keys go to it
+echo "device_add usb-kbd,bus=xhci.0,port=2,id=k2" >&4
+count "usb: keyboard" 2
+keys s h o w spc slash b i g ret
 has "/big  L1-" && has "/3001" \
     && ok "a 3 MB file, which the stick writes in the background, is whole after a restart" \
     || bad "a 3 MB file, which the stick writes in the background, is whole after a restart"
+count "usb: keyboard" 2 && has "/big  L1-" && ok "a keyboard plugged in while SlopOS runs types" \
+    || bad "a keyboard plugged in while SlopOS runs types"
+printf q >&3
+echo "device_add usb-kbd,bus=xhci.0,port=1.4,id=k3" >&4
+count "usb: keyboard" 3 && ok "a keyboard plugged into a hub while SlopOS runs is found" \
+    || bad "a keyboard plugged into a hub while SlopOS runs is found"
+echo "device_del st" >&4
+has "usb: disk gone"
+type_line "pwd > /after.txt"
+sleep 2
+type_line "show /after.txt"
+has "usb: disk gone" && has "/after.txt  L1-2/2" && ok "a stick pulled out stops the saves, and programs go on" \
+    || bad "a stick pulled out stops the saves, and programs go on"
 printf q >&3
 
 exec 3>&- 4>&-
@@ -346,7 +370,10 @@ sleep 3
 clock=$(ink "$T/f.ppm" eeeeee 22)
 [ "$clock" -gt 100 ] && ok "the status bar draws the clock ($clock pixels)" \
     || bad "the status bar draws the clock ($clock pixels)"
-red=$(ink "$T/f.ppm" ff0000 60)
+moon=$(ink "$T/f.ppm" a5a5f3 22)
+[ "$moon" -gt 20 ] && ok "the status bar shows the moon ($moon pixels)" \
+    || bad "the status bar shows the moon ($moon pixels)"
+red=$(ink "$T/f.ppm" ff0000 130)      # below a tip, if bare shows one
 [ "$red" -gt 100 ] && ok "glass shows bare's red prompt ($red red pixels)" \
     || bad "glass shows bare's red prompt ($red red pixels)"
 p1=$(spot "$T/p1.ppm" 7f7f7f)       # the grey inside frame's arrow

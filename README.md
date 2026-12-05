@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.28-blue)
+![Version](https://img.shields.io/badge/version-0.0.29-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -61,7 +61,7 @@ Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
 | serial   | Prints `TEXT` to the first serial port; turns bytes from it into `KEY`s |
 | screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines; reads terminal codes; steps aside while a program draws the screen |
 | keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout), and passes each raw code on as `SCAN`; turns the PS/2 mouse's moves into `MOUSE` |
-| usb      | Drives the USB chip (xHCI): turns what USB keyboards and mice report into the same `SCAN`, `KEY` and `MOUSE`; reads and writes one USB stick for the linux brick, writing in the background; finds them behind USB 2 hubs too |
+| usb      | Drives the USB chip (xHCI): turns what USB keyboards and mice report into the same `SCAN`, `KEY` and `MOUSE`; reads and writes one USB stick for the linux brick, writing in the background; finds them behind USB 2 hubs too, and when they are plugged in later |
 | timer    | Ticks 100 times a second and sends `TICK` (comes with the linux brick) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
 | linux    | Runs Linux programs, answering their system calls: bare (`make bare`) or the CHasm desktop (`make desk`) |
@@ -300,8 +300,9 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 
 ## What it cannot do yet
 
-USB only for keyboards, mice and one stick plugged in before it boots, straight
-into the computer or through USB 2 hubs (a USB 3 hub's USB 3 half is skipped). No disk but QEMU's own (virtio) or that stick, and
+USB only for keyboards, mice and one stick, straight into the computer or through
+USB 2 hubs (a USB 3 hub's USB 3 half is skipped). The files stay on the disk or stick
+found at boot: one plugged in later is not used for them. No disk but QEMU's own (virtio) or that stick, and
 no sound card but QEMU's AC97. Ctrl-C in a
 terminal stops nothing: it reaches the program as a key. No power saving beyond
 halting the CPU between interrupts.

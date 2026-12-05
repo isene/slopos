@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.29 (2026-12-05)
+
+- Plug in while SlopOS runs. A keyboard, mouse, hub or stick plugged in
+  after boot is set up, straight into the computer or into a hub. A
+  device pulled out lets go of the keys and buttons it held. A stick
+  pulled out stops the saves; programs go on, with the files in memory.
+- The USB controller stays on when nothing is plugged in, so it can say
+  when something is. It raises no interrupt until a port changes.
+- The desktop's status bar shows the moon, with `bits-moonphase` from
+  chasm-bits.
+- `make test` plugs a keyboard into the computer and one into a hub
+  while SlopOS runs, types on the first, and pulls the stick out.
+
 ## 0.0.28 (2026-12-05)
 
 - USB hubs. A keyboard, mouse or stick plugged into a USB 2 hub works,

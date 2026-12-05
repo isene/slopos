@@ -5978,6 +5978,8 @@ lx_fnext:
 
 ; lx_saved: the USB stick wrote a piece: on to the next, or, if it failed, off with it.
 lx_saved:
+        cmp byte [lx_dusb], 0
+        je linux.ret            ; not saving to a stick (any more)
         cmp dword [rdi + 4], 0
         je lx_fnext
         mov byte [lx_dusb], 0
@@ -8753,6 +8755,7 @@ lx_bare:
         LXF EXE, "/bin/glass", "programs/glass"
         LXF EXE, "/bin/tock", "programs/tock"
         LXF EXE, "/bin/astro", "programs/astro"
+        LXF EXE, "/bin/bits-moonphase", "programs/bits-moonphase"
 %endif
         LXF DIR, "/dev"
         LXDEV FT_NULL, "/dev/null"

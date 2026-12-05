@@ -6,3 +6,4 @@ gap        = 8
 segment ws       #cccccc @workspaces  0
 segment wintitle +8 #cccccc @wintitle:25  0
 segment time     +16 #eeeeee @clock          60
+segment moon     #a5a5f3 /bin/bits-moonphase 1900
