@@ -795,6 +795,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXCALL 257, lx_openat
         LXCALL 262, lx_fstatat
         LXCALL 302, lx_prlimit
+        LXCALL 271, lx_ppoll
         dd -1
 
 lx_zero:
@@ -1948,7 +1949,7 @@ lx_load:
         mov r11, rdx
         mov eax, [lx_args]
         mov ecx, [lx_args + 4]
-        lea r9, [rax + rcx + 19]        ; argc, the words, 0, the settings, 0, auxv
+        lea r9, [rax + rcx + 21]        ; argc, the words, 0, the settings, 0, auxv
         shl r9, 3
         sub rdx, r9
         and rdx, -16            ; the stack pointer, at argc
@@ -2010,6 +2011,10 @@ lx_load:
         mov eax, 25             ; AT_RANDOM
         stosq
         mov rax, r11
+        stosq
+        mov eax, 23             ; AT_SECURE: 0, no raised rights (GLib asks)
+        stosq
+        xor eax, eax
         stosq
         xor eax, eax            ; AT_NULL
         stosq
@@ -4087,6 +4092,25 @@ lx_epwait:                      ; epoll_wait(epfd, events, max, ms): a poll over
         pop rbx
         ret
 
+lx_ppoll:                       ; ppoll(fds, n, time, mask): poll, with the time in ms
+        test rdx, rdx
+        jz .ever                ; no time given: wait until something is ready
+        mov rcx, rdx
+        imul rdx, [rcx], 1000   ; the seconds
+        mov rax, [rcx + 8]      ; and the nanoseconds, rounded up
+        add rax, 999999
+        push rdx
+        xor edx, edx
+        mov ecx, 1000000
+        div rcx
+        pop rdx
+        add rdx, rax
+        mov eax, 0x7FFFFFFF
+        cmp rdx, rax
+        cmova rdx, rax
+        jmp lx_poll
+.ever:  mov edx, -1
+        jmp lx_poll
 lx_poll:                        ; poll(fds, n, ms)
         push rbx
         push r12
@@ -4720,19 +4744,21 @@ lx_rows:        dw 24
 %else
   %define LX_HOME "HOME=/"
 %endif
-%define LX_ENV LX_HOME, 0, "PATH=/bin", 0, "TERM=xterm-256color", 0, "USER=slop", 0, "SHELL=/bin/bare", 0, "DISPLAY=:7", 0
+%define LX_ENV LX_HOME, 0, "PATH=/bin:/usr/bin", 0, "TERM=xterm-256color", 0, "USER=slop", 0, "SHELL=/bin/bare", 0, "DISPLAY=:7", 0, LX_GTK
+%define LX_GTK "GSK_RENDERER=cairo", 0, "GDK_BACKEND=x11", 0, "NO_AT_BRIDGE=1", 0, "XDG_RUNTIME_DIR=/tmp", 0
+LX_ENVC  equ 10                 ; how many settings LX_ENV has; GTK draws with cairo: no GL here
 lx_boot:                        ; what starts at boot, as lx_args keeps it
 %ifdef DESK
-                dd 2, 6
+                dd 2, LX_ENVC
                 db "/bin/frame", 0, "--display", 0
                 db LX_ENV
 lx_boot_len     equ $ - lx_boot
-lx_boot2:       dd 1, 6
+lx_boot2:       dd 1, LX_ENVC
                 db "/bin/tile", 0
                 db LX_ENV
 lx_boot2_len    equ $ - lx_boot2
 %else
-                dd 1, 6
+                dd 1, LX_ENVC
                 db "/bin/bare", 0
                 db LX_ENV
 lx_boot_len     equ $ - lx_boot

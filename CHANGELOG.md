@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.11 (2026-12-05)
+
+- GTK4 runs: zenity, with 129 shared libraries, shows its dialog on the
+  desktop. The desktop sets `GSK_RENDERER=cairo` (no GL here),
+  `GDK_BACKEND=x11`, `NO_AT_BRIDGE=1` and `XDG_RUNTIME_DIR=/tmp`, and
+  `PATH` now has `/usr/bin`.
+- A program starts with `AT_SECURE` (GLib stops without it), and
+  `ppoll` waits like `poll`: 103 system calls.
+
 ## 0.0.10 (2026-12-05)
 
 - xmessage, a Debian X11 program, opens its window on the desktop. It

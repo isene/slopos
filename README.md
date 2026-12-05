@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.10-blue)
+![Version](https://img.shields.io/badge/version-0.0.11-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -135,7 +135,7 @@ the file Linux runs.
 
 The brick loads bare at its usual address (`0x400000`) and starts it.
 When bare makes a system call, the CPU jumps into the brick, which
-answers 102 of them: keys for `read`, `TEXT` for `write`, a terminal for
+answers 103 of them: keys for `read`, `TEXT` for `write`, a terminal for
 `ioctl`, and files for `open`, `stat` and `getdents64`. bare runs until it
 waits for a key; then the loop goes on with other messages.
 
@@ -218,10 +218,16 @@ The brick loads dash and the loader side by side and starts the loader,
 as Linux does. The loader opens libc, puts its pieces in place with
 `mmap`, and starts dash.
 
-On the desktop, `/usr/bin/xmessage hi` opens a window: xmessage is a
-Debian X11 program with 15 shared libraries, talking to frame. The
-window has no text yet, since frame has no X11 fonts of its own (the
-old core fonts that xmessage asks for).
+On the desktop, `zenity --info` shows a GTK4 dialog: zenity is a
+Debian program with 129 shared libraries (GTK4, libadwaita, cairo,
+pango, fontconfig and more), 90 MB in all. SlopOS has no GL, so the
+desktop tells GTK to draw with cairo (`GSK_RENDERER=cairo`).
+
+![zenity, a GTK4 program, on SlopOS](img/zenity.png)
+
+`xmessage hi` opens a window too, from the older X11 toolkit. It has no
+text yet, since frame has no X11 fonts of its own (the old core fonts
+that xmessage asks for).
 
 dash needs `-c` or a script for now. A SlopOS terminal has no line mode
 (where the terminal gathers a typed line and shows it as you type), so

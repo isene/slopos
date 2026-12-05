@@ -229,6 +229,16 @@ bar=$(ink "$T/k.ppm" 262626 -30)
     || bad "tock, the Fe2O3 calendar, makes its files and draws ($bar pixels of its bar)"
 keys q
 sleep 1
+keys z e n i t y spc minus minus i n f o ret
+for _ in $(seq 30); do
+    gtk=$(ink "$T/m.ppm" fafafb -30)
+    [ "$gtk" -gt 20000 ] && break
+    sleep 1
+done
+[ "$gtk" -gt 20000 ] && ok "zenity, a GTK4 program with 129 libraries, draws its dialog ($gtk pixels)" \
+    || bad "zenity, a GTK4 program with 129 libraries, draws its dialog ($gtk pixels)"
+keys ret
+sleep 2
 keys slash u s r slash b i n slash x m e s s a g e spc h i ret
 sleep 4
 win=$(ink "$T/l.ppm" ffffff 20)
