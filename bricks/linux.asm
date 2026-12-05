@@ -5637,9 +5637,10 @@ lx_getsockopt:                  ; getsockopt(fd, level, name, val, len): zeros, 
         ret
 
 ; ---- The disk: the files programs make, kept over a restart ----
-; A second virtio disk in QEMU, driven the legacy way as the network card is. Its
-; first sector reads SLOPDISK, then how many bytes of lx_ram are in use; lx_ram
-; itself starts 2 MiB in. At start the brick reads it all back. Then once a second
+; A second virtio disk in QEMU, driven the legacy way as the network card is, or a
+; USB stick (the usb brick moves its sectors). The files' place starts either at the
+; disk's first sector or at a partition's. Its first sector reads SLOPDISK, then how
+; many bytes of lx_ram are in use; lx_ram itself starts 2 MiB in. At start the brick reads it all back. Then once a second
 ; it writes each 2 MiB piece that changed: the CPU marks a piece's page entry dirty
 ; whenever anything writes to it, so the brick needs no list of what changed.
 ; One request at a time, and the brick spins until the disk is done with it.
@@ -5659,7 +5660,16 @@ lx_diskinit:
 .next:  inc ebx
         cmp ebx, 32
         jb .slot
-        jmp .out                ; no disk: the files last until the machine stops
+        mov eax, [us_sblk]      ; no virtio disk: a USB one?
+        test eax, eax
+        jz .out                 ; no disk: the files last until the machine stops
+        mov [lx_dsize], rax
+        mov byte [lx_dusb], 1
+        call lx_dmark
+        test eax, eax
+        jnz .found
+        mov byte [lx_dusb], 0
+        jmp .out
 .found: mov rax, [lx_dsec + 8]  ; the bytes in use
         mov rcx, LX_RAM - 8
         cmp rax, rcx
@@ -5692,6 +5702,7 @@ lx_diskinit:
         mov [lx_dnext], rax
         jmp .out
 .bad:   mov dword [lx_dio], 0   ; it does not fit, or will not read: leave it be,
+        mov byte [lx_dusb], 0
         mov rax, lx_ram         ; and start with no files made
         mov qword [rax], 0
         lea rsi, [lx_nodisk]
@@ -5701,8 +5712,8 @@ lx_diskinit:
         pop rbx
         ret
 
-; lx_dtry: set up the virtio disk in slot ebx and read its first sector into
-; lx_dsec. eax = 1 when it is big enough and has the mark, else 0 (and it is off).
+; lx_dtry: set up the virtio disk in slot ebx and find the files' place on it.
+; eax = 1 when it has one, else 0 (and it is off).
 lx_dtry:
         mov ecx, 4
         call pci
@@ -5721,14 +5732,14 @@ lx_dtry:
         xor eax, eax            ; no features
         out dx, eax
         add edx, 0x18 - 4
-        in eax, dx              ; its size in sectors, high half
-        test eax, eax
-        jnz .big
+        in eax, dx              ; its size in sectors: the high half,
+        mov ecx, eax
+        shl rcx, 32
         sub edx, 4
-        in eax, dx
-        cmp eax, DK_SECTORS
-        jb .no
-.big:   lea rdi, [lx_dq]        ; its queue, empty
+        in eax, dx              ; and the low
+        or rcx, rax
+        mov [lx_dsize], rcx
+        lea rdi, [lx_dq]        ; its queue, empty
         mov ecx, 3 * 4096 / 8
         xor eax, eax
         rep stosq
@@ -5776,19 +5787,9 @@ lx_dtry:
         add edx, 0x12
         mov al, 7               ; status: ready
         out dx, al
-        lea rax, [lx_dsec]
-        call phys
-        mov rsi, rax
-        xor edx, edx
-        mov ecx, 512
-        xor eax, eax
-        call lx_drw
+        call lx_dmark
         test eax, eax
-        jnz .no
-        mov rax, 'SLOPDISK'
-        cmp [lx_dsec], rax
-        jne .no
-        mov eax, 1
+        jz .no
         ret
 .no:    mov edx, [lx_dio]
         test edx, edx
@@ -5800,11 +5801,80 @@ lx_dtry:
         xor eax, eax
         ret
 
+; lx_dmark: find the files' place, with room for them: the disk's first sector if it
+; has the mark, else the first partition in its MBR whose first sector has it.
+; lx_dbase = where it starts, lx_dsec = its first sector; eax = 1 if found, else 0.
+lx_dmark:
+        push rbx
+        push r12
+        sub rsp, 64
+        mov qword [lx_dbase], 0
+        call .read
+        jnz .no
+        mov rax, 'SLOPDISK'
+        cmp [lx_dsec], rax
+        jne .mbr
+        cmp qword [lx_dsize], DK_SECTORS
+        jae .yes
+        jmp .no
+.mbr:   cmp word [lx_dsec + 510], 0xAA55        ; a table of partitions
+        jne .no
+        lea rsi, [lx_dsec + 446]
+        mov rdi, rsp
+        mov ecx, 8
+        cld
+        rep movsq               ; kept: the next read overwrites it
+        xor r12d, r12d
+.part:  mov eax, r12d
+        shl eax, 4
+        cmp byte [rsp + rax + 4], 0     ; its type, 0 for an empty entry
+        je .pn
+        mov ecx, [rsp + rax + 8]        ; where it starts
+        mov ebx, [rsp + rax + 12]       ; and its sectors
+        cmp rbx, DK_SECTORS
+        jb .pn
+        lea rdx, [rcx + rbx]
+        cmp rdx, [lx_dsize]
+        ja .pn
+        mov [lx_dbase], rcx
+        call .read
+        jnz .no
+        mov rax, 'SLOPDISK'
+        cmp [lx_dsec], rax
+        je .yes
+.pn:    inc r12d
+        cmp r12d, 4
+        jb .part
+.no:    mov qword [lx_dbase], 0
+        xor eax, eax
+        jmp .out
+.yes:   mov eax, 1
+.out:   add rsp, 64
+        pop r12
+        pop rbx
+        ret
+.read:  lea rax, [lx_dsec]      ; the place's first sector into lx_dsec; ZF set if read
+        call phys
+        mov rsi, rax
+        xor edx, edx
+        mov ecx, 512
+        xor eax, eax
+        call lx_drw
+        test eax, eax
+        ret
+
 ; lx_drw: one request to the disk, waited for. eax = 0 to read, 1 to write;
-; rdx = the first sector, rsi = the memory (a physical address), ecx = bytes.
-; eax = 0 when it went well; when it did not, the disk is switched off.
+; rdx = the first sector of the files' place, rsi = the memory (a physical address),
+; ecx = bytes. eax = 0 when it went well; when it did not, the disk is switched off.
 lx_drw:
-        mov [lx_dhdr], eax
+        add rdx, [lx_dbase]
+        cmp byte [lx_dusb], 0
+        je .vio
+        call us_rw
+        test eax, eax
+        jnz .off
+        ret
+.vio:   mov [lx_dhdr], eax
         mov [lx_dhdr + 8], rdx
         mov [lx_dq + 16], rsi
         mov [lx_dq + 24], ecx
@@ -5841,6 +5911,7 @@ lx_drw:
         xor eax, eax
         ret
 .off:   mov dword [lx_dio], 0
+        mov byte [lx_dusb], 0
         mov qword [lx_dnext], 0
         mov eax, 1
         ret
@@ -8739,13 +8810,17 @@ lx_vqu:         resq 2          ; take, and where it lists those it is done with
 lx_tcpdue:      resq 1          ; when the first TCP timer is due, 0 for none
 lx_dnext:       resq 1          ; when to save the files that changed, 0 for no disk
 lx_dused:       resq 1          ; the bytes of lx_ram in use, as the disk has it
+lx_dbase:       resq 1          ; the files' first sector on the disk
+lx_dsize:       resq 1          ; the disk's sectors
 lx_dqa:         resq 1          ; the disk's queue: the requests it may take,
 lx_dqu:         resq 1          ; and those it is done with
 lx_dqn:         resd 1          ; its size
 lx_dio:         resd 1          ; the disk's I/O ports, 0 for no disk
 lx_dhdr:        resq 2          ; a request: read or write, then the first sector
 lx_dst:         resb 1          ; how it went: 0 for well
-lx_dsec:        resb 512        ; the disk's first sector
+lx_dusb:        resb 1          ; 1 when the disk is a USB one
+                alignb 512      ; so a USB transfer of it stays inside 64 KiB
+lx_dsec:        resb 512        ; the first sector of the files' place
 lx_vqn:         resd 2          ; and their sizes
 lx_nio:         resd 1          ; the network card's I/O ports, 0 for no card
 lx_nirq:        resd 1          ; its interrupt line

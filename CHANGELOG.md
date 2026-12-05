@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.26 (2026-12-05)
+
+- Files kept on a USB stick. The usb brick sets up one USB stick and
+  reads and writes its sectors with SCSI commands, the way USB sticks
+  take them. The linux brick finds the files' place on the virtio disk
+  or, failing that, on the stick: either the disk's first sector, or the
+  first partition in its MBR table whose first sector reads SLOPDISK.
+- `tools/mkstick /dev/sdX` makes a stick that boots the desktop on a real
+  PC, with SlopOS on a FAT32 partition and the files on a second one. It
+  refuses a disk that is not removable, mounted or too small.
+- `make test` keeps a file on a stick's second partition across a restart.
+
 ## 0.0.25 (2026-12-05)
 
 - USB keyboards and mice. The new usb brick drives the xHCI chip that

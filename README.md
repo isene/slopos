@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.25-blue)
+![Version](https://img.shields.io/badge/version-0.0.26-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -61,7 +61,7 @@ Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
 | serial   | Prints `TEXT` to the first serial port; turns bytes from it into `KEY`s |
 | screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines; reads terminal codes; steps aside while a program draws the screen |
 | keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout), and passes each raw code on as `SCAN`; turns the PS/2 mouse's moves into `MOUSE` |
-| usb      | Drives the USB chip (xHCI): turns what USB keyboards and mice report into the same `SCAN`, `KEY` and `MOUSE` |
+| usb      | Drives the USB chip (xHCI): turns what USB keyboards and mice report into the same `SCAN`, `KEY` and `MOUSE`; reads and writes one USB stick for the linux brick |
 | timer    | Ticks 100 times a second and sends `TICK` (comes with the linux brick) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
 | linux    | Runs Linux programs, answering their system calls: bare (`make bare`) or the CHasm desktop (`make desk`) |
@@ -148,8 +148,8 @@ The files are built in: `/bin/bare`, `/bin/show`, the Fe2O3 programs and
 `/README.md`, plus the desktop's programs, settings and font with `make desk`.
 Programs can make, change, rename and delete files too. Those live in
 memory, which they get 2 MiB at a time as they grow, up to 1 GiB. About a
-second after a change they are on the disk `disk.img`, so they are
-back at the next start. A built-in file that was changed stays changed,
+second after a change they are on the disk `disk.img` (on a real PC, the
+stick's second partition), so they are back at the next start. A built-in file that was changed stays changed,
 and one that was deleted or renamed stays gone. Files
 under `/tmp` go at each start. Type `show README.md` and
 [show](https://github.com/isene/show), the CHasm pager, pages through this
@@ -277,8 +277,10 @@ Type `dash` in bare for Debian's shell; Ctrl-D ends it.
 
 ## On a real PC
 
-Copy `slopos.efi` to a FAT32 USB stick as `EFI/BOOT/BOOTX64.EFI`, switch
-off Secure Boot, and boot from the stick. It needs a CPU with 1 GiB pages
+`sudo tools/mkstick /dev/sdX` turns a USB stick of 2 GB or more into one
+that boots the desktop and keeps the files programs make on its second
+partition. It wipes the stick, so check the name with `lsblk` first. Switch
+off Secure Boot and boot from the stick. It needs a CPU with 1 GiB pages
 (Intel since 2010, AMD since 2007), and a PS/2 keyboard, which is what most
 laptop keyboards are inside, or a USB one plugged in before it boots. It has not been tried on real hardware yet.
 
@@ -297,9 +299,9 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 
 ## What it cannot do yet
 
-USB only for keyboards and mice plugged into the computer itself before it
-boots: no hubs, no USB sticks. No disk but QEMU's own (virtio), and no sound
-card but QEMU's AC97. Ctrl-C in a
+USB only for keyboards, mice and one stick plugged into the computer itself
+before it boots: no hubs. No disk but QEMU's own (virtio) or that stick, and
+no sound card but QEMU's AC97. Ctrl-C in a
 terminal stops nothing: it reaches the program as a key. No power saving beyond
 halting the CPU between interrupts.
 

@@ -299,6 +299,31 @@ case "$r" in 0.9*|1.0*) t=${r#*, }; t=${t% turns} ;; *) t=0 ;; esac
     && ok "the sound card plays 1 s of 440 Hz ($r)" \
     || bad "the sound card plays 1 s of 440 Hz ($r)"
 
+# a USB stick and no virtio disk: the files go on the stick's second partition
+truncate -s 1101M "$T/stick.img"
+python3 -c '
+import struct, sys
+f = open(sys.argv[1], "r+b")
+e = lambda t, s, n: bytes([0, 0, 0, 0, t, 0, 0, 0]) + struct.pack("<II", s, n)
+f.seek(446); f.write(e(0xEF, 2048, 131072) + e(0xDA, 133120, 2120000) + bytes(32) + b"\x55\xaa")
+f.seek(133120 * 512); f.write(b"SLOPDISK")' "$T/stick.img"
+# with a USB stick, KVM's own 8259 sometimes stops passing interrupts on (SlopOS goes deaf
+# until a key comes, and that key is lost); QEMU's 8259 never did in 16 boots
+STICK="-machine kernel-irqchip=split -drive if=none,id=stick,format=raw,file=$T/stick.img -device qemu-xhci -device usb-storage,drive=stick"
+USB="$STICK" boot "$T/bare.efi"
+has "slop@"
+type_line "pwd > /usb.txt"
+type_line exit
+has "[bare has ended]"
+sleep 2
+USB="$STICK" boot "$T/bare.efi"
+has "slop@"
+type_line "show /usb.txt"
+has "usb: disk" && has "/usb.txt  L1-2/2" \
+    && ok "files kept on a USB stick's second partition are there after a restart" \
+    || bad "files kept on a USB stick's second partition are there after a restart"
+printf q >&3
+
 exec 3>&- 4>&-
 USB="-device qemu-xhci -device usb-kbd -device usb-mouse" boot "$T/desk.efi" 2048
 has "frame: first PAGE_FLIP rc=0" && ok "frame, the CHasm display server, takes the screen" \

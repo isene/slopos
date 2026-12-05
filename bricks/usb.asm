@@ -2,10 +2,13 @@
 ; about 2012 (it runs USB 1, 2 and 3 devices alike). At boot it sets up each keyboard and
 ; mouse plugged into the computer itself, asks each for the short reports of the "boot
 ; protocol", and turns them into the SCAN, KEY and MOUSE messages the PS/2 brick sends.
+; It also sets up one USB disk (a stick), which the linux brick keeps its files on.
 ; Not yet: hubs, and devices plugged in after boot.
 US_SLOTS equ 8                  ; devices at most
 US_PIPES equ 8                  ; keyboards and mice at most (one device may be both)
-US_RINGS equ 1 + US_SLOTS + US_PIPES    ; commands, each device's control, each pipe
+US_RINGS equ 1 + US_SLOTS + US_PIPES + 2        ; commands, each device's control, each
+US_SOUT  equ US_RINGS - 2       ; pipe, and the disk's two ways: out
+US_SIN   equ US_RINGS - 1       ; and in
 US_TRBS  equ 16                 ; requests in a ring, the last a link back to the first
 US_EVS   equ 64                 ; events in the event ring
 US_SPMAX equ 64                 ; scratch pages the controller may ask for
@@ -190,7 +193,9 @@ us_start:
 .go:    xor ebx, ebx
         cmp [us_np], ebx
         jne .pipe
-        mov dword [r13], 0      ; nothing to read: stop it again
+        cmp [us_sblk], ebx
+        jne us_out              ; a disk alone: it needs no interrupts
+        mov dword [r13], 0      ; nothing at all: stop it again
         jmp us_out
 .pipe:  call us_ask
         lea rsi, [us_tkbd]
@@ -329,12 +334,16 @@ us_dev: push rbx
         call us_ctl
         jne .out
         mov ebx, [us_np]        ; its first pipe, if it has any
-        movzx r8d, word [us_dbuf + 2]
+        mov r13d, ebx
+        cmp byte [us_sslot], 0
+        jne .one
+        mov word [us_sout], 0   ; no disk yet: forget a disk that failed
+.one:   movzx r8d, word [us_dbuf + 2]
         mov eax, 256
         cmp r8d, eax
         cmova r8d, eax          ; r8d = bytes to read
         xor esi, esi
-        xor r9d, r9d            ; in a boot interface: 1 keyboard, 2 mouse
+        xor r9d, r9d            ; the interface we are in: 1 keyboard, 2 mouse, 3 disk
 .desc:  lea eax, [rsi + 2]
         cmp eax, r8d
         ja .parsed
@@ -348,6 +357,8 @@ us_dev: push rbx
         je .intf
         cmp ecx, 5
         jne .skip
+        cmp r9d, 3
+        je .bulk
         test r9d, r9d           ; an endpoint: it is a pipe if it brings reports in
         jz .skip
         test byte [us_dbuf + rsi + 2], 0x80
@@ -375,12 +386,39 @@ us_dev: push rbx
         mov [us_np], ecx
         xor r9d, r9d
         jmp .skip
+.bulk:  mov cl, [us_dbuf + rsi + 3]   ; an endpoint of the disk: one of its two ways
+        and cl, 3
+        cmp cl, 2
+        jne .skip
+        movzx ecx, byte [us_dbuf + rsi + 2]
+        movzx edx, word [us_dbuf + rsi + 4]
+        and edx, 0x7FF
+        test cl, cl
+        js .bin
+        and ecx, 15
+        add ecx, ecx
+        mov [us_sout], cl
+        mov [us_smps], dx
+        jmp .skip
+.bin:   and ecx, 15
+        lea ecx, [rcx * 2 + 1]
+        mov [us_sin], cl
+        mov [us_smps + 2], dx
+        jmp .skip
 .conf:  mov r11b, [us_dbuf + rsi + 5]   ; the configuration's number
         jmp .skip
 .intf:  xor r9d, r9d
-        cmp word [us_dbuf + rsi + 5], 0x0103    ; a HID with the boot protocol
+        cmp byte [us_dbuf + rsi + 3], 0 ; another setting of one: not used
         jne .skip
-        cmp byte [us_dbuf + rsi + 3], 0
+        cmp word [us_dbuf + rsi + 5], 0x0608    ; a disk that takes SCSI commands
+        jne .hid
+        cmp byte [us_dbuf + rsi + 7], 0x50      ; in bulk-only wrappers
+        jne .skip
+        cmp byte [us_sslot], 0  ; one disk at most
+        jne .skip
+        mov r9d, 3
+        jmp .skip
+.hid:   cmp word [us_dbuf + rsi + 5], 0x0103    ; a HID with the boot protocol
         jne .skip
         movzx r9d, byte [us_dbuf + rsi + 7]
         mov r10b, [us_dbuf + rsi + 2]
@@ -390,16 +428,27 @@ us_dev: push rbx
 .skip:  add esi, eax
         jmp .desc
 .parsed:
-        mov r13d, ebx
-        cmp [us_np], ebx
-        je .out
-        movzx eax, r11b
+        cmp byte [us_sslot], 0
+        jne .nd
+        cmp byte [us_sout], 0
+        je .nd
+        cmp byte [us_sin], 0
+        je .nd
+        mov [us_sslot], r15b    ; a disk, with both its ways
+.nd:    cmp [us_sslot], r15b
+        je .set
+        cmp [us_np], r13d
+        je .out                 ; nothing we use
+.set:   movzx eax, r11b
         shl eax, 16
         or eax, 0x0900          ; SET_CONFIGURATION
         xor edx, edx
         call us_ctl
         jne .drop
-.proto: movzx eax, byte [us_pif + rbx]
+        mov ebx, r13d
+.proto: cmp ebx, [us_np]
+        jae .cep
+        movzx eax, byte [us_pif + rbx]
         shl rax, 32
         or rax, 0x0B21          ; SET_PROTOCOL: the boot one
         xor edx, edx
@@ -412,20 +461,13 @@ us_dev: push rbx
         xor edx, edx
         call us_ctl
 .pn:    inc ebx
-        cmp ebx, [us_np]
-        jb .proto
-        call us_ictx0
+        jmp .proto
+.cep:   call us_ictx0
         mov ebx, r13d
         mov r8d, 1              ; add the slot,
         xor r9d, r9d            ; whose last endpoint is
-.ep:    movzx edx, byte [us_pdci + rbx]
-        bts r8d, edx            ; and each pipe's endpoint
-        cmp edx, r9d
-        cmova r9d, edx
-        movzx ecx, byte [us_csz]
-        lea eax, [rdx + 1]
-        shl eax, cl
-        lea rsi, [us_ictx + rax]
+.ep:    cmp ebx, [us_np]        ; and each pipe's endpoint
+        jae .disk
         movzx eax, byte [us_pint + rbx] ; how often to ask, as 125 us << eax
         cmp r12d, 3
         jae .hs
@@ -435,26 +477,37 @@ us_dev: push rbx
         jmp .iv
 .hs:    dec eax
 .iv:    shl eax, 16
-        mov [rsi], eax
-        movzx ecx, word [us_pmps + rbx * 2]
-        mov eax, ecx
-        shl eax, 16
-        or eax, 3 << 1 | 7 << 3 ; 3 tries, interrupts in
-        mov [rsi + 4], eax
-        mov eax, ecx
-        shl eax, 16
-        or eax, ecx
-        mov [rsi + 16], eax
-        lea rax, [rbx + 1 + US_SLOTS]
-        shl rax, 8
-        lea rax, [us_rings + rax]
-        call phys
-        or rax, 1
-        mov [rsi + 8], rax
+        movzx esi, word [us_pmps + rbx * 2]
+        mov ecx, esi
+        shl ecx, 16
+        or ecx, 3 << 1 | 7 << 3 ; 3 tries, interrupts in
+        mov edx, esi
+        shl edx, 16
+        or esi, edx             ; average TRB length, and most bytes per interval
+        movzx edx, byte [us_pdci + rbx]
+        lea edi, [rbx + 1 + US_SLOTS]
+        call us_ep
         inc ebx
-        cmp ebx, [us_np]
-        jb .ep
-        mov [us_ictx + 4], r8d
+        jmp .ep
+.disk:  cmp [us_sslot], r15b    ; and the disk's two ways
+        jne .sl
+        movzx ecx, word [us_smps]
+        shl ecx, 16
+        or ecx, 3 << 1 | 2 << 3 ; bulk out
+        xor eax, eax
+        mov esi, 3072
+        movzx edx, byte [us_sout]
+        mov edi, US_SOUT
+        call us_ep
+        movzx ecx, word [us_smps + 2]
+        shl ecx, 16
+        or ecx, 3 << 1 | 6 << 3 ; bulk in
+        xor eax, eax
+        mov esi, 3072
+        movzx edx, byte [us_sin]
+        mov edi, US_SIN
+        call us_ep
+.sl:    mov [us_ictx + 4], r8d
         movzx ecx, byte [us_csz]
         mov eax, 1
         shl eax, cl
@@ -470,12 +523,40 @@ us_dev: push rbx
         mov [rsi + 4], eax
         mov ecx, 12 << 10       ; Configure Endpoint
         call us_ictxcmd
-        je .out
-.drop:  mov [us_np], r13d       ; it failed: forget its pipes
+        jne .drop
+        cmp [us_sslot], r15b
+        jne .out
+        call us_sinit
+        jmp .out
+.drop:  mov [us_np], r13d       ; it failed: forget its pipes, and the disk
+        cmp [us_sslot], r15b
+        jne .out
+        mov byte [us_sslot], 0
 .out:   pop r15
         pop r13
         pop r12
         pop rbx
+        ret
+
+; us_ep: put endpoint edx (as the controller counts) in the input context: eax, ecx and
+; esi are its words 0, 1 and 4, edi its ring. r8d gathers the endpoints, r9d the last.
+us_ep:  bts r8d, edx
+        cmp edx, r9d
+        cmova r9d, edx
+        push rcx
+        movzx ecx, byte [us_csz]
+        inc edx
+        shl edx, cl
+        pop rcx
+        mov [us_ictx + rdx], eax
+        mov [us_ictx + rdx + 4], ecx
+        mov [us_ictx + rdx + 16], esi
+        mov eax, edi
+        shl eax, 8
+        lea rax, [us_rings + rax]
+        call phys
+        or rax, 1
+        mov [us_ictx + rdx + 8], rax
         ret
 
 ; us_ictx0: wipe the input context.
@@ -596,32 +677,47 @@ us_put: movzx esi, byte [us_renq + rbx]
 .keep:  mov [us_renq + rbx], sil
         ret
 
-; us_wait: wait for an event of type ecx, passing others by. eax = its completion code
-; (0 if none came), edx = its last word.
+; us_wait: wait for an event of type ecx. Reports from keyboards and mice that come
+; meanwhile are passed on. eax = its completion code (0 if none came), edx = its last word.
 us_wait:
-        mov r8d, 1 << 26
+        push rbx
+        push r12
+        push r13
+        mov r12d, ecx
+        mov r13d, 1 << 28       ; a few seconds: a stick may take its time to write
 .next:  mov eax, [us_evi]
         shl eax, 4
-        lea rsi, [us_evr + rax]
-        mov edx, [rsi + 12]
-        mov al, dl
-        and al, 1
-        cmp al, [us_evc]
+        mov edx, [us_evr + rax + 12]
+        mov cl, dl
+        and cl, 1
+        cmp cl, [us_evc]
         jne .none
+        mov ebx, [us_evr + rax + 8]
         call us_evstep
         call us_erdp
         mov eax, edx
         shr eax, 10
         and eax, 63
-        cmp eax, ecx
+        cmp eax, 32
+        jne .typ
+        mov ecx, ebx
+        push rdx
+        call us_xfer
+        pop rdx
+        jc .next
+        mov eax, 32
+.typ:   cmp eax, r12d
         jne .next
-        mov eax, [rsi + 8]
+        mov eax, ebx
         shr eax, 24
-        ret
+        jmp .out
 .none:  pause
-        dec r8d
+        dec r13d
         jnz .next
         xor eax, eax
+.out:   pop r13
+        pop r12
+        pop rbx
         ret
 
 ; us_evstep: step past the event just read.
@@ -670,7 +766,7 @@ us_irq: mov eax, [rdi + 4]
         and cl, 1
         cmp cl, [us_evc]
         jne .done
-        mov ecx, [us_evr + rax + 8]
+        mov ebx, [us_evr + rax + 8]
         call us_evstep
         inc r12d
         mov eax, edx
@@ -678,26 +774,8 @@ us_irq: mov eax, [rdi + 4]
         and eax, 63
         cmp eax, 32             ; a transfer: a report
         jne .ev
-        shr ecx, 24
-        cmp ecx, 13
-        je .ok
-        cmp ecx, 1
-        jne .ev                 ; it failed: that pipe stops
-.ok:    mov eax, edx
-        shr eax, 24             ; its slot
-        shr edx, 16
-        and edx, 31             ; its endpoint
-        xor ebx, ebx
-.find:  cmp ebx, [us_np]
-        jae .ev
-        cmp [us_pslot + rbx], al
-        jne .nx
-        cmp [us_pdci + rbx], dl
-        je .got
-.nx:    inc ebx
-        jmp .find
-.got:   call us_report
-        call us_ask
+        mov ecx, ebx
+        call us_xfer
         jmp .ev
 .done:  test r12d, r12d
         jz .out
@@ -705,6 +783,37 @@ us_irq: mov eax, [rdi + 4]
 .out:   pop r12
         pop rbx
 .ret:   ret
+
+; us_xfer: a transfer event: edx = its last word, ecx = how it went. If it was a
+; keyboard's or mouse's report, pass it on, ask for the next, and set CF.
+us_xfer:
+        push rbx
+        mov eax, edx
+        shr eax, 24             ; its slot
+        shr edx, 16
+        and edx, 31             ; its endpoint
+        xor ebx, ebx
+.find:  cmp ebx, [us_np]
+        jae .no
+        cmp [us_pslot + rbx], al
+        jne .nx
+        cmp [us_pdci + rbx], dl
+        je .got
+.nx:    inc ebx
+        jmp .find
+.no:    pop rbx
+        clc
+        ret
+.got:   shr ecx, 24
+        cmp ecx, 13             ; short, which is fine
+        je .ok
+        cmp ecx, 1
+        jne .yes                ; it failed: that pipe stops
+.ok:    call us_report
+        call us_ask
+.yes:   pop rbx
+        stc
+        ret
 
 ; us_report: pipe ebx brought a report: a mouse's move, or the keys a keyboard holds.
 us_report:
@@ -814,8 +923,177 @@ us_key: test al, al
         pop rax
 .ret:   ret
 
+; us_sinit: wake the USB disk and read its size into us_sblk (left 0 if it will not do).
+us_sinit:
+        push rbx
+        mov rax, 0x0000002400000012     ; INQUIRY, 36 bytes: some disks want it first
+        mov ecx, 6
+        mov edx, 36
+        call us_scsiin
+        mov ebx, 5
+.tur:   xor eax, eax            ; TEST UNIT READY
+        mov ecx, 6
+        xor edx, edx
+        call us_scsiin
+        test eax, eax
+        jz .cap
+        mov rax, 0x0000001200000003     ; REQUEST SENSE: read why, which clears it
+        mov ecx, 6
+        mov edx, 18
+        call us_scsiin
+        dec ebx
+        jnz .tur
+        jmp .out
+.cap:   mov eax, 0x25           ; READ CAPACITY (10)
+        mov ecx, 10
+        mov edx, 8
+        call us_scsiin
+        test eax, eax
+        jnz .out
+        cmp dword [us_dbuf + 4], 0x00020000     ; sectors of 512 bytes (big-endian)
+        jne .out
+        mov eax, [us_dbuf]      ; its last sector
+        bswap eax
+        inc eax
+        mov [us_sblk], eax
+        lea rsi, [us_tdisk + 1]
+        movzx edx, byte [us_tdisk]
+        call print
+.out:   pop rbx
+        ret
+
+; us_scsiin: SCSI command rax (its first 8 bytes, ecx long) to the USB disk, with edx
+; bytes coming back into us_dbuf. eax = 0 when it went well.
+us_scsiin:
+        mov [us_cbw + 15], rax
+        mov qword [us_cbw + 23], 0
+        lea rax, [us_dbuf]
+        call phys
+        mov rsi, rax
+        mov r8d, 0x80
+; us_bot: the SCSI command at us_cbw + 15 (ecx bytes long) to the USB disk, wrapped as
+; the bulk-only transport wants: the command out, edx bytes at rsi (a physical address)
+; in (r8b = 0x80) or out (0), then how it went in. eax = 0 when it went well.
+us_bot: push rbx
+        push r12
+        push r13
+        mov r12d, edx
+        mov r13, rsi
+        mov dword [us_cbw], 0x43425355  ; "USBC"
+        inc dword [us_cbw + 4]  ; a new tag
+        mov [us_cbw + 8], edx
+        mov [us_cbw + 12], r8b
+        mov byte [us_cbw + 13], 0       ; its first unit
+        mov [us_cbw + 14], cl
+        lea rax, [us_cbw]
+        call phys
+        mov edx, 31
+        mov ebx, US_SOUT
+        call us_bulk
+        jne .bad
+        test r12d, r12d
+        jz .csw
+        mov rax, r13
+        mov edx, r12d
+        mov ebx, US_SOUT
+        test byte [us_cbw + 12], 0x80
+        jz .data
+        mov ebx, US_SIN
+.data:  call us_bulk
+        jne .bad
+.csw:   lea rax, [us_csw]
+        call phys
+        mov edx, 13
+        mov ebx, US_SIN
+        call us_bulk
+        jne .bad
+        cmp dword [us_csw], 0x53425355  ; "USBS"
+        jne .bad
+        movzx eax, byte [us_csw + 12]   ; 0: it worked
+        jmp .out
+.bad:   mov eax, 2
+.out:   pop r13
+        pop r12
+        pop rbx
+        ret
+
+; us_bulk: move edx bytes at rax (physical) one of the disk's ways, ring ebx. ZF set
+; when it went well.
+us_bulk:
+        mov ecx, 1 << 10 | 1 << 5 | 1 << 2      ; normal, an event when done or short
+        call us_put
+        movzx eax, byte [us_sslot]
+        movzx ecx, byte [us_sout]
+        cmp ebx, US_SOUT
+        je .db
+        movzx ecx, byte [us_sin]
+.db:    mov rdi, [us_db]
+        mov [rdi + rax * 4], ecx
+        mov ecx, 32
+        call us_wait
+        cmp eax, 13
+        je .ret
+        cmp eax, 1
+.ret:   ret
+
+; us_rw: read (eax = 0) or write (1) ecx bytes from sector rdx of the USB disk, into or
+; out of memory at rsi (physical, 512-byte aligned). eax = 0 when it went well.
+us_rw:  push rbx
+        push r12
+        push r13
+        push r14
+        push r15
+        mov ebx, eax
+        mov r12, rdx
+        mov r13, rsi
+        mov r14d, ecx
+.chunk: test r14d, r14d
+        jz .ok
+        mov r15d, r13d          ; one request may not cross a 64 KiB line in memory
+        and r15d, 0xFFFF
+        neg r15d
+        add r15d, 0x10000
+        cmp r15d, r14d
+        cmova r15d, r14d
+        mov qword [us_cbw + 15], 0
+        mov qword [us_cbw + 23], 0
+        mov al, 0x28            ; READ (10)
+        mov r8d, 0x80
+        test ebx, ebx
+        jz .op
+        mov al, 0x2A            ; WRITE (10)
+        xor r8d, r8d
+.op:    mov [us_cbw + 15], al
+        mov eax, r12d
+        bswap eax
+        mov [us_cbw + 17], eax
+        mov eax, r15d
+        shr eax, 9
+        xchg al, ah
+        mov [us_cbw + 22], ax
+        mov ecx, 10
+        mov edx, r15d
+        mov rsi, r13
+        call us_bot
+        test eax, eax
+        jnz .out
+        mov eax, r15d
+        add r13, rax
+        shr eax, 9
+        add r12, rax
+        sub r14d, r15d
+        jmp .chunk
+.ok:    xor eax, eax
+.out:   pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop rbx
+        ret
+
 us_tkbd:   db 15, "usb: keyboard", 13, 10
 us_tmouse: db 12, "usb: mouse", 13, 10
+us_tdisk:  db 11, "usb: disk", 13, 10
 us_hidmod: db 0x1D, 0x2A, 0x38, 0xDB, 0x9D, 0x36, 0xB8, 0xDC   ; Ctrl, Shift, Alt, Win,
                                 ; left then right
 us_hid: db 0, 0, 0, 0                                           ; USB key numbers 0 to 0x65
@@ -853,6 +1131,8 @@ us_ictx:        resb 4096       ; the input context: what a command changes
 us_octx:        resb US_SLOTS * 2048    ; the device contexts, which the controller keeps
 us_dbuf:        resb 256        ; what a device answers
 us_rep:         resb US_PIPES * 64      ; the reports
+us_cbw:         resb 32         ; a SCSI command for the disk, wrapped for USB
+us_csw:         resb 16         ; and how it went
         alignb 4096
 us_spad:        resb US_SPMAX * 4096    ; scratch pages, the controller's own
 us_prev:        resq US_PIPES   ; each keyboard's last report
@@ -872,4 +1152,9 @@ us_renq:        resb US_RINGS   ; per ring: the next free request,
 us_rcyc:        resb US_RINGS   ; and its cycle bit
 us_evc:         resb 1          ; the cycle bit of an event not read yet
 us_csz:         resb 1          ; a context is 1 << us_csz bytes
+us_sblk:        resd 1          ; the USB disk's sectors, 0 if there is none
+us_smps:        resw 2          ; its two ways' largest packets: out, in
+us_sout:        resb 1          ; its endpoints (as the controller counts): out,
+us_sin:         resb 1          ; in
+us_sslot:       resb 1          ; its slot, 0 for none
 section .text
