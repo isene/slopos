@@ -11,6 +11,7 @@ BRICK usb               ; USB keyboards and mice, through an xHCI controller
 %endif
 %ifdef LINUX
 BRICK timer
+BRICK disk              ; QEMU's virtio disk, for the files programs make
 BRICK linux             ; make bare / make desk: runs Linux programs in place of shell
 %else
 BRICK shell

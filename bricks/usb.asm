@@ -2,8 +2,9 @@
 ; about 2012 (it runs USB 1, 2 and 3 devices alike). At boot it sets up each keyboard and
 ; mouse plugged into the computer itself, asks each for the short reports of the "boot
 ; protocol", and turns them into the SCAN, KEY and MOUSE messages the PS/2 brick sends.
-; It also sets up one USB disk (a stick), which the linux brick keeps its files on. Its
-; writes run in the background: each one's interrupt starts the next. Devices may sit
+; It also sets up one USB disk (a stick), says so with DRIVE, and answers the DISK messages
+; the linux brick sends it, as the disk brick does. A read runs while the message waits; a
+; write runs in the background, each part's interrupt starting the next, until DONE. Devices may sit
 ; behind USB 2 hubs, and a USB 3 hub's USB 2 half. Devices may come and go while it runs:
 ; the controller says when one of its own ports changes, and each hub when one of its do.
 US_SLOTS equ 16                 ; devices at most, hubs among them
@@ -20,9 +21,33 @@ US_MMIO  equ 0xFFFF808000000000 ; where the controller's registers show
 usb:    mov eax, [rdi]
         cmp eax, IRQ
         je us_irq
+        cmp eax, DISK
+        je us_disk
         cmp eax, START
         je us_start
         ret
+
+; us_disk: a DISK message. If it is for the stick, read now or start the write.
+us_disk:
+        mov eax, [rdi + 4]
+        mov ecx, eax
+        shr ecx, 1
+        cmp ecx, DK_STICK
+        jne .ret
+        mov esi, 1
+        cmp dword [us_sblk], 0  ; pulled out
+        je .say
+        mov rdx, [rdi + 8]
+        mov rsi, [rdi + 16]
+        mov ecx, [rdi + 24]
+        and eax, 1              ; 0 to read, 1 to write
+        jnz us_wstart
+        call us_rw
+        mov esi, eax
+.say:   mov edi, DONE
+        mov edx, DK_STICK
+        jmp send
+.ret:   ret
 
 ; us_start: find the controller, reset it, give it its rings, and set up what is plugged in.
 us_start:
@@ -792,8 +817,9 @@ us_gone:
         lea rsi, [us_tgone + 1]
         movzx edx, byte [us_tgone]
         call print
-        mov edi, SAVED          ; a save under way failed, and no more come
+        mov edi, DONE           ; a request under way failed, and no more come
         mov esi, 1
+        mov edx, DK_STICK
         call send
 .off:   mov ecx, r12d
         shl ecx, 24
@@ -1386,6 +1412,10 @@ us_sinit:
         lea rsi, [us_tdisk + 1]
         movzx edx, byte [us_tdisk]
         call print
+        mov edi, DRIVE
+        mov esi, DK_STICK
+        mov edx, [us_sblk]
+        call send
 .out:   pop rbx
         ret
 
@@ -1538,7 +1568,7 @@ us_wadv:
 ; us_wstart: write ecx bytes at rsi (physical, 512-byte aligned) to sector rdx of the
 ; USB disk, in the background. Each command goes out whole (the command, its bytes, a
 ; request for how it went), and only how it went brings an interrupt; then us_wev sends
-; the next. A SAVED message says when all is written.
+; the next. A DONE message says when all is written.
 us_wstart:
         mov [us_wsec], rdx
         mov [us_wmem], rsi
@@ -1570,7 +1600,7 @@ us_wcmd:
 
 ; us_wev: a transfer event no keyboard or mouse claimed: eax = its slot, edx = its
 ; endpoint, ecx = how it went. If it is the background write's, send the next command,
-; or say SAVED.
+; or say DONE.
 us_wev: cmp byte [us_wbusy], 0
         je .ret
         cmp al, [us_sslot]
@@ -1592,7 +1622,8 @@ us_wev: cmp byte [us_wbusy], 0
         jmp .say
 .bad:   mov esi, 1
 .say:   mov byte [us_wbusy], 0
-        mov edi, SAVED
+        mov edi, DONE
+        mov edx, DK_STICK
         jmp send
 .ret:   ret
 

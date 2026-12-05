@@ -1,7 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.0.31 (2026-12-06)
 
+- The disk brick: QEMU's virtio disk left the linux brick for a brick of
+  its own (`bricks/disk.asm`). It says it has a disk with `DRIVE`, takes
+  a `DISK` message to read or write, and answers `DONE` (was `SAVED`).
+  A `DISK` message lends the memory by its address until `DONE`.
+- The usb brick answers the same messages for the stick, so the linux
+  brick no longer calls into it.
+- Saves to QEMU's disk run in the background, as they did on the stick;
+  the CPU no longer waits in a loop while the disk writes 2 MiB.
 - `ATLAS.html`: the atlas as a map to click through. Tabs: the system,
   inside the linux brick, the proposed bricks, six flows, and where the
   Lego rules bend. Its data block sits in the file; edit it there.

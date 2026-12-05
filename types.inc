@@ -13,4 +13,12 @@ SCAN    equ 9   ; n = a raw scan code from the PS/2 keyboard (set 1)
 DISPLAY equ 10  ; n = 1: a program draws the whole screen; n = 0: it gave it back
 MOUSE   equ 11  ; the PS/2 mouse: n = buttons held (1 left, 2 right, 4 middle),
                 ; a = steps right, b = steps down, c = wheel steps up
-SAVED   equ 12  ; the USB disk wrote what the linux brick gave it: n = 0 if it went well
+DONE    equ 12  ; a disk did what DISK asked: n = 0 if it went well, a = which disk
+DISK    equ 13  ; the linux brick asks a disk: n = which disk * 2, plus 1 to write (else read);
+                ; a = the first sector, b = the memory (physical), lent until DONE, c = bytes
+DRIVE   equ 14  ; a disk brick has a disk: n = which, a = its sectors. With n = 0 the linux
+                ; brick tells itself that all the disks found at START have said so
+DK_VIRTIO  equ 1 ; the disks: QEMU's virtio disks (the disk brick), its boot disk first,
+DK_VIRTIOS equ 2 ; two at most,
+DK_STICK   equ 3 ; and the USB stick (the usb brick)
+DK_DRIVES  equ 3

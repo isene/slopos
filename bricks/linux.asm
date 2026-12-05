@@ -202,13 +202,13 @@ TF_APP   equ 2                  ; the program has closed it
 TF_ACK   equ 4                  ; a segment found no free buffer: send again (net_kick)
 
 linux:  mov eax, [rdi]
-        cmp eax, SAVED
+        cmp eax, DRIVE
         ja .ret
         lea rcx, [lx_on]
         jmp [rcx + rax * 8]
 .ret:   ret
 lx_on:  dq lx_start, lx_key, linux.ret, linux.ret, lx_irq, linux.ret, lx_run
-        dq lx_size, lx_tick, lx_scan, linux.ret, lx_mouse, lx_saved
+        dq lx_size, lx_tick, lx_scan, linux.ret, lx_mouse, lx_done, linux.ret, lx_drive
 
 lx_size:
         mov eax, [rdi + 4]
@@ -541,10 +541,19 @@ lx_start:
         wrmsr
         call lx_rtc
         call lx_netinit
-        call lx_diskinit
         call lx_sndinit
         mov byte [lx_last], 10  ; the cursor starts at the left edge
-        lea rsi, [lx_boot]
+        mov byte [lx_dlist], 1  ; the disks bricks found say so now, with DRIVE; this
+        mov edi, DRIVE          ; ends the list, and lx_dpick then loads the files from
+        xor esi, esi            ; one of them before the first program starts
+        jmp send
+.noroom:
+        lea rsi, [lx_noroom]
+        mov edx, lx_noroom_len
+        jmp print
+
+; lx_go: start the first program (two on the desktop), once the files are loaded.
+lx_go:  lea rsi, [lx_boot]
         mov edx, lx_boot_len
         call lx_spawn
 %ifdef DESK
@@ -553,10 +562,6 @@ lx_start:
         call lx_spawn
 %endif
         jmp lx_kick
-.noroom:
-        lea rsi, [lx_noroom]
-        mov edx, lx_noroom_len
-        jmp print
 
 ; lx_rtc: lx_epoch = seconds since 1970, from the clock chip.
 lx_rtc: mov al, 0x0A
@@ -5849,285 +5854,180 @@ lx_getsockopt:                  ; getsockopt(fd, level, name, val, len): zeros, 
         ret
 
 ; ---- The disk: the files programs make, kept over a restart ----
-; A second virtio disk in QEMU, driven the legacy way as the network card is, or a
-; USB stick (the usb brick moves its sectors). The files' place starts either at the
-; disk's first sector or at a partition's. Its first sector reads SLOPDISK, then how
-; many bytes of lx_ram are in use; lx_ram itself starts 2 MiB in. At start the brick reads it all back. Then once a second
-; it writes each 2 MiB piece that changed: the CPU marks a piece's page entry dirty
-; whenever anything writes to it, so the brick needs no list of what changed.
-; One request at a time. The brick waits for a virtio disk; a USB stick writes in the
-; background, so programs run on while it saves.
+; A disk brick drives the disk: the disk brick QEMU's virtio disk, the usb brick a USB
+; stick. This brick asks with DISK, lending the memory to read into or write from, and
+; goes on when DONE comes back. The files' place starts either at the disk's first sector
+; or at a partition's. Its first sector reads SLOPDISK, then how many bytes of lx_ram are
+; in use; lx_ram itself starts 2 MiB in. At start the brick reads it all back before the
+; first program runs. Then once a second it writes each 2 MiB piece that changed: the CPU
+; marks a piece's page entry dirty whenever anything writes to it, so the brick needs no
+; list of what changed. One request at a time; programs run on while the disk works.
 
-; lx_diskinit: find a disk that has the mark, and load the files it keeps.
-lx_diskinit:
-        push rbx
-        push r12
-        xor ebx, ebx
-.slot:  xor ecx, ecx
-        call pci
-        cmp eax, 0x10011AF4     ; virtio (0x1AF4), a disk (0x1001)
-        jne .next
-        call lx_dtry
-        test eax, eax
-        jnz .found
-.next:  inc ebx
-        cmp ebx, 32
-        jb .slot
-        mov eax, [us_sblk]      ; no virtio disk: a USB one?
-        test eax, eax
-        jz .out                 ; no disk: the files last until the machine stops
-        mov [lx_dsize], rax
-        mov byte [lx_dusb], 1
-        call lx_dmark
-        test eax, eax
-        jnz .found
-        mov byte [lx_dusb], 0
-        jmp .out
-.found: mov rax, [lx_dsec + 8]  ; the bytes in use
-        mov rcx, LX_RAM - 8
-        cmp rax, rcx
-        ja .bad
-        mov [lx_dused], rax
-        lea r12, [rax + 8 + 0x1FFFFF]
-        shr r12, 21             ; the pieces they fill
-        xor ebx, ebx
-.ld:    call lx_chunk
+; lx_drive: a disk brick has a disk (n = which, a = its sectors): noted, until this
+; brick's own DRIVE with n = 0 says the list is whole. A disk found later is not used.
+lx_drive:
+        cmp byte [lx_dlist], 0
+        je linux.ret
+        mov ecx, [rdi + 4]
+        test ecx, ecx
+        jz lx_dpick
+        cmp ecx, DK_DRIVES
+        ja linux.ret
+        mov rax, [rdi + 8]
+        mov [lx_drives + rcx * 8 - 8], rax
+        ret
+
+; lx_dpick: try the next disk, lowest number first. None left: start the programs, and
+; the files they make last until the machine stops.
+lx_dpick:
+        mov byte [lx_dlist], 0
+        mov dword [lx_ddrive], 0
+        xor ecx, ecx
+.n:     inc ecx
+        cmp ecx, DK_DRIVES
+        ja lx_go
+        mov rax, [lx_drives + rcx * 8 - 8]
         test rax, rax
-        jz .bad
-        lea rcx, [rax + 0x83]   ; present, writable, 2 MiB
-        mov [lx_rampd + rbx * 8], rcx
-        mov rsi, rax
-        lea rdx, [rbx + 1]
-        shl rdx, 12             ; piece i starts at sector (i + 1) * 4096
-        mov ecx, 0x200000
-        xor eax, eax            ; read
-        call lx_drw
-        test eax, eax
-        jnz .bad
-        inc ebx
-        cmp ebx, r12d
-        jb .ld
-        mov rax, [lx_dused]
-        mov [lx_ram_used], rax
-        call lx_dtidy
-        mov rax, [lx_now]
-        add rax, 1000
-        mov [lx_dnext], rax
-        jmp .out
-.bad:   mov dword [lx_dio], 0   ; it does not fit, or will not read: leave it be,
-        mov byte [lx_dusb], 0
-        mov rax, lx_ram         ; and start with no files made
-        mov qword [rax], 0
-        lea rsi, [lx_nodisk]
-        mov edx, lx_nodisk_len
-        call print
-.out:   pop r12
-        pop rbx
-        ret
-
-; lx_dtry: set up the virtio disk in slot ebx and find the files' place on it.
-; eax = 1 when it has one, else 0 (and it is off).
-lx_dtry:
-        mov ecx, 4
-        call pci
-        or eax, 5               ; it may answer I/O and reach memory itself
-        out dx, ax
-        mov ecx, 0x10
-        call pci
-        and eax, 0xFFFC
-        mov [lx_dio], eax
-        lea edx, [rax + 0x12]
-        xor eax, eax            ; status: start again from nothing
-        out dx, al
-        mov al, 3               ; then: seen, and a driver knows it
-        out dx, al
-        sub edx, 0x12 - 4
-        xor eax, eax            ; no features
-        out dx, eax
-        add edx, 0x18 - 4
-        in eax, dx              ; its size in sectors: the high half,
-        mov ecx, eax
-        shl rcx, 32
-        sub edx, 4
-        in eax, dx              ; and the low
-        or rcx, rax
-        mov [lx_dsize], rcx
-        lea rdi, [lx_dq]        ; its queue, empty
-        mov ecx, 3 * 4096 / 8
-        xor eax, eax
-        rep stosq
-        mov edx, [lx_dio]
-        add edx, 0x0E
-        xor eax, eax            ; queue 0
-        out dx, ax
-        sub edx, 2
-        in ax, dx               ; its size, which the disk sets
-        movzx eax, ax
-        cmp eax, 3
-        jb .no
-        cmp eax, 256
-        ja .no
-        mov [lx_dqn], eax
-        lea rdi, [lx_dq]
-        shl eax, 4
-        lea rcx, [rdi + rax]
-        mov [lx_dqa], rcx       ; after the descriptors: the requests it may take
-        mov word [rcx], 1       ; and no interrupts: the brick waits by looking
-        mov eax, [lx_dqn]
-        imul eax, eax, 18
-        add eax, 6 + 4095
-        and eax, -4096
-        add rax, rdi
-        mov [lx_dqu], rax       ; on a new page, those it is done with
-        mov rax, rdi
-        call phys
-        shr rax, 12
-        mov edx, [lx_dio]
-        add edx, 8
-        out dx, eax             ; where the queue is, in pages
-        lea rax, [lx_dhdr]      ; descriptor 0: what to do, then 1
-        call phys
-        mov [lx_dq], rax
-        mov dword [lx_dq + 8], 16
-        mov dword [lx_dq + 12], 1 << 16 | 1
-        mov word [lx_dq + 30], 2        ; descriptor 1, the bytes, then 2
-        lea rax, [lx_dst]       ; descriptor 2: the disk writes how it went
-        call phys
-        mov [lx_dq + 32], rax
-        mov dword [lx_dq + 40], 1
-        mov word [lx_dq + 44], 2
-        mov edx, [lx_dio]
-        add edx, 0x12
-        mov al, 7               ; status: ready
-        out dx, al
-        call lx_dmark
-        test eax, eax
-        jz .no
-        ret
-.no:    mov edx, [lx_dio]
-        test edx, edx
-        jz .z
-        add edx, 0x12
-        xor eax, eax            ; not ours: off again
-        out dx, al
-.z:     mov dword [lx_dio], 0
-        xor eax, eax
-        ret
-
-; lx_dmark: find the files' place, with room for them: the disk's first sector if it
-; has the mark, else the first partition in its MBR whose first sector has it.
-; lx_dbase = where it starts, lx_dsec = its first sector; eax = 1 if found, else 0.
-lx_dmark:
-        push rbx
-        push r12
-        sub rsp, 64
+        jz .n
+        mov qword [lx_drives + rcx * 8 - 8], 0  ; tried
+        mov [lx_ddrive], ecx
+        mov [lx_dsize], rax
         mov qword [lx_dbase], 0
-        call .read
-        jnz .no
-        mov rax, 'SLOPDISK'
-        cmp [lx_dsec], rax
-        jne .mbr
-        cmp qword [lx_dsize], DK_SECTORS
-        jae .yes
-        jmp .no
-.mbr:   cmp word [lx_dsec + 510], 0xAA55        ; a table of partitions
-        jne .no
-        lea rsi, [lx_dsec + 446]
-        mov rdi, rsp
-        mov ecx, 8
-        cld
-        rep movsq               ; kept: the next read overwrites it
-        xor r12d, r12d
-.part:  mov eax, r12d
-        shl eax, 4
-        cmp byte [rsp + rax + 4], 0     ; its type, 0 for an empty entry
-        je .pn
-        mov ecx, [rsp + rax + 8]        ; where it starts
-        mov ebx, [rsp + rax + 12]       ; and its sectors
-        cmp rbx, DK_SECTORS
-        jb .pn
-        lea rdx, [rcx + rbx]
-        cmp rdx, [lx_dsize]
-        ja .pn
-        mov [lx_dbase], rcx
-        call .read
-        jnz .no
-        mov rax, 'SLOPDISK'
-        cmp [lx_dsec], rax
-        je .yes
-.pn:    inc r12d
-        cmp r12d, 4
-        jb .part
-.no:    mov qword [lx_dbase], 0
-        xor eax, eax
-        jmp .out
-.yes:   mov eax, 1
-.out:   add rsp, 64
-        pop r12
-        pop rbx
-        ret
-.read:  lea rax, [lx_dsec]      ; the place's first sector into lx_dsec; ZF set if read
+        lea r9, [lx_dhead]
+; lx_dsec0: read the first sector of the files' place into lx_dsec, then go on at r9.
+lx_dsec0:
+        lea rax, [lx_dsec]
         call phys
         mov rsi, rax
         xor edx, edx
         mov ecx, 512
         xor eax, eax
-        call lx_drw
-        test eax, eax
+; lx_dask: ask the disk. eax = 0 to read, 1 to write; rdx = the first sector of the
+; files' place, rsi = the memory (a physical address), ecx = bytes; r9 = where to go on
+; when DONE comes, with eax = 0 if it went well.
+lx_dask:
+        mov [lx_dwhen], r9
+        add rdx, [lx_dbase]
+        mov r8d, ecx            ; c = the bytes
+        mov rcx, rsi            ; b = the memory, the disk's until DONE
+        mov esi, [lx_ddrive]
+        add esi, esi
+        or esi, eax             ; n = the disk, and read or write
+        mov edi, DISK
+        jmp send
+
+; lx_done: a disk did what it was asked (n = 0 if it went well, a = which disk). A
+; failure nobody waited for means the disk went (a stick pulled out): no more saves.
+lx_done:
+        mov eax, [rdi + 8]
+        cmp eax, [lx_ddrive]
+        jne linux.ret
+        mov rcx, [lx_dwhen]
+        mov qword [lx_dwhen], 0
+        mov eax, [rdi + 4]
+        test rcx, rcx
+        jz .idle
+        jmp rcx
+.idle:  test eax, eax
+        jz linux.ret
+lx_doff:
+        mov dword [lx_ddrive], 0
+        mov qword [lx_dnext], 0
+        mov byte [lx_fbusy], 0
         ret
 
-; lx_drw: one request to the disk, waited for. eax = 0 to read, 1 to write;
-; rdx = the first sector of the files' place, rsi = the memory (a physical address),
-; ecx = bytes. eax = 0 when it went well; when it did not, the disk is switched off.
-lx_drw:
-        add rdx, [lx_dbase]
-        cmp byte [lx_dusb], 0
-        je .vio
-        call us_rw
+; lx_dhead: the disk's first sector came. It has the mark, or a table of partitions to
+; look through; else, or if it will not read, the next disk.
+lx_dhead:
         test eax, eax
-        jnz .off
-        ret
-.vio:   mov [lx_dhdr], eax
-        mov [lx_dhdr + 8], rdx
-        mov [lx_dq + 16], rsi
-        mov [lx_dq + 24], ecx
-        xor eax, 1              ; a read: the disk writes to memory (2)
-        lea eax, [rax * 2 + 1]  ; and descriptor 2 follows (1)
-        mov [lx_dq + 28], ax
-        mov byte [lx_dst], 0xFF
-        mov rsi, [lx_dqa]
-        movzx eax, word [rsi + 2]
-        mov ecx, [lx_dqn]
-        dec ecx
-        and ecx, eax
-        mov word [rsi + 4 + rcx * 2], 0 ; descriptor 0 starts it
-        inc eax
-        mov [rsi + 2], ax
-        mov edx, [lx_dio]
-        add edx, 0x10
-        xor eax, eax            ; queue 0 has a request
-        out dx, ax
-        mov ecx, 1 << 27        ; seconds, at most
-        mov rdx, [lx_dqu]
-.w:     mov ax, [rdx + 2]
-        cmp ax, [rsi + 2]
-        je .done
-        pause
-        dec ecx
-        jnz .w
-        jmp .off
-.done:  mov edx, [lx_dio]
-        add edx, 0x13
-        in al, dx               ; lower its interrupt line, if it raised it anyway
-        cmp byte [lx_dst], 0
-        jne .off
+        jnz lx_dpick
+        mov rax, 'SLOPDISK'
+        cmp [lx_dsec], rax
+        jne .mbr
+        cmp qword [lx_dsize], DK_SECTORS
+        jae lx_dload
+        jmp lx_dpick
+.mbr:   cmp word [lx_dsec + 510], 0xAA55
+        jne lx_dpick
+        lea rsi, [lx_dsec + 446]
+        lea rdi, [lx_dparts]
+        mov ecx, 8
+        cld
+        rep movsq               ; kept: the next read overwrites it
+        mov dword [lx_dpart], 0
+; lx_dtry: the next partition big enough for the files, inside the disk: read its first
+; sector. None left: the next disk.
+lx_dtry:
+        mov eax, [lx_dpart]
+        cmp eax, 4
+        jae lx_dpick
+        inc dword [lx_dpart]
+        shl eax, 4
+        cmp byte [lx_dparts + rax + 4], 0       ; its type, 0 for an empty entry
+        je lx_dtry
+        mov ecx, [lx_dparts + rax + 8]  ; where it starts
+        mov edx, [lx_dparts + rax + 12] ; and its sectors
+        cmp rdx, DK_SECTORS
+        jb lx_dtry
+        add rdx, rcx
+        cmp rdx, [lx_dsize]
+        ja lx_dtry
+        mov [lx_dbase], rcx
+        lea r9, [lx_dpmark]
+        jmp lx_dsec0
+lx_dpmark:
+        test eax, eax
+        jnz lx_dpick
+        mov rax, 'SLOPDISK'
+        cmp [lx_dsec], rax
+        jne lx_dtry
+
+; lx_dload: the files' place is found: read back the pieces its bytes in use fill.
+lx_dload:
+        mov rax, [lx_dsec + 8]  ; the bytes in use
+        mov rcx, LX_RAM - 8
+        cmp rax, rcx
+        ja lx_dbad
+        mov [lx_dused], rax
+        mov dword [lx_fp], 0
         xor eax, eax
-        ret
-.off:   mov dword [lx_dio], 0
-        mov byte [lx_dusb], 0
-        mov qword [lx_dnext], 0
-        mov eax, 1
-        ret
+lx_dpiece:                      ; the last piece came (eax = 0): on to the next
+        test eax, eax
+        jnz lx_dbad
+        mov rax, [lx_dused]
+        add rax, 8 + 0x1FFFFF
+        shr rax, 21             ; the pieces they fill
+        cmp [lx_fp], eax
+        jae .all
+        call lx_chunk
+        test rax, rax
+        jz lx_dbad
+        mov ecx, [lx_fp]
+        inc dword [lx_fp]
+        lea rdx, [rax + 0x83]   ; present, writable, 2 MiB
+        mov [lx_rampd + rcx * 8], rdx
+        mov rsi, rax
+        lea rdx, [rcx + 1]
+        shl rdx, 12             ; piece i starts at sector (i + 1) * 4096
+        mov ecx, 0x200000
+        xor eax, eax
+        lea r9, [lx_dpiece]
+        jmp lx_dask
+.all:   mov rax, [lx_dused]
+        mov [lx_ram_used], rax
+        call lx_dtidy
+        mov rax, [lx_now]
+        add rax, 1000
+        mov [lx_dnext], rax
+        jmp lx_go
+lx_dbad:                        ; it does not fit, or will not read: leave it be,
+        mov dword [lx_ddrive], 0
+        mov rax, lx_ram         ; and start with no files made
+        mov qword [rax], 0
+        lea rsi, [lx_nodisk]
+        mov edx, lx_nodisk_len
+        call print
+        jmp lx_go
 
 ; lx_flush: save what changed since the last time, unless the last save still runs.
 lx_flush:
@@ -6135,10 +6035,12 @@ lx_flush:
         jne linux.ret
         mov byte [lx_fbusy], 1
         mov dword [lx_fp], 0
-; lx_fnext: write each piece of lx_ram that changed, from piece lx_fp on, then the
-; first sector if the bytes in use changed. A USB stick writes in the background: then
-; this returns at once, and the SAVED message brings it back here for the next one.
+        xor eax, eax
+; lx_fnext: the last piece went (eax = 0): write the next piece of lx_ram that changed,
+; from piece lx_fp on, then the first sector if the bytes in use changed.
 lx_fnext:
+        test eax, eax
+        jnz lx_doff             ; it failed: no more saves
         push rbx
         push r12
         mov ebx, [lx_fp]
@@ -6173,30 +6075,14 @@ lx_fnext:
         xor edx, edx
         mov ecx, 512
 .put:   mov [lx_fp], ebx
-        cmp byte [lx_dusb], 0
-        jne .usb
-        mov eax, 1              ; write, and wait
-        call lx_drw
-        test eax, eax
-        jz .p
-        jmp .end                ; it failed: the disk is off
-.usb:   add rdx, [lx_dbase]
-        call us_wstart
-        jmp .r
-.end:   mov byte [lx_fbusy], 0
-.r:     pop r12
+        pop r12
         pop rbx
-        ret
-
-; lx_saved: the USB stick wrote a piece: on to the next, or, if it failed, off with it.
-lx_saved:
-        cmp byte [lx_dusb], 0
-        je linux.ret            ; not saving to a stick (any more)
-        cmp dword [rdi + 4], 0
-        je lx_fnext
-        mov byte [lx_dusb], 0
-        mov qword [lx_dnext], 0
-        mov byte [lx_fbusy], 0
+        mov eax, 1              ; write
+        lea r9, [lx_fnext]
+        jmp lx_dask
+.end:   mov byte [lx_fbusy], 0
+        pop r12
+        pop rbx
         ret
 
 ; lx_dtidy: after a load, drop the places files left behind (removed, renamed, or
@@ -9056,13 +8942,12 @@ lx_dnext:       resq 1          ; when to save the files that changed, 0 for no 
 lx_dused:       resq 1          ; the bytes of lx_ram in use, as the disk has it
 lx_dbase:       resq 1          ; the files' first sector on the disk
 lx_dsize:       resq 1          ; the disk's sectors
-lx_dqa:         resq 1          ; the disk's queue: the requests it may take,
-lx_dqu:         resq 1          ; and those it is done with
-lx_dqn:         resd 1          ; its size
-lx_dio:         resd 1          ; the disk's I/O ports, 0 for no disk
-lx_dhdr:        resq 2          ; a request: read or write, then the first sector
-lx_dst:         resb 1          ; how it went: 0 for well
-lx_dusb:        resb 1          ; 1 when the disk is a USB one
+lx_dwhen:       resq 1          ; where to go on when the disk says DONE, 0 for nowhere
+lx_drives:      resq DK_DRIVES  ; each disk's sectors, as its DRIVE said, until tried
+lx_dparts:      resq 8          ; the table of partitions being looked through
+lx_dpart:       resd 1          ; the next one in it
+lx_ddrive:      resd 1          ; the disk in use, 0 for none
+lx_dlist:       resb 1          ; 1 at start, until all the disks have said so
 lx_fbusy:       resb 1          ; 1 while a save runs
 lx_fp:          resd 1          ; the next piece it looks at
                 alignb 512      ; so a USB transfer of it stays inside 64 KiB
@@ -9123,7 +9008,6 @@ lx_line:        resb 128        ; a message being put together
         alignb 4096
 lx_vq:          resb 2 * 3 * 4096       ; the card's two queues
 lx_nbufs:       resb 2 * NET_BUFS * 2048        ; frames in, then frames out
-lx_dq:          resb 3 * 4096   ; the disk's queue
 lx_pds:         resb LX_PROCS * 4096    ; each program's table of page directories
 lx_args:        resb LX_ARGS    ; dd words, dd settings, then the strings
                 resb 8192       ; a stack for execve and endings, off the program's own

@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.30-blue)
+![Version](https://img.shields.io/badge/version-0.0.31-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -42,8 +42,8 @@ The whole design fits in six lines:
    its bricks, and no memory allocator: every buffer has a fixed size.
    Only the linux brick hands out memory, to the programs it runs.
 3. **One message shape.** 32 bytes: a type, a number `n`, and three data
-   words. Text rides inside the message, 24 bytes at a time, so bricks
-   never share memory.
+   words. Text rides inside the message, 24 bytes at a time. A disk
+   request lends its memory by address instead, until the disk answers.
 4. **One rule.** Every brick hears every message. It acts on the types it
    knows and ignores the rest. No brick knows another brick exists.
 5. **One loop.** Take the oldest message and hand it to each brick in
@@ -66,8 +66,9 @@ as a map to click through, with the plan to split the linux brick.
 | serial   | Prints `TEXT` to the first serial port; turns bytes from it into `KEY`s |
 | screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines; reads terminal codes; steps aside while a program draws the screen |
 | keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout), and passes each raw code on as `SCAN`; turns the PS/2 mouse's moves into `MOUSE` |
-| usb      | Drives the USB chip (xHCI): turns what USB keyboards and mice report into the same `SCAN`, `KEY` and `MOUSE`; reads and writes one USB stick for the linux brick, writing in the background; finds them behind USB 2 hubs too, and when they are plugged in later |
+| usb      | Drives the USB chip (xHCI): turns what USB keyboards and mice report into the same `SCAN`, `KEY` and `MOUSE`; answers `DISK` for one USB stick, writing in the background; finds them behind USB 2 hubs too, and when they are plugged in later |
 | timer    | Ticks 100 times a second and sends `TICK` (comes with the linux brick) |
+| disk     | Drives QEMU's virtio disks: says each one is there with `DRIVE`, reads or writes on `DISK`, answers `DONE` (comes with the linux brick) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
 | linux    | Runs Linux programs, answering their system calls: bare (`make bare`) or the CHasm desktop (`make desk`) |
 
@@ -87,7 +88,9 @@ as a map to click through, with the plan to split the linux brick.
 | `SCAN`  | `n` is a raw scan code (PS/2 set 1), from the PS/2 or a USB keyboard |
 | `DISPLAY` | `n` is 1 while a program draws the whole screen, 0 when it gives it back |
 | `MOUSE` | A mouse moved: `n` is the buttons held, the data words the steps right, down and up on the wheel |
-| `SAVED` | The USB stick wrote what the linux brick gave it: `n` is 0 if it went well |
+| `DISK`  | Read or write a disk: `n` is the disk times 2, plus 1 to write; the data words the first sector, the memory (lent until `DONE`) and the bytes |
+| `DONE`  | A disk did what `DISK` asked: `n` is 0 if it went well, the first data word which disk |
+| `DRIVE` | A disk is there: `n` is which, the first data word its sectors |
 
 New types go in `types.inc`.
 
@@ -155,7 +158,7 @@ The files are built in: `/bin/bare`, `/bin/show`, the Fe2O3 programs and
 Programs can make, change, rename and delete files too. Those live in
 memory, which they get 2 MiB at a time as they grow, up to 1 GiB. About a
 second after a change they are on the disk `disk.img` (on a real PC, the
-stick's second partition, which saves while programs run on), so they are back at the next start. A built-in file that was changed stays changed,
+stick's second partition), while programs run on, so they are back at the next start. A built-in file that was changed stays changed,
 and one that was deleted or renamed stays gone. Files
 under `/tmp` go at each start. Type `show README.md` and
 [show](https://github.com/isene/show), the CHasm pager, pages through this
