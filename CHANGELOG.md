@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `ATLAS.html`: the atlas as a map to click through. Tabs: the system,
+  inside the linux brick, the proposed bricks, six flows, and where the
+  Lego rules bend. Its data block sits in the file; edit it there.
+
 ## 0.0.30 (2026-12-06)
 
 - `/proc/stat`, `/proc/meminfo`, `/proc/loadavg` and `/proc/uptime`. The

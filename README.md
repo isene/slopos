@@ -56,6 +56,8 @@ Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
 
 [ATLAS.md](ATLAS.md) maps the whole system: its parts, a key press step by
 step, how it compares with Linux and BSD, and where each file lives.
+[ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html) shows it
+as a map to click through, with the plan to split the linux brick.
 
 ## The bricks
 

@@ -2,7 +2,8 @@
 
 A map of SlopOS: its parts, how a key press travels through them, how it
 compares with Linux and BSD, and where each file lives. It is kept up to
-date with each release (this is 0.0.30).
+date with each release (this is 0.0.30). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
+is the same map to click through, with the plan to split the linux brick.
 
 ## The picture
 

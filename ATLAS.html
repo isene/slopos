@@ -1,0 +1,899 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SlopOS Atlas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+/* SlopOS colours, from its logo (Tokyo Night). The renderer only reads these
+   variables; the names are the renderer's own. */
+:root {
+  --parchment: #ffffff;
+  --parchment-deep: #f4f5fa;
+  --parchment-edge: #dfe2ee;
+  --ink: #1f2335;
+  --ink-soft: #3b4261;
+  --ink-muted: #5a607a;
+  --gold: #4f7a1f;
+  --gold-soft: rgba(79 122 31 / 0.30);
+  --wine: #c0304f;
+  --rule: #cfd3e3;
+  --moss: #a86b12;
+  --slate: #2e5bd8;
+  --display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  --shadow: none;
+}
+/* Light by default; dark on the button's data-theme="dark" stamp. */
+:root[data-theme="dark"] {
+  --parchment: #1a1b26;
+  --parchment-deep: #24283b;
+  --parchment-edge: #3b4261;
+  --ink: #c0caf5;
+  --ink-soft: #a9b1d6;
+  --ink-muted: #787c99;
+  --gold: #9ece6a;
+  --gold-soft: rgba(158 206 106 / 0.30);
+  --wine: #f7768e;
+  --rule: #3b4261;
+  --moss: #e0af68;
+  --slate: #7aa2f7;
+  --shadow: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+  --parchment: #1a1b26;
+  --parchment-deep: #24283b;
+  --parchment-edge: #3b4261;
+  --ink: #c0caf5;
+  --ink-soft: #a9b1d6;
+  --ink-muted: #787c99;
+  --gold: #9ece6a;
+  --gold-soft: rgba(158 206 106 / 0.30);
+  --wine: #f7768e;
+  --rule: #3b4261;
+  --moss: #e0af68;
+  --slate: #7aa2f7;
+  --shadow: none;
+}
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--parchment);
+  color: var(--ink);
+  font-family: var(--body);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow: hidden;
+}
+#app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+
+/* ---- top bar ---- */
+header {
+  display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--parchment);
+}
+header h1 {
+  font-family: var(--display); font-weight: 600; font-size: 22px; line-height: 1;
+  margin: 0; letter-spacing: -0.01em;
+}
+header h1 small {
+  display: block; font-family: var(--body); font-weight: 500; font-size: 11px;
+  letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-muted); margin-top: 4px;
+}
+nav { display: flex; flex-wrap: wrap; gap: 4px; }
+nav button, .zoom button {
+  font: inherit; cursor: pointer;
+  background: transparent; color: var(--ink-soft);
+  border: 1px solid transparent; border-radius: 6px;
+  padding: 6px 12px;
+}
+nav button[aria-pressed="true"] { color: var(--ink); border-color: var(--rule); background: var(--parchment-deep); }
+nav button:hover, .zoom button:hover { color: var(--ink); }
+nav button:focus-visible, .zoom button:focus-visible, .drawer button:focus-visible, .chip:focus-visible {
+  outline: 2px solid var(--gold); outline-offset: 2px;
+}
+.zoom { margin-left: auto; display: flex; align-items: center; gap: 2px; color: var(--ink-muted); }
+.zoom button { padding: 4px 9px; font-variant-numeric: tabular-nums; }
+.zoom .lvl { min-width: 46px; text-align: center; font-variant-numeric: tabular-nums; font-size: 12px; }
+
+/* ---- canvas ---- */
+#stage { position: relative; overflow: hidden; }
+svg#canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+svg#canvas.panning { cursor: grabbing; }
+.lane-band { fill: var(--parchment-deep); stroke: none; }
+.lane-band.alt { fill: transparent; }
+.lane-title { font-family: var(--display); font-size: 20px; font-weight: 600; fill: var(--ink); }
+.lane-sub { font-family: var(--body); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; fill: var(--ink-muted); }
+.flow-title { font-family: var(--display); font-size: 20px; font-weight: 600; fill: var(--ink); }
+.flow-sub { font-family: var(--body); font-size: 12px; fill: var(--ink-muted); }
+
+.node { cursor: pointer; }
+.node rect.box { fill: var(--parchment-deep); stroke: var(--rule); stroke-width: 1; rx: 6; }
+.node rect.rail { rx: 0; }
+.node text.title { font-family: var(--display); font-size: 15px; font-weight: 600; fill: var(--ink); }
+.node text.sub { font-family: var(--body); font-size: 11px; fill: var(--ink-muted); }
+.node text.kicker { font-family: var(--body); font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; fill: var(--ink-muted); }
+.node.kind-web rect.box { fill: var(--ink); stroke: var(--ink); }
+.node.kind-web text.title { fill: var(--parchment); }
+.node.kind-web text.sub, .node.kind-web text.kicker { fill: var(--parchment-edge); }
+.node.kind-person rect.box { fill: var(--gold); stroke: var(--gold); }
+.node.kind-person text.title { fill: #ffffff; }
+.node.kind-person text.sub, .node.kind-person text.kicker { fill: #ffffff; }
+.node.kind-gateway rect.box { fill: var(--parchment); stroke: var(--ink); stroke-width: 1.4; }
+.node.kind-external rect.box { fill: var(--parchment); stroke: var(--wine); }
+.node.kind-external text.title { fill: var(--wine); }
+.node.kind-shared rect.box { fill: var(--parchment); stroke: var(--gold); stroke-dasharray: 3 3; }
+.node.kind-legacy rect.box { stroke-dasharray: 4 3; stroke: var(--ink-muted); fill: transparent; }
+.node.kind-legacy text.title { fill: var(--ink-muted); }
+.node.kind-ops rect.box { fill: var(--parchment); stroke: var(--moss); }
+.node.kind-ops text.title { fill: var(--moss); }
+.node rect.rail { fill: var(--gold); }
+.node.kind-part rect.rail { fill: var(--slate); }
+.node.actor-student rect.rail, .node.actor-creator rect.rail { fill: var(--gold); }
+.node.actor-web rect.rail { fill: var(--ink); }
+.node.actor-part rect.rail { fill: var(--slate); }
+.node.actor-ai rect.rail { fill: var(--wine); }
+.node.actor-ops rect.rail { fill: var(--moss); }
+.node.actor-check rect.rail { fill: var(--slate); }
+.node.actor-fix rect.rail { fill: var(--moss); }
+.node.actor-verify rect.rail { fill: var(--gold); }
+.node:hover rect.box, .node.selected rect.box { stroke: var(--gold); stroke-width: 2; }
+.node.selected rect.box { stroke-width: 3; }
+.node.dim { opacity: 0.28; }
+
+.edge path { fill: none; stroke: var(--rule); stroke-width: 1.3; }
+.edge.kind-ai path { stroke: var(--wine); }
+.edge.kind-people path { stroke: var(--gold); }
+.edge.kind-flow path { stroke: var(--ink-soft); stroke-width: 1.6; }
+.edge.kind-legacy path { stroke-dasharray: 4 3; stroke: var(--ink-muted); }
+.edge.dim { opacity: 0.12; }
+.edge.lit path { stroke: var(--gold); stroke-width: 2.2; }
+.edge text { font-family: var(--body); font-size: 10.5px; fill: var(--ink-soft); display: none; }
+.edge text.bg { stroke: var(--parchment); stroke-width: 4px; paint-order: stroke; }
+.edge.lit text { display: block; }
+marker path { fill: var(--rule); }
+marker#arrow-lit path { fill: var(--gold); }
+marker#arrow-ai path { fill: var(--wine); }
+marker#arrow-flow path { fill: var(--ink-soft); }
+marker#arrow-people path { fill: var(--gold); }
+marker#arrow-legacy path { fill: var(--ink-muted); }
+
+/* ---- legend ---- */
+.legend {
+  position: absolute; left: 14px; bottom: 14px;
+  background: var(--parchment); border: 1px solid var(--rule); border-radius: 6px;
+  padding: 10px 14px; font-size: 11.5px; color: var(--ink-soft);
+  display: grid; grid-template-columns: auto auto; gap: 4px 14px; max-width: 420px;
+}
+.legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px; border: 1px solid var(--rule); background: var(--parchment-deep); }
+.legend .l-web::before { background: var(--ink); border-color: var(--ink); }
+.legend .l-person::before { background: var(--gold); border-color: var(--gold); }
+.legend .l-ext::before { background: var(--parchment); border-color: var(--wine); }
+.legend .l-shared::before { background: var(--parchment); border: 1px dashed var(--gold); }
+.legend .l-legacy::before { background: transparent; border: 1px dashed var(--ink-muted); }
+.legend .l-part::before { border-left: 4px solid var(--slate); }
+.legend .l-ai::before { border-left: 4px solid var(--wine); }
+.legend .l-ops::before { border-left: 4px solid var(--moss); }
+.legend .l-check::before { border-left: 4px solid var(--slate); }
+.legend .l-fix::before { border-left: 4px solid var(--moss); }
+.legend .l-verify::before { border-left: 4px solid var(--gold); }
+.hint { position: absolute; right: 14px; bottom: 14px; font-size: 11px; color: var(--ink-muted); }
+
+/* ---- drawer ---- */
+.drawer {
+  position: absolute; top: 0; right: 0; bottom: 0; width: min(400px, 92vw);
+  background: var(--parchment); border-left: 1px solid var(--rule);
+  box-shadow: var(--shadow);
+  transform: translateX(105%); transition: transform 180ms ease;
+  overflow-y: auto; padding: 18px 22px 40px;
+}
+.drawer.open { transform: none; }
+@media (prefers-reduced-motion: reduce) { .drawer { transition: none; } }
+.drawer .close { position: absolute; top: 10px; right: 12px; font: inherit; background: none; border: 0; color: var(--ink-muted); cursor: pointer; font-size: 20px; line-height: 1; padding: 4px; }
+.drawer .kicker { font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-muted); }
+.drawer h2 { font-family: var(--display); font-size: 24px; font-weight: 600; line-height: 1.15; margin: 4px 0 10px; text-wrap: balance; letter-spacing: -0.01em; }
+.drawer p { margin: 0 0 10px; max-width: 62ch; }
+.drawer h3 { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-muted); margin: 18px 0 6px; font-weight: 600; }
+.drawer ul { margin: 0; padding-left: 18px; }
+.drawer li { margin: 2px 0; }
+.drawer code { font-family: var(--mono); font-size: 12px; background: var(--parchment-deep); padding: 1px 4px; border-radius: 4px; }
+.drawer ul.endpoints { list-style: none; padding: 0; }
+.drawer ul.endpoints li { font-family: var(--mono); font-size: 11.5px; color: var(--ink-soft); padding: 2px 0; border-bottom: 1px solid var(--parchment-edge); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  font: inherit; font-size: 12px; cursor: pointer;
+  border: 1px solid var(--rule); border-radius: 999px; background: var(--parchment-deep);
+  color: var(--ink); padding: 3px 10px;
+}
+.chip:hover { border-color: var(--gold); }
+.chip .arrow { color: var(--ink-muted); margin-right: 4px; }
+.pill { display: inline-block; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--rule); color: var(--ink-soft); margin-right: 6px; }
+.pill.ai { border-color: var(--wine); color: var(--wine); }
+.pill.part { border-color: var(--slate); color: var(--slate); }
+.pill.web { border-color: var(--ink); color: var(--ink); }
+.pill.person { border-color: var(--gold); color: var(--gold); }
+.pill.ops { border-color: var(--moss); color: var(--moss); }
+
+.drawer { width: var(--drawer-w, min(400px, 92vw)); }
+.drawer .grip { position: absolute; top: 0; left: 0; bottom: 0; width: 8px; cursor: ew-resize; }
+.drawer .grip:hover, .drawer .grip.dragging { background: var(--gold-soft); }
+.drawer table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 12px; max-width: 100%; }
+.drawer table th, .drawer table td { border-bottom: 1px solid var(--parchment-edge); padding: 4px 8px; text-align: left; vertical-align: top; }
+.drawer table th { color: var(--ink-muted); font-weight: 600; white-space: nowrap; }
+.drawer p { max-width: none; }
+
+.crumbs { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink-muted); margin-bottom: 3px; }
+.crumbs a { color: var(--ink-soft); text-decoration: none; border-bottom: 1px solid transparent; }
+.crumbs a:hover { border-bottom-color: var(--ink-soft); }
+.crumbs .sep { opacity: 0.5; }
+.crumbs .here { color: var(--ink); font-weight: 600; }
+
+.mark-link { display: inline-flex; text-decoration: none; }
+.mark { flex: none; width: 30px; height: 30px; margin-right: 12px; }
+.mark .frame { fill: none; stroke: var(--ink); stroke-width: 1.4; opacity: 0.55; }
+.mark .link { stroke: var(--ink-soft); stroke-width: 1.2; opacity: 0.55; }
+.mark .dot { fill: var(--gold); }
+.mark .dot.hollow { fill: var(--parchment); stroke: var(--gold); stroke-width: 1.6; }
+@media (max-width: 600px) {
+  header { padding: 8px 16px; gap: 8px; }
+  nav button { padding: 4px 8px; }
+  .legend { display: none; }
+}
+</style>
+
+</head>
+<body>
+<div id="app">
+  <header>
+    <span class="mark-link"><svg class="mark" viewBox="0 0 32 32" role="img" aria-label="Atlas">
+        <rect class="frame" x="2.5" y="2.5" width="27" height="27" rx="6"/>
+        <path class="link" d="M8.5 23 L16 9.5 M16 9.5 L24 20 M8.5 23 L24 20"/>
+        <circle class="dot" cx="8.5" cy="23" r="2.1"/>
+        <circle class="dot hollow" cx="16" cy="9.5" r="2.4"/>
+        <circle class="dot" cx="24" cy="20" r="2.1"/>
+      </svg></span>
+      <div><div class="crumbs"></div>
+      <h1>SlopOS Atlas<small>bricks, messages and the linux brick, 0.0.30</small></h1></div>
+    <nav id="tabs" aria-label="Views">
+      <button data-view="system" aria-pressed="true">System map</button>
+      <button data-view="linux" aria-pressed="false">Inside linux</button>
+      <button data-view="lego" aria-pressed="false">Proposed bricks</button>
+      <button data-view="flows" aria-pressed="false">Flows</button>
+      <button data-view="traps" aria-pressed="false">Where Lego bends</button>
+    </nav>
+    <div class="zoom" aria-label="Zoom">
+      <button id="zout" title="Zoom out (−)">−</button>
+      <span class="lvl" id="zlvl">100%</span>
+      <button id="zin" title="Zoom in (+)">+</button>
+      <button id="zfit" title="Fit to window (0)">Fit</button>
+      <button id="theme" title="Light or dark">Dark</button>
+    </div>
+  </header>
+  <div id="stage">
+    <svg id="canvas" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Architecture diagram">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker>
+        <marker id="arrow-lit" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker>
+        <marker id="arrow-ai" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker>
+        <marker id="arrow-flow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker>
+        <marker id="arrow-people" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker>
+        <marker id="arrow-legacy" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker>
+      </defs>
+      <g id="world"></g>
+    </svg>
+    <div class="legend" id="legend"></div>
+    <div class="hint">Drag to pan · wheel to zoom · click a box · Esc closes</div>
+    <aside class="drawer" id="drawer" aria-live="polite">
+      <button class="close" id="drawerClose" aria-label="Close">×</button>
+      <div id="drawerBody"></div>
+    </aside>
+  </div>
+</div>
+
+<script>
+// =====================================================================
+// Data. Every node is clickable; the drawer shows its `body`.
+// Cross-references use {view, id} so a chip can jump between views.
+// Facts come from the SlopOS source (slopos.asm, bricks/, types.inc).
+// =====================================================================
+// ==== DATA BLOCK ====
+// atlas.py drops a system's own data in here. See DATA-FORMAT.md.
+// SlopOS 0.0.30, from the source: slopos.asm, bricks/*.asm, bricks.inc, types.inc.
+const PART_BODIES = {};
+
+const T = (head, rows) => `<table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>` +
+  rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('') + `</table>`;
+
+const SYSTEM = {
+  nodes: [
+    { id: 'you', kind: 'person', x: 580, y: 20, w: 320, h: 56, title: 'You', sub: 'keys, mouse, the screen',
+      body: `<p>You type and click. Every key reaches a program as a message passed from brick to brick.</p>`,
+      link: { view: 'flows', id: 'f-2-1' } },
+    { id: 'programs', kind: 'web', x: 480, y: 140, w: 520, h: 84, kicker: 'unchanged Linux binaries',
+      title: 'Linux programs', sub: 'bare, show, scribe, frame, tile, glass, dash, WebKit',
+      body: `<p>Programs built for Linux, run as they are. In <code>make bare</code> the first program is bare.
+        In <code>make desk</code> it is frame, then tile, which starts glass.</p>
+        <p>A program runs only while the linux brick handles a <code>RESUME</code> message, until it waits
+        for something or uses up its 10 ms turn.</p>` },
+    { id: 'saved', kind: 'shared', x: 1100, y: 140, w: 340, h: 84, kicker: 'about a second after a change',
+      title: 'Saved files', sub: "disk.img, or the stick's second part",
+      body: `<p>Files programs make live in memory (the top GiB) and are saved here. A QEMU run uses
+        <code>disk.img</code>; a USB stick keeps them in its second partition.</p>` },
+    { id: 'devices', kind: 'part', x: 40, y: 300, w: 340, h: 96, kicker: '2,581 lines · five bricks',
+      title: 'Device bricks', sub: 'serial · screen · keyboard · usb · timer',
+      body: `<p>Each owns one piece of hardware and turns it into messages.</p>` +
+        T(['Brick', 'Lines', 'What it does', 'Sends', 'Acts on'], [
+          ['serial', '72', 'the first serial port', 'KEY', 'TEXT, IRQ 4'],
+          ['screen', '615', 'draws text on the screen UEFI handed over, 8x13 font', 'SIZE', 'TEXT, CLEAR, DISPLAY'],
+          ['keyboard', '187', 'the PS/2 chip', 'SCAN, KEY, MOUSE', 'IRQ 1, 12'],
+          ['usb', '1,681', 'xHCI: keyboards, mice, hubs, one stick', 'SCAN, KEY, MOUSE, SAVED', 'IRQ'],
+          ['timer', '26', 'the PIT chip', 'TICK, 100 a second', 'IRQ 0'],
+        ]) },
+    { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '9,131 lines · make bare, make desk',
+      title: 'linux brick', sub: '130 Linux system calls, files, and four drivers',
+      body: `<p>Makes SlopOS look like Linux to a program. It is 72% of all SlopOS code.</p>
+        <p>It acts on START, KEY, IRQ, RESUME, SIZE, TICK, SCAN, MOUSE and SAVED, and sends TEXT,
+        DISPLAY and RESUME (to itself).</p>`,
+      link: { view: 'linux', id: 'l-calls' } },
+    { id: 'shell', kind: 'part', x: 1100, y: 300, w: 340, h: 96, kicker: '261 lines · plain make',
+      title: 'shell brick', sub: 'in place of linux: help, bricks, mem',
+      body: `<p>A tiny shell for the 20 KB image: <code>help bricks mem echo clear reboot off</code>.
+        It also prints the FAULT message when a brick breaks.</p>` },
+    { id: 'base', kind: 'gateway', x: 40, y: 470, w: 1400, h: 88, kicker: 'slopos.asm · 674 lines',
+      title: 'The base', sub: 'interrupts become messages; one loop hands each message to every brick, in bricks.inc order',
+      body: `<p>Five jobs: boot from UEFI, build page tables, turn each interrupt into an <code>IRQ</code>
+        message, run the loop, and unplug a brick that crashes.</p>
+        <p>A message is 32 bytes: a type, a number and three data words. With an empty queue the CPU halts
+        until the next interrupt.</p>`,
+      link: { view: 'flows', id: 'f-1-4' } },
+    { id: 'uefi', kind: 'external', x: 1100, y: 620, w: 340, h: 88, kicker: 'firmware',
+      title: 'UEFI', sub: 'loads slopos.efi, hands over screen and memory',
+      body: `<p>Starts SlopOS as a UEFI program. The base reads <code>\\files</code> through it, takes the
+        screen and the memory map, and leaves it for good (ExitBootServices).</p>` },
+    { id: 'hw', kind: 'external', x: 480, y: 620, w: 520, h: 88, kicker: 'one CPU',
+      title: 'The hardware', sub: 'PS/2, xHCI USB, timer chip, screen, PCI cards',
+      body: `<p>SlopOS uses one CPU. The PCI cards (virtio disk and network, AC97 sound) are driven from inside the
+        linux brick.</p>` },
+    { id: 'boot', kind: 'shared', x: 1100, y: 770, w: 340, h: 76, kicker: 'the boot disk',
+      title: 'slopos.efi and \\files', sub: 'the image; dash, zenity, WebKit',
+      body: `<p><code>slopos.efi</code> is the image. <code>\\files</code> holds Debian programs and their
+        shared libraries at their Debian paths (<code>tools/mkfiles</code> builds it).</p>` },
+  ],
+  edges: [
+    ['you', 'programs', 'types, clicks, watches', 'people'],
+    ['programs', 'linux', 'system calls'],
+    ['linux', 'saved', 'saves changed files', 'call', { from: 'right', to: 'left' }],
+    ['linux', 'devices', 'direct calls: us_rw', 'ai', { arc: 'above' }],
+    ['base', 'devices', 'IRQ · TEXT · CLEAR', 'call', { at: 0.45 }],
+    ['base', 'linux', 'KEY · SCAN · TICK · RESUME'],
+    ['base', 'shell', 'KEY · FAULT', 'call', { at: 0.55 }],
+    ['hw', 'base', 'interrupts'],
+    ['uefi', 'base', 'loads, hands over'],
+    ['boot', 'uefi', 'read at boot'],
+  ]
+};
+
+const LINUX = {
+  nodes: [
+    { id: 'l-progs', kind: 'web', x: 480, y: 20, w: 520, h: 76, title: 'Linux programs', sub: 'call the brick with the syscall instruction',
+      body: `<p>A program makes a system call the normal Linux way. The brick answers by Linux's own numbers.</p>` },
+    { id: 'l-calls', kind: 'gateway', x: 480, y: 150, w: 520, h: 80, kicker: 'line 915 · 182 lines',
+      title: 'System calls', sub: '130 of Linux\'s calls, in one table by number',
+      body: `<p>One table of 130 entries. A call it lacks answers "not built" (ENOSYS), so the program can
+        try another way.</p><p><code>select</code> is missing, so programs use <code>poll</code>. <code>brk</code> returns 0,
+        so the C library takes memory with <code>mmap</code>.</p>` },
+    { id: 'l-run', kind: 'part', x: 40, y: 310, w: 320, h: 96, kicker: '1,723 lines',
+      title: 'Running programs', sub: 'start, turns, fork, exec, threads',
+      body: T(['Part', 'Line', 'What it does'], [
+        ['Start', '401', 'finds memory, sets up the call entry, starts the first program'],
+        ['Running', '691', 'RESUME, switching programs, the 10 ms turn (lx_preempt)'],
+        ['Programs', '1520', 'fork, execve, the ELF loader, ld.so, threads'],
+        ['Time', '2642', 'the clocks, nanosleep'],
+      ]) },
+    { id: 'l-mem', kind: 'part', x: 400, y: 310, w: 320, h: 96, kicker: '423 lines · line 1097',
+      title: 'Memory', sub: '2 MiB pieces, given on first touch',
+      body: `<p>Each program has its own page tables for the low 64 GiB. A piece is handed out the first time
+        the program touches it (the base's <code>pf_hook</code>). <code>mmap</code> and <code>munmap</code>
+        work; <code>brk</code> returns 0.</p>` },
+    { id: 'l-files', kind: 'part', x: 760, y: 310, w: 320, h: 96, kicker: '1,532 lines',
+      title: 'Files', sub: 'open, read, write, /proc, ioctl',
+      body: T(['Part', 'Line', 'What it does'], [
+        ['Open files', '2729', 'the table of open files each program has'],
+        ['Built-in files', '2986', 'paths, open, stat, getdents64, files programs make'],
+        ['Reading and writing', '3683', 'read and write for each kind of file'],
+        ['/proc', '4334', 'meminfo, stat, loadavg, uptime, written at each read'],
+        ['Device settings', '8247', 'ioctl for terminals, the screen and input'],
+      ]) },
+    { id: 'l-talk', kind: 'part', x: 1120, y: 310, w: 320, h: 96, kicker: '2,148 lines',
+      title: 'Between programs', sub: 'pipes, terminals, sockets, poll',
+      body: T(['Part', 'Line', 'What it does'], [
+        ['eventfd, memfd', '4024', 'counts to wait on, memory to share'],
+        ['Channels', '4647', '64 KiB rings of bytes under pipes, sockets and terminals'],
+        ['Terminals', '5037', '/dev/ptmx and /dev/pts/N'],
+        ['Line mode', '5177', 'Enter and Backspace before a program reads'],
+        ['Sockets', '5374', 'Unix sockets; TCP and UDP through the network part'],
+        ['Waiting', '7926', 'poll and epoll'],
+      ]) },
+    { id: 'l-scr', kind: 'ops', x: 40, y: 480, w: 320, h: 88, kicker: '364 lines · line 8484',
+      title: '/dev/dri/card0', sub: 'one mode; copies pictures to the screen',
+      body: `<p>frame draws into it. The brick sends <code>DISPLAY</code> so the screen brick stops drawing
+        text, then copies each picture to the real screen itself (<code>lx_show</code>, the base's
+        <code>fb_base</code>).</p>` },
+    { id: 'l-snd', kind: 'ops', x: 400, y: 480, w: 320, h: 88, kicker: '210 lines · line 6264',
+      title: 'Sound', sub: 'AC97 card behind /dev/dsp',
+      body: `<p>16-bit stereo at 48 kHz. While a writer waits for room, each TICK asks the card
+        (<code>sd_free</code>).</p>` },
+    { id: 'l-disk', kind: 'ops', x: 760, y: 480, w: 320, h: 88, kicker: '413 lines · line 5851',
+      title: 'The disk', sub: 'virtio disk, or the stick through usb',
+      body: `<p>Once a second it saves the pieces that changed. On the virtio disk each write waits in a
+        <code>pause</code> loop until the disk is done. On the stick it calls the usb brick directly
+        (<code>us_rw</code>, <code>us_wstart</code>) and hears <code>SAVED</code> back.</p>` },
+    { id: 'l-net', kind: 'ops', x: 1120, y: 480, w: 320, h: 88, kicker: '1,452 lines · line 6474',
+      title: 'The network', sub: 'virtio card, ARP, IPv4, TCP, UDP',
+      body: T(['Part', 'Lines', 'What it does'], [
+        ['the card', 'about 280', 'lx_netinit, lx_irq, net_frame, net_send'],
+        ['ARP, IPv4', 'about 80', 'net_arpin, net_arpout, net_eth, net_sum'],
+        ['TCP', 'about 830', 'connect, listen, send again, windows, ports'],
+        ['UDP', 'about 250', 'net_udpin, udp_new, udp_send, udp_recv'],
+      ]) },
+  ],
+  edges: [
+    ['l-progs', 'l-calls', 'syscall'],
+    ['l-calls', 'l-run', 'fork, exec, wait', 'call', { at: 0.6 }],
+    ['l-calls', 'l-mem', 'mmap', 'call', { at: 0.6 }],
+    ['l-calls', 'l-files', 'open, read', 'call', { at: 0.6 }],
+    ['l-calls', 'l-talk', 'pipe, socket, poll', 'call', { at: 0.6 }],
+    ['l-files', 'l-disk', 'saves'],
+    ['l-files', 'l-snd', '/dev/dsp', 'call', { at: 0.7, from: 'bottom', to: 'top' }],
+    ['l-files', 'l-scr', '/dev/dri/card0', 'call', { at: 0.3, from: 'bottom', to: 'top' }],
+    ['l-talk', 'l-net', 'TCP, UDP'],
+  ]
+};
+
+const LEGO = {
+  nodes: [
+    { id: 'g-progs', kind: 'web', x: 480, y: 20, w: 520, h: 76, title: 'Linux programs', sub: 'see no change',
+      body: `<p>Nothing changes for programs. The system calls stay the same.</p>` },
+    { id: 'g-files', kind: 'legacy', x: 40, y: 150, w: 360, h: 88, kicker: 'later, maybe',
+      title: 'files brick', sub: 'paths, \\files, saved files',
+      body: `<p>About 1,500 lines. Each <code>open</code> and <code>read</code> would become a message and
+        an answer, and the program waits in between. Decide after the drivers are out.</p>` },
+    { id: 'g-linux', kind: 'part', x: 480, y: 150, w: 520, h: 88, kicker: 'about 8,200 lines, from 9,131',
+      title: 'linux brick', sub: 'programs, memory, files, pipes, terminals, sockets',
+      body: `<p>What stays is what makes it Linux to a program. It asks the drivers by message and
+        never calls another brick.</p><p>About 7,000 lines once TCP/IP leaves too.</p>` },
+    { id: 'g-tcp', kind: 'legacy', x: 1080, y: 150, w: 360, h: 88, kicker: 'later, maybe',
+      title: 'tcpip brick', sub: 'ARP, IPv4, TCP, UDP',
+      body: `<p>About 1,170 lines. The channel code calls <code>tcp_win</code> and <code>tcp_push</code>
+        directly today, so this cut is harder than the drivers.</p>` },
+    { id: 'g-bus', kind: 'gateway', x: 40, y: 320, w: 1400, h: 88, kicker: 'one new rule',
+      title: 'The bus', sub: 'a message may lend a buffer: the receiver uses it until it answers',
+      body: `<p>Messages carry 24 bytes of data. A disk piece is 2 MiB, a picture several MiB, so the drivers
+        need big data passed by address. The sender keeps its hands off the buffer until the answer comes.</p>
+        <p>The usb stick already works this way, through a direct call.</p>` },
+    { id: 'g-disk', kind: 'legacy', x: 40, y: 480, w: 260, h: 96, kicker: 'first · about 270 lines',
+      title: 'disk brick', sub: 'virtio disk; answers by IRQ',
+      body: `<p>Takes <code>DISK</code> (read or write sectors from a lent buffer) and answers <code>SAVED</code>.
+        The usb brick answers the same two for the stick, so linux no longer knows which disk it has.</p>
+        <p>The CPU halts while the disk works, where today it spins in a <code>pause</code> loop.</p>` },
+    { id: 'g-snd', kind: 'legacy', x: 340, y: 480, w: 260, h: 96, kicker: 'second · about 200 lines',
+      title: 'sound brick', sub: 'AC97; ROOM when the card has room',
+      body: `<p>Takes <code>SOUND</code> (samples in a lent buffer) and sends <code>ROOM</code> when the card
+        can take more, in place of linux asking at every tick.</p>` },
+    { id: 'g-nic', kind: 'legacy', x: 640, y: 480, w: 260, h: 96, kicker: 'third · about 280 lines',
+      title: 'net card brick', sub: 'virtio-net; frames in and out',
+      body: `<p>Takes <code>FRAME</code> to send and sends <code>FRAME</code> for each one that arrives. A
+        different card later means a different brick, with the same messages.</p>` },
+    { id: 'g-scr', kind: 'part', x: 940, y: 480, w: 260, h: 96, kicker: 'fourth · gains about 160 lines',
+      title: 'screen brick', sub: 'also shows frame\'s pictures',
+      body: `<p>Takes <code>PICTURE</code> (a lent picture and the rows that changed) and copies it to the
+        screen it already owns, with the pointer. linux keeps the <code>/dev/dri/card0</code> calls
+        and stops writing to the base's <code>fb_base</code>.</p>` },
+    { id: 'g-usb', kind: 'part', x: 1240, y: 480, w: 200, h: 96, kicker: 'loses three entry points',
+      title: 'usb brick', sub: 'the stick answers DISK',
+      body: `<p><code>us_rw</code>, <code>us_sblk</code> and <code>us_wstart</code> become the answer to
+        <code>DISK</code> messages.</p>` },
+  ],
+  edges: [
+    ['g-progs', 'g-linux', 'system calls'],
+    ['g-linux', 'g-files', 'open, read', 'legacy', { arc: 'above' }],
+    ['g-linux', 'g-tcp', 'sockets', 'legacy', { arc: 'above' }],
+    ['g-linux', 'g-bus', 'asks by message, lends buffers'],
+    ['g-bus', 'g-disk', 'DISK', 'call', { at: 0.75, to: 'top' }],
+    ['g-bus', 'g-snd', 'SOUND', 'call', { at: 0.75, to: 'top' }],
+    ['g-bus', 'g-nic', 'FRAME', 'call', { at: 0.75, to: 'top' }],
+    ['g-bus', 'g-scr', 'PICTURE', 'call', { at: 0.75, to: 'top' }],
+    ['g-bus', 'g-usb', 'DISK', 'call', { at: 0.75, to: 'top' }],
+  ]
+};
+
+function step(id, actor, title, part, body) { return { id, actor, title, part, body }; }
+
+const FLOWS = {
+  flows: [
+    { id: 'f-1', title: 'Boot', sub: 'from firmware to the loop', steps: [
+      step('f-1-1', 'ops', 'UEFI loads slopos.efi', null, `<p>The firmware starts the image as a UEFI program.</p>`),
+      step('f-1-2', 'ai', 'Reads \\files', null, `<p><code>files_load</code> reads <code>\\files</code> from the boot disk while UEFI still runs.</p>`),
+      step('f-1-3', 'ai', 'Leaves UEFI', null, `<p>Takes the screen and memory map, calls ExitBootServices, builds page tables and moves to <code>0xFFFFFFFF80000000</code>.</p>`),
+      step('f-1-4', 'ai', 'START to every brick', null, `<p>One message, heard by each brick in <code>bricks.inc</code> order. Each finds its hardware.</p>`),
+      step('f-1-5', 'part', 'First program starts', 'linux', `<p>bare in <code>make bare</code>; frame, then tile, in <code>make desk</code>.</p>`),
+      step('f-1-6', 'ai', 'Halts until an interrupt', null, `<p>With nothing queued, the loop runs <code>hlt</code>.</p>`),
+    ]},
+    { id: 'f-2', title: 'A key in bare', sub: 'make bare', steps: [
+      step('f-2-1', 'creator', 'Press a key', null, `<p>The PS/2 chip raises interrupt line 1.</p>`),
+      step('f-2-2', 'ai', 'IRQ 1 posted', null, `<p>The interrupt becomes an <code>IRQ</code> message with n = 1.</p>`),
+      step('f-2-3', 'part', 'SCAN and KEY sent', 'keyboard', `<p>The keyboard brick reads the scan code.</p>`),
+      step('f-2-4', 'part', 'Key into the console', 'linux', `<p>The key goes into the console's buffer; bare is woken and <code>RESUME</code> queued.</p>`),
+      step('f-2-5', 'part', 'RESUME runs bare', 'linux', `<p>bare runs until it waits again.</p>`),
+      step('f-2-6', 'part', 'TEXT on the screen', 'screen', `<p>bare's writes become <code>TEXT</code> messages; serial and screen print them.</p>`),
+    ]},
+    { id: 'f-3', title: 'A key on the desktop', sub: 'make desk', steps: [
+      step('f-3-1', 'creator', 'Press a key', null, `<p>Same start: IRQ, then <code>SCAN</code>.</p>`),
+      step('f-3-2', 'part', 'Input event for frame', 'linux', `<p><code>SCAN</code> becomes an event on <code>/dev/input/event0</code>.</p>`),
+      step('f-3-3', 'web', 'X11 key event to glass', null, `<p>frame sends it over a Unix socket.</p>`),
+      step('f-3-4', 'web', 'Into the terminal', null, `<p>glass writes it into <code>/dev/ptmx</code>; bare reads it from its <code>/dev/pts/N</code>.</p>`),
+      step('f-3-5', 'web', 'glass draws the answer', null, `<p>bare's answer goes back the same road; frame composes the picture.</p>`),
+      step('f-3-6', 'part', 'Copied to the screen', 'linux', `<p>frame shows it through <code>/dev/dri/card0</code>; <code>lx_show</code> copies it to the real screen.</p>`),
+    ]},
+    { id: 'f-4', title: 'A file saved to the stick', sub: 'about a second later', steps: [
+      step('f-4-1', 'web', 'Program writes a file', null, `<p>The file lives in memory, in the top GiB.</p>`),
+      step('f-4-2', 'ops', 'TICK, once a second', null, `<p>The timer brick's message; linux checks <code>lx_dnext</code>.</p>`),
+      step('f-4-3', 'part', 'Finds changed pieces', 'linux', `<p><code>lx_flush</code>, then <code>lx_fnext</code> for each piece that changed.</p>`),
+      step('f-4-4', 'part', 'Calls usb directly', 'linux', `<p><code>us_wstart</code>: the one call from brick to brick.</p>`),
+      step('f-4-5', 'part', 'Writes in the background', 'usb', `<p>The stick takes the piece; the loop goes on.</p>`),
+      step('f-4-6', 'part', 'SAVED: next piece', 'usb', `<p>linux's <code>lx_saved</code> starts the next piece, until all are written.</p>`),
+    ]},
+    { id: 'f-5', title: 'A brick crashes', sub: 'make test checks this', steps: [
+      step('f-5-1', 'part', 'Brick breaks the CPU', 'crash', `<p>The crash brick faults on purpose.</p>`),
+      step('f-5-2', 'ai', 'Fault reaches the base', null, `<p>A brick may catch its own faults (<code>catchers</code>); this one does not.</p>`),
+      step('f-5-3', 'ai', 'Brick unplugged', null, `<p>It hears no more messages.</p>`),
+      step('f-5-4', 'ai', 'FAULT to the others', null, `<p>n = CPU fault, a = which brick, b = the address.</p>`),
+      step('f-5-5', 'part', 'Shell prints it', 'shell', `<p>The loop goes on with the bricks that are left.</p>`),
+    ]},
+    { id: 'f-6', title: 'A busy program', sub: 'the 10 ms turn', steps: [
+      step('f-6-1', 'web', 'Runs on RESUME', null, `<p>The program computes and does not wait.</p>`),
+      step('f-6-2', 'ops', 'Timer interrupt', null, `<p>Every 10 ms.</p>`),
+      step('f-6-3', 'ai', 'tick_hook', null, `<p>The base calls the hook the linux brick set: <code>lx_preempt</code>.</p>`),
+      step('f-6-4', 'part', 'Program waits its turn', 'linux', `<p>Its place is saved; it runs again on a later <code>RESUME</code>, after the messages queued meanwhile.</p>`),
+      step('f-6-5', 'part', 'Keys still heard', 'keyboard', `<p>The queued key messages go first, so a busy program cannot freeze the keyboard.</p>`),
+    ]},
+  ]
+};
+
+const TRAPS = {
+  flows: [
+    { id: 't-1', title: 'Drivers inside linux', sub: 'disk, sound, network, card0', steps: [
+      step('t-1-1', 'check', 'Four drivers in the brick', null, `<p>Disk, sound, network card and the screen copy: about 900 lines, plus 1,170 of TCP/IP.</p>`),
+      step('t-1-2', 'fix', 'Only programs used them', null, `<p>Each was added when a program first needed it.</p>`),
+      step('t-1-3', 'verify', 'Move them out', null, `<p>See the proposed bricks tab.</p>`),
+    ]},
+    { id: 't-2', title: 'The stick', sub: 'one brick calls another', steps: [
+      step('t-2-1', 'check', 'linux calls us_rw', null, `<p>And <code>us_sblk</code> and <code>us_wstart</code>, in the usb brick.</p>`),
+      step('t-2-2', 'fix', 'Messages carry 24 bytes', null, `<p>A 2 MiB piece cannot ride in a message.</p>`),
+      step('t-2-3', 'verify', 'Lend buffers by message', null, `<p>The bus rule on the proposed bricks tab.</p>`),
+    ]},
+    { id: 't-3', title: 'The base\'s insides', sub: 'used by linux', steps: [
+      step('t-3-1', 'check', 'Hooks and page tables', null, `<p><code>pf_hook</code>, <code>tick_hook</code>, <code>catchers</code>, <code>pml4</code>, <code>pdpt_low</code>, <code>pdpt_high</code>.</p>`),
+      step('t-3-2', 'fix', 'Running programs needs them', null, `<p>Page faults give memory; the timer ends a turn.</p>`),
+      step('t-3-3', 'verify', 'Leave as is', null, `<p>Only one brick runs programs. Name the hooks in README as base services.</p>`),
+    ]},
+    { id: 't-4', title: 'No walls', sub: 'programs in ring 0', steps: [
+      step('t-4-1', 'check', 'Programs reach the base', null, `<p>They run in the CPU's most trusted mode, as the base does.</p>`),
+      step('t-4-2', 'fix', 'Walls never built', null, `<p>A program that faults in its own memory is ended; one that writes over the base is not stopped.</p>`),
+      step('t-4-3', 'verify', 'Run trusted programs', null, `<p>A user mode would be a project of its own.</p>`),
+    ]},
+    { id: 't-5', title: 'Saving spins the CPU', sub: 'virtio disk only', steps: [
+      step('t-5-1', 'check', 'lx_drw waits in a loop', null, `<p>Each write to <code>disk.img</code> spins on <code>pause</code> until the disk is done. The loop hears nothing meanwhile.</p>`),
+      step('t-5-2', 'fix', 'No disk IRQ used', null, `<p>The stick path already writes in the background.</p>`),
+      step('t-5-3', 'verify', 'disk brick, answered by IRQ', null, `<p>The first proposed brick fixes it.</p>`),
+    ]},
+  ]
+};
+
+const VIEWS = { system: SYSTEM, linux: LINUX, lego: LEGO, flows: FLOWS, traps: TRAPS };
+const PART_NODE = { 'The base': 'base', linux: 'linux', keyboard: 'devices', screen: 'devices', usb: 'devices',
+                    shell: 'shell', crash: 'devices' };
+const LEGENDS = {
+  system: [['l-person', 'You'], ['l-web', 'Programs'], ['l-part', 'Brick'], ['l-shared', 'Storage'],
+           ['l-ext', 'Hardware'], ['l-ai', 'Bends the Lego rule']],
+  linux: [['l-web', 'Programs'], ['l-part', 'Part of the brick'], ['l-ops', 'Driver inside the brick']],
+  lego: [['l-web', 'Programs'], ['l-part', 'Brick that exists'], ['l-legacy', 'Proposed brick']],
+  flows: [['l-person', 'You'], ['l-web', 'A program'], ['l-part', 'A brick'], ['l-ai', 'The base'], ['l-ops', 'Timer or firmware']],
+  traps: [['l-check', 'What you see'], ['l-fix', 'Why'], ['l-verify', 'What to do']],
+};
+const ACTOR_LABEL = { creator: 'You', student: 'You', web: 'Program', part: 'Brick', ai: 'The base',
+                      ops: 'Timer or firmware', check: 'What you see', fix: 'Why', verify: 'What to do' };
+
+// =====================================================================
+// Layout for workflow views: one row per flow, steps left to right.
+// =====================================================================
+function layoutFlows(view) {
+  const STEP_W = 172, STEP_H = 74, GAP = 26, X0 = 320, ROW = 150;
+  const nodes = [], edges = [], flows = [];
+  view.flows.forEach((flow, fi) => {
+    const y = 50 + fi * ROW;
+    flows.push({ ...flow, y });
+    flow.steps.forEach((s, i) => {
+      nodes.push({ id: s.id, kind: 'step', actor: s.actor, x: X0 + i * (STEP_W + GAP), y, w: STEP_W, h: STEP_H,
+        title: s.title, kicker: (i + 1) + ' · ' + ACTOR_LABEL[s.actor], sub: s.part ? s.part : '', body: s.body, part: s.part, flow: flow.title });
+      if (i > 0) edges.push([flow.steps[i - 1].id, s.id, '', 'flow']);
+    });
+  });
+  return { nodes, edges, flows };
+}
+
+// =====================================================================
+// Rendering
+// =====================================================================
+const svg = document.getElementById('canvas');
+const world = document.getElementById('world');
+const NS = 'http://www.w3.org/2000/svg';
+let current = 'system', model = null, selected = null;
+let view = { x: 0, y: 0, k: 1 };
+
+function el(name, attrs = {}, text) {
+  const e = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+}
+function center(n) { return { cx: n.x + n.w / 2, cy: n.y + n.h / 2 }; }
+function anchor(from, to, side) {
+  // leave from the side facing the target, unless the edge says which side
+  const a = center(from), b = center(to);
+  if (side === 'top') return { x: a.cx, y: from.y };
+  if (side === 'bottom') return { x: a.cx, y: from.y + from.h };
+  if (side === 'left') return { x: from.x, y: a.cy };
+  if (side === 'right') return { x: from.x + from.w, y: a.cy };
+  const dx = b.cx - a.cx, dy = b.cy - a.cy;
+  if (Math.abs(dy) * from.w > Math.abs(dx) * from.h) return { x: a.cx, y: dy > 0 ? from.y + from.h : from.y };
+  return { x: dx > 0 ? from.x + from.w : from.x, y: a.cy };
+}
+function edgePath(from, to, sameRow, opts = {}) {
+  const p = anchor(from, to, opts.from), q = anchor(to, from, opts.to);
+  if (sameRow) {
+    // arc around the row so it does not cross the boxes between
+    const above = opts.arc === 'above';
+    const depth = above ? 40 : 30 + Math.min(90, Math.abs(q.x - p.x) / 8);
+    const y = above ? from.y : from.y + from.h, cy = above ? y - depth : y + depth;
+    return { d: `M${p.x},${y} C${p.x},${cy} ${q.x},${cy} ${q.x},${y}`, mx: (p.x + q.x) / 2, my: above ? y - depth * 0.75 - 6 : y + depth * 0.75 };
+  }
+  const my = (p.y + q.y) / 2, t = opts.at ?? 0.5, u = 1 - t;
+  // label sits at t along the curve: past the middle when the edge fans out from its source
+  const lx = p.x * u * u * u + 3 * p.x * u * u * t + 3 * q.x * u * t * t + q.x * t * t * t;
+  const ly = p.y * u * u * u + 3 * my * u * u * t + 3 * my * u * t * t + q.y * t * t * t;
+  if (Math.abs(p.x - q.x) < 2 || Math.abs(p.y - q.y) < 2) return { d: `M${p.x},${p.y} L${q.x},${q.y}`, mx: lx, my: ly };
+  return { d: `M${p.x},${p.y} C${p.x},${my} ${q.x},${my} ${q.x},${q.y}`, mx: lx, my: ly };
+}
+
+function render(name) {
+  current = name;
+  const src = VIEWS[name];
+  model = src.nodes ? { nodes: src.nodes, edges: src.edges, flows: [] } : layoutFlows(src);
+  model.byId = Object.fromEntries(model.nodes.map(n => [n.id, n]));
+  world.innerHTML = '';
+
+  // flow titles and bands
+  model.flows.forEach((f, i) => {
+    const maxX = Math.max(...model.nodes.filter(n => n.flow === f.title).map(n => n.x + n.w));
+    world.appendChild(el('rect', { class: 'lane-band' + (i % 2 ? ' alt' : ''), x: 0, y: f.y - 28, width: maxX + 40, height: 130 }));
+    world.appendChild(el('text', { class: 'flow-title', x: 24, y: f.y + 22 }, f.title));
+    world.appendChild(el('text', { class: 'flow-sub', x: 24, y: f.y + 42 }, f.sub));
+  });
+
+  // edges
+  const gEdges = el('g', { id: 'edges' });
+  model.edges.forEach(([a, b, label, kind = 'call', opts = {}]) => {
+    const from = model.byId[a], to = model.byId[b];
+    if (!from || !to) return;
+    const sameRow = name === 'system' && from.y === to.y;
+    const { d, mx, my } = edgePath(from, to, sameRow, opts);
+    const g = el('g', { class: 'edge kind-' + kind, 'data-from': a, 'data-to': b });
+    const path = el('path', { d, 'marker-end': `url(#arrow${kind === 'call' ? '' : '-' + kind})` });
+    g.appendChild(path);
+    if (label) {
+      g.appendChild(el('text', { class: 'bg', x: mx, y: my, 'text-anchor': 'middle' }, label));
+    }
+    gEdges.appendChild(g);
+  });
+  world.appendChild(gEdges);
+
+  // nodes
+  model.nodes.forEach(n => {
+    const g = el('g', { class: `node kind-${n.kind}` + (n.actor ? ' actor-' + n.actor : ''), 'data-id': n.id, tabindex: 0, role: 'button', 'aria-label': n.title });
+    g.appendChild(el('rect', { class: 'box', x: n.x, y: n.y, width: n.w, height: n.h }));
+    if (n.kind === 'part' || n.kind === 'step') g.appendChild(el('rect', { class: 'rail', x: n.x, y: n.y, width: 4, height: n.h }));
+    let ty = n.y + (n.kicker ? 30 : 26);
+    if (n.kicker) g.appendChild(el('text', { class: 'kicker', x: n.x + 12, y: n.y + 15 }, n.kicker));
+    g.appendChild(el('text', { class: 'title', x: n.x + 12, y: ty }, n.title));
+    if (n.sub) g.appendChild(el('text', { class: 'sub', x: n.x + 12, y: ty + 17 }, n.sub));
+    g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(n.id); } });
+    g.addEventListener('dblclick', e => { e.stopPropagation(); zoomTo(n); });
+    g.addEventListener('mouseenter', () => highlight(n.id));
+    g.addEventListener('mouseleave', () => highlight(selected));
+    world.appendChild(g);
+  });
+
+  world.querySelectorAll('g.node').forEach(g => {
+    const box = g.querySelector('rect.box'); if (!box) return;
+    const max = +box.getAttribute('width') - 24;
+    g.querySelectorAll('text.title, text.sub, text.kicker').forEach(t => fitText(t, max));
+  });
+  document.getElementById('legend').innerHTML = LEGENDS[name].map(([c, t]) => `<span class="${c}">${t}</span>`).join('');
+  document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === name)));
+  selected = null; closeDrawer();
+  fit();
+}
+
+function fitText(t, max) {
+  if (!t || !t.textContent) return;
+  let size = parseFloat(getComputedStyle(t).fontSize) || 13;
+  while (t.getComputedTextLength() > max && size > 9) { size -= 0.5; t.style.fontSize = size + 'px'; }
+  if (t.getComputedTextLength() > max) {
+    const full = t.textContent;
+    for (let i = full.length - 1; i > 3; i--) {
+      t.textContent = full.slice(0, i) + '\u2026';
+      if (t.getComputedTextLength() <= max) break;
+    }
+    t.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'title')).textContent = full;
+  }
+}
+
+function highlight(id) {
+  const edges = world.querySelectorAll('.edge'), nodes = world.querySelectorAll('.node');
+  if (!id) { edges.forEach(e => e.classList.remove('dim', 'lit')); nodes.forEach(n => n.classList.remove('dim')); return; }
+  const near = new Set([id]);
+  edges.forEach(e => {
+    const hit = e.dataset.from === id || e.dataset.to === id;
+    e.classList.toggle('lit', hit); e.classList.toggle('dim', !hit);
+    if (hit) { near.add(e.dataset.from); near.add(e.dataset.to); }
+  });
+  nodes.forEach(n => n.classList.toggle('dim', !near.has(n.dataset.id)));
+}
+
+function select(id) {
+  selected = id;
+  world.querySelectorAll('.node').forEach(n => n.classList.toggle('selected', n.dataset.id === id));
+  highlight(id);
+  const n = model.byId[id];
+  const out = model.edges.filter(e => e[0] === id && model.byId[e[1]]);
+  const inn = model.edges.filter(e => e[1] === id && model.byId[e[0]]);
+  const kindLabel = n.kind === 'step' ? ACTOR_LABEL[n.actor] : { person: 'Person', web: 'Programs', gateway: 'The base', part: 'Brick', shared: 'Storage', external: 'Hardware', legacy: 'Proposed', ops: 'Driver' }[n.kind];
+  const pillClass = n.kind === 'step' ? (n.actor === 'creator' || n.actor === 'student' ? 'person' : n.actor) : (n.kind === 'external' ? 'ai' : n.kind);
+  let html = `<div class="kicker">${n.flow ? n.flow : current === 'system' ? 'System map' : ''}</div><h2>${n.title}</h2>`;
+  html += `<p><span class="pill ${pillClass}">${kindLabel}</span>${typeof n.part === 'string' ? `<button class="chip" data-jump="system" data-id="${(typeof PART_NODE === 'object' && PART_NODE[n.part]) || 'p-' + n.part.toLowerCase()}"><span class="arrow">↗</span>${n.part}</button>` : ''}</p>`;
+  html += n.body || '';
+  if (n.endpoints) html += `<h3>Endpoints</h3><ul class="endpoints">${n.endpoints.map(e => `<li>${e}</li>`).join('')}</ul>`;
+  if (out.length || inn.length) {
+    html += `<h3>Connections</h3><div class="chips">`;
+    out.forEach(e => html += `<button class="chip" data-id="${e[1]}"><span class="arrow">→</span>${model.byId[e[1]].title}${e[2] ? ': ' + e[2] : ''}</button>`);
+    inn.forEach(e => html += `<button class="chip" data-id="${e[0]}"><span class="arrow">←</span>${model.byId[e[0]].title}${e[2] ? ': ' + e[2] : ''}</button>`);
+    html += `</div>`;
+  }
+  if (n.link) html += `<h3>See also</h3><button class="chip" data-jump="${n.link.view}" data-id="${n.link.id}"><span class="arrow">↗</span>${(document.querySelector('#tabs button[data-view="' + n.link.view + '"]') || {}).textContent || n.link.view}</button>`;
+  const body = document.getElementById('drawerBody');
+  body.innerHTML = html;
+  body.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
+    if (c.dataset.jump && c.dataset.jump !== current) { render(c.dataset.jump); }
+    select(c.dataset.id); zoomTo(model.byId[c.dataset.id]);
+  }));
+  document.getElementById('drawer').classList.add('open');
+}
+function closeDrawer() { document.getElementById('drawer').classList.remove('open'); selected = null; world.querySelectorAll('.node.selected').forEach(n => n.classList.remove('selected')); highlight(null); }
+
+// =====================================================================
+// Pan and zoom
+// =====================================================================
+function apply() {
+  world.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
+  document.getElementById('zlvl').textContent = Math.round(view.k * 100) + '%';
+}
+function bounds() {
+  const xs = model.nodes.map(n => n.x), ys = model.nodes.map(n => n.y);
+  const xe = model.nodes.map(n => n.x + n.w), ye = model.nodes.map(n => n.y + n.h);
+  return { x: Math.min(0, ...xs) - 30, y: Math.min(...ys) - 60, w: Math.max(...xe) - Math.min(0, ...xs) + 60, h: Math.max(...ye) - Math.min(...ys) + 140 };
+}
+function fit() {
+  const b = bounds(), W = svg.clientWidth, H = svg.clientHeight;
+  const k = Math.min(W / b.w, H / b.h, 1.6);
+  view = { k, x: (W - b.w * k) / 2 - b.x * k, y: (H - b.h * k) / 2 - b.y * k };
+  apply();
+}
+function zoomAt(factor, px, py) {
+  const k = Math.max(0.2, Math.min(4, view.k * factor));
+  view.x = px - (px - view.x) * (k / view.k);
+  view.y = py - (py - view.y) * (k / view.k);
+  view.k = k; apply();
+}
+function zoomTo(n) {
+  const W = svg.clientWidth, H = svg.clientHeight, k = Math.max(view.k, 1.1);
+  const c = center(n);
+  view = { k, x: W / 2 - c.cx * k - (document.getElementById('drawer').classList.contains('open') ? 190 : 0), y: H / 2 - c.cy * k };
+  apply();
+}
+svg.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.offsetX, e.offsetY); }, { passive: false });
+let drag = null;
+// Selection happens on pointerup (a click without a drag), so panning and
+// clicking share one gesture and pointer capture cannot swallow the click.
+svg.addEventListener('pointerdown', e => { if (e.button !== 0) return; drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false, target: e.target.closest('.node') }; svg.setPointerCapture(e.pointerId); });
+svg.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; svg.classList.add('panning'); }
+  view.x = drag.vx + dx; view.y = drag.vy + dy; apply();
+});
+svg.addEventListener('pointerup', e => {
+  if (drag && !drag.moved) { if (drag.target) select(drag.target.dataset.id); else closeDrawer(); }
+  drag = null; svg.classList.remove('panning');
+});
+svg.addEventListener('pointercancel', () => { drag = null; svg.classList.remove('panning'); });
+document.getElementById('zin').addEventListener('click', () => zoomAt(1.25, svg.clientWidth / 2, svg.clientHeight / 2));
+document.getElementById('zout').addEventListener('click', () => zoomAt(0.8, svg.clientWidth / 2, svg.clientHeight / 2));
+document.getElementById('zfit').addEventListener('click', fit);
+document.getElementById('drawerClose').addEventListener('click', closeDrawer);
+const TABS = [...document.querySelectorAll('#tabs button')].map(b => b.dataset.view);
+document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => render(b.dataset.view)));
+window.addEventListener('keydown', e => {
+  if (e.target.matches('input, textarea')) return;
+  if (e.key === 'Escape') closeDrawer();
+  if (e.key === '+' || e.key === '=') zoomAt(1.25, svg.clientWidth / 2, svg.clientHeight / 2);
+  if (e.key === '-') zoomAt(0.8, svg.clientWidth / 2, svg.clientHeight / 2);
+  if (e.key === '0') fit();
+  // Number keys follow the tabs this page actually has. They used to name
+  // views from the first atlas ever built, so any other set threw on 2..5.
+  if (e.key >= '1' && e.key <= '9' && TABS[+e.key - 1]) render(TABS[+e.key - 1]);
+});
+window.addEventListener('resize', fit);
+
+// The system's choice by default. The button stamps data-theme
+// on the root and remembers the choice in this browser only.
+function setTheme(t) {
+  document.documentElement.setAttribute('data-theme', t);
+  document.getElementById('theme').textContent = t === 'dark' ? 'Light' : 'Dark';
+  try { localStorage.setItem('atlas_theme', t); } catch (e) {}
+}
+let savedTheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+try { savedTheme = localStorage.getItem('atlas_theme') || savedTheme; } catch (e) {}
+setTheme(savedTheme);
+document.getElementById('theme').addEventListener('click', () => setTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'));
+render(TABS[0]);   // the first tab, whatever it is called
+
+// Drag the drawer's left edge to widen it; the width is remembered per browser.
+(function () {
+  const d = document.getElementById('drawer');
+  const grip = document.createElement('div');
+  grip.className = 'grip'; grip.title = 'Drag to resize';
+  d.appendChild(grip);
+  const clamp = w => Math.max(320, Math.min(w, window.innerWidth - 80));
+  try {
+    const saved = localStorage.getItem('atlasDrawerWidth');
+    if (saved) d.style.setProperty('--drawer-w', clamp(+saved) + 'px');
+  } catch (e) {}
+  let startX = 0, startW = 0;
+  grip.addEventListener('pointerdown', e => {
+    startX = e.clientX; startW = d.getBoundingClientRect().width;
+    grip.classList.add('dragging'); grip.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  grip.addEventListener('pointermove', e => {
+    if (!grip.classList.contains('dragging')) return;
+    const w = clamp(startW + (startX - e.clientX));
+    d.style.setProperty('--drawer-w', w + 'px');
+  });
+  const stop = () => {
+    if (!grip.classList.contains('dragging')) return;
+    grip.classList.remove('dragging');
+    try { localStorage.setItem('atlasDrawerWidth', d.getBoundingClientRect().width); } catch (e) {}
+  };
+  grip.addEventListener('pointerup', stop);
+  grip.addEventListener('pointercancel', stop);
+})();
+</script>
+</body>
+</html>
