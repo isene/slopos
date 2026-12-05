@@ -36,11 +36,11 @@ build/files: files.list tools/mkfiles
 	tools/mkfiles files.list build/files.asm
 	nasm -f bin build/files.asm -o $@
 
-build/bigmem build/share: build/%: test/%.asm
+build/bigmem build/share build/net: build/%: test/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $@.o -o $@
 
-slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/bare programs/show README.md build/bigmem build/share
+slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/bare programs/show README.md build/bigmem build/share build/net
 	nasm -f bin -dBARE slopos.asm -o $@
 
 bare: ESP = build/bare

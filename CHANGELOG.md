@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.17 (2026-12-05)
+
+- A network. The linux brick drives QEMU's virtio network card and
+  speaks TCP: programs connect, write and read through ordinary sockets
+  (`socket`, `connect`, `poll`, `getpeername`, `SO_ERROR`). Each side
+  tells the other how much room it has, and lost segments go again.
+- `make test` sends 256 KiB through `cat` outside the machine and checks
+  that it comes back in order (`test/net.asm`).
 ## 0.0.16 (2026-12-05)
 
 - A mouse. The keyboard brick reads the PS/2 mouse, with its wheel, and

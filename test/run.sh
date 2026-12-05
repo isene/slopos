@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/files build/bigmem build/share || exit 1
+make -s build/files build/bigmem build/share build/net || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -22,7 +22,7 @@ boot() {
     cp $OVMF/OVMF_VARS_4M.fd "$T/vars.fd"
     mkfifo "$T/s.in" "$T/s.out" "$T/m.in" "$T/m.out"
     # An IDE disk made one boot in three stall in the firmware; virtio does not.
-    qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m "${2:-256}" -net none -display none \
+    qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m "${2:-256}" ${NET:--net none} -display none \
         -drive if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd \
         -drive if=pflash,format=raw,file="$T/vars.fd" \
         -drive if=virtio,format=raw,file=fat:rw:"$T/esp" \
@@ -130,7 +130,8 @@ for _ in $(seq 100); do kill -0 $Q 2>/dev/null || break; sleep 0.1; done
 kill -0 $Q 2>/dev/null && bad "off switches the machine off" || ok "off switches the machine off"
 
 exec 3>&- 4>&-
-boot "$T/bare.efi"
+# A network card whose 10.0.2.100 port 80 is cat, for the TCP test
+NET="-nic user,model=virtio-net-pci,restrict=on,guestfwd=tcp:10.0.2.100:80-cmd:cat" boot "$T/bare.efi"
 has "slop@" && ok "bare, the CHasm shell, starts unchanged" || bad "bare, the CHasm shell, starts unchanged"
 type_line pwd
 seen "/" && ok "bare runs pwd" || bad "bare runs pwd"
@@ -206,6 +207,10 @@ type_line "share"
 has "share: vfork, threads, packets, sysinfo, maps, timers, pwrite, fd passing, memfd and eventfd work" \
     && ok "vfork waits, threads share fds, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket" \
     || bad "vfork waits, threads share fds, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket"
+type_line "net"
+has "net: 256 KiB went to cat and came back in order" \
+    && ok "a TCP connection carries 256 KiB to a program outside and back" \
+    || bad "a TCP connection carries 256 KiB to a program outside and back"
 type_line "cd bin"
 printf 'show ../RE\t\r' >&3
 has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" \
