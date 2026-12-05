@@ -1,4 +1,4 @@
-# tile-strip on SlopOS: built-in segments only
+# tile-strip on SlopOS: built-in segments and asmites from chasm-bits
 height     = 22
 bg         = #000000
 fg         = #cccccc
@@ -7,3 +7,5 @@ segment ws       #cccccc @workspaces  0
 segment wintitle +8 #cccccc @wintitle:25  0
 segment time     +16 #eeeeee @clock          60
 segment moon     #a5a5f3 /bin/bits-moonphase 1900
+segment cpu      #aaaaaa /bin/bits-cpu 4
+segment mem      #aaaaaa /bin/bits-mem 10

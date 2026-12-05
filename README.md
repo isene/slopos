@@ -2,19 +2,19 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.29-blue)
+![Version](https://img.shields.io/badge/version-0.0.30-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
-![Binary](https://img.shields.io/badge/binary-12KB-orange)
+![Binary](https://img.shields.io/badge/binary-20KB-orange)
 ![Design](https://img.shields.io/badge/design-Lego-ff6600)
 ![Stay Amazing](https://img.shields.io/badge/Stay-Amazing-important)
 
 SlopOS is a tiny operating system in x86-64 assembly, built like Lego: a
 base, and bricks that snap onto it. It boots on a UEFI PC, draws text on
 the screen, reads the keyboard and the serial port, and runs a small shell.
-The whole thing is one 12 KB file. Add the linux brick and it runs CHasm
+The whole thing is one 20 KB file. Add the linux brick and it runs CHasm
 programs from the same files Linux runs, unchanged: bare, the CHasm shell,
 the whole CHasm desktop, with frame (the display server), tile (the
 window manager) and glass (the terminal), and Fe2O3 programs written in
@@ -53,6 +53,9 @@ The whole design fits in six lines:
    takes it out, reports it, and the rest runs on.
 
 Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
+
+[ATLAS.md](ATLAS.md) maps the whole system: its parts, a key press step by
+step, how it compares with Linux and BSD, and where each file lives.
 
 ## The bricks
 
@@ -185,6 +188,9 @@ The brick plays the parts of Linux they use:
 - terminals (`/dev/ptmx`), so glass can run bare, and line mode, where
   a typed line waits for Enter and Backspace takes back a byte;
 - pipes, `poll`, the clock, and word when a child program ends;
+- `/proc/stat`, `/proc/meminfo`, `/proc/loadavg` and `/proc/uptime`,
+  written afresh at each read, for the status bar's CPU and memory
+  segments (`bits-cpu` and `bits-mem` from chasm-bits);
 - shared memory (`memfd_create`), counts to wait on (`eventfd`), timers
   (`timerfd`), sockets that keep each message apart, and open files sent
   through a socket, which WebKit's helper programs use;

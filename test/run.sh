@@ -230,6 +230,13 @@ printf q >&3
 type_line "dash -c 'echo dash says \$((6*7))'"
 has "dash says 42" && ok "dash, a Debian program, runs through ld.so and libc" \
     || bad "dash, a Debian program, runs through ld.so and libc"
+type_line "dash -c 'for f in stat uptime loadavg meminfo; do read l < /proc/\$f; echo \"P \$l\"; done'"
+seen_re "P cpu  [0-9]+ 0 [0-9]+ [1-9][0-9]* 0 0 0 0 0 0" \
+    && seen_re "P [1-9][0-9]*\.[0-9]{2} [1-9][0-9]*\.[0-9]{2}" \
+    && seen_re "P [0-9]+\.[0-9]{2} [0-9]+\.[0-9]{2} [0-9]+\.[0-9]{2} [1-9][0-9]*/[1-9][0-9]* [1-9][0-9]*" \
+    && seen_re "P MemTotal: [1-9][0-9]* kB" \
+    && ok "SlopOS writes /proc/stat, uptime, loadavg and meminfo" \
+    || bad "SlopOS writes /proc/stat, uptime, loadavg and meminfo"
 type_line "bigmem"
 has "bigmem: 8 GiB set aside, 2 GiB used and given back" \
     && ok "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused" \
@@ -373,6 +380,9 @@ clock=$(ink "$T/f.ppm" eeeeee 22)
 moon=$(ink "$T/f.ppm" a5a5f3 22)
 [ "$moon" -gt 20 ] && ok "the status bar shows the moon ($moon pixels)" \
     || bad "the status bar shows the moon ($moon pixels)"
+cpumem=$(ink "$T/f.ppm" aaaaaa 22)
+[ "$cpumem" -gt 60 ] && ok "the status bar shows CPU and memory ($cpumem pixels)" \
+    || bad "the status bar shows CPU and memory ($cpumem pixels)"
 red=$(ink "$T/f.ppm" ff0000 130)      # below a tip, if bare shows one
 [ "$red" -gt 100 ] && ok "glass shows bare's red prompt ($red red pixels)" \
     || bad "glass shows bare's red prompt ($red red pixels)"

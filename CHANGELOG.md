@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.30 (2026-12-06)
+
+- `/proc/stat`, `/proc/meminfo`, `/proc/loadavg` and `/proc/uptime`. The
+  linux brick writes each one afresh at every read. At each timer tick
+  the base notes whether the CPU was asleep, in a program or in a brick;
+  `/proc/stat` and `/proc/uptime` report those counts.
+- The load averages are worked out every 5 s, as Linux does.
+- The desktop's status bar shows CPU use and load (`bits-cpu`) and memory
+  use (`bits-mem`), from chasm-bits. With no `/run` folder, `bits-cpu`
+  keeps no sample between runs, so it measures over 0.2 s each time.
+- `ATLAS.md`: a map of SlopOS, its parts, a key press step by step, how
+  it compares with Linux and BSD, and where each file lives.
+- `make test` reads the four files in bare and looks for CPU and memory
+  on the bar.
+
 ## 0.0.29 (2026-12-05)
 
 - Plug in while SlopOS runs. A keyboard, mouse, hub or stick plugged in

@@ -1,0 +1,218 @@
+# SlopOS Atlas
+
+A map of SlopOS: its parts, how a key press travels through them, how it
+compares with Linux and BSD, and where each file lives. It is kept up to
+date with each release (this is 0.0.30).
+
+## The picture
+
+```
+                UEFI firmware
+                     │  loads slopos.efi, hands over the screen and the memory map
+                     ▼
+ ┌────────────────────────── the base: slopos.asm ──────────────────────────┐
+ │ boot · page tables · interrupt entry · a queue of 32-byte messages · loop │
+ └───────────────────────────────────────────────────────────────────────────┘
+        │ each message goes to every brick, in the order bricks.inc lists them
+        ▼
+  serial   screen   keyboard   usb ─┬─ shell          (make)
+                                    └─ timer, linux  (make bare, make desk)
+                                                │ answers system calls
+                                                ▼
+                         Linux programs, unchanged: bare, show, scribe, frame,
+                         tile, glass, dash, zenity, WebKit, gaze ...
+```
+
+## The Lego part
+
+### The base
+
+`slopos.asm` (674 lines) does five jobs and nothing else:
+
+1. Boots as a UEFI program, takes the screen and the memory map, and leaves UEFI.
+2. Builds its own page tables and moves itself to `0xFFFFFFFF80000000`.
+3. Turns every hardware interrupt into an `IRQ` message.
+4. Runs the loop: take the oldest message, hand it to each brick in turn, halt
+   the CPU when the queue is empty.
+5. Unplugs a brick that crashes the CPU, and tells the others with `FAULT`.
+
+It also offers bricks a few helpers: `send`, `print`, `irq_on` and `power`.
+
+### The bricks
+
+A brick is one file in `bricks/` and one line in `bricks.inc`. It hears every
+message and acts on the types it knows (`types.inc` lists them; README has
+the table).
+
+| Brick | Lines | What it owns |
+|-------|------:|--------------|
+| serial | 72 | the first serial port: `TEXT` out, `KEY` in |
+| screen | 615 | the screen UEFI handed over: draws `TEXT` in the 8x13 font |
+| keyboard | 187 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
+| usb | 1,681 | the xHCI USB chip: keyboards, mice, hubs, one stick |
+| timer | 26 | the PIT chip: a `TICK` 100 times a second |
+| shell | 261 | a tiny shell: `help bricks mem echo clear reboot off` |
+| linux | 9,131 | Linux programs, and the drivers they need (below) |
+| crash | 8 | breaks on purpose, so `make test` can watch the base unplug it |
+
+The base and the bricks come to 12,655 lines of assembly. The linux brick is
+72% of them.
+
+### A key press, step by step
+
+In `make bare`, where bare draws straight on the screen:
+
+1. The PS/2 chip raises interrupt line 1. The base posts `IRQ` with n = 1.
+2. The keyboard brick reads the scan code and sends `SCAN` and `KEY`.
+3. The linux brick puts the key in the console's buffer, wakes bare, and
+   sends itself `RESUME`.
+4. On `RESUME`, the linux brick runs bare until bare waits again.
+5. bare writes its answer. Each write becomes `TEXT` messages, which the
+   serial and screen bricks print.
+
+In `make desk` the same key takes a longer road, all inside the linux brick:
+`SCAN` becomes an input event on `/dev/input/event0`, frame reads it and sends
+an X11 key event to glass over a Unix socket, glass writes it into a terminal
+(`/dev/ptmx`), and bare reads it there.
+
+bare's answer goes back the same way. frame shows the new picture through
+`/dev/dri/card0`, and the linux brick copies it to the real screen.
+
+### Running is a message too
+
+There is no scheduler of its own. A program runs while the linux brick
+handles a `RESUME` message, until it waits for something (a key, a byte from
+another program, a child, some time). A program that runs through a whole
+10 ms tick is stopped and waits its turn. So programs and bricks share one
+loop, and a busy program cannot keep the keyboard brick from hearing keys.
+
+## Inside the linux brick
+
+| Part | What it does | Starts at line |
+|------|--------------|---------------:|
+| Start | finds memory, sets up the system call entry, starts the first program | 401 |
+| Running programs | `RESUME`, switching between programs, the 10 ms turn | 691 |
+| System calls | the table: 130 Linux calls, by Linux's own numbers | 915 |
+| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1097 |
+| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1520 |
+| Time | the clocks, `nanosleep` | 2642 |
+| Open files | the table of open files each program has | 2729 |
+| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 2986 |
+| Reading and writing | `read` and `write` for each kind of file | 3683 |
+| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4024 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 4647 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 5037 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 5374 |
+| The disk | saves the files programs make, to `disk.img` or the stick | 5851 |
+| Sound | an AC97 card behind `/dev/dsp` | 6264 |
+| The network | QEMU's virtio card, IPv4, TCP and UDP | 6474 |
+| Waiting on many files | `poll` and `epoll` | 7926 |
+| Device settings | `ioctl` for terminals, the screen and input | 8247 |
+| `/dev/dri/card0` | one screen, one mode, pictures copied to the real screen | 8484 |
+
+## Memory
+
+| Addresses | What is there |
+|-----------|---------------|
+| `0x400000` to 64 GiB | the running program's own memory, with its own page tables |
+| `0xFFFF800000000000` up | all of the machine's memory, seen as one block, for the base and bricks |
+| `0xFFFFFFFF80000000` up | the base and the bricks, at fixed addresses |
+| the top GiB | files programs make, 2 MiB at a time |
+
+Every buffer in the base and the bricks has a fixed size. Only the linux
+brick hands out memory, and only to programs: 2 MiB the first time a program
+touches a part of its room.
+
+## Where the Lego rules bend
+
+The README says no brick knows another exists, and that bricks never share
+memory. Four places bend that:
+
+- **Drivers inside the linux brick.** The disk, network card, sound card and
+  screen device live in the linux brick, since only Linux programs use them.
+- **The stick.** The linux brick calls the usb brick's `us_rw`, `us_sblk` and
+  `us_wstart` to read and write the stick; the usb brick answers with `SAVED`.
+- **The base's insides.** The linux brick hooks the timer (`tick_hook`) and
+  page faults (`pf_hook`), and edits the base's page tables.
+- **No walls around programs.** Programs run in the CPU's most trusted mode,
+  as the base does, with the base in reach. A program that faults in its own
+  memory is ended; one that writes over the base is not stopped.
+
+## How Linux-like, how BSD-like
+
+To a program, SlopOS looks like Linux. Inside, it is neither Linux nor BSD.
+
+| | Linux | FreeBSD | SlopOS |
+|---|---|---|---|
+| Shape | one big kernel, with loadable modules | one big kernel, with modules | a small base and bricks that talk by messages |
+| Walls | programs in user mode, kernel apart | the same | none: programs, bricks and base share the most trusted mode |
+| System calls | over 400 of its own | its own, plus Linux's through its Linux layer | 130 of Linux's, same numbers |
+| Programs it runs | Linux programs | FreeBSD programs, and Linux ones | Linux programs, unchanged |
+| Files | many file systems under one tree | the same | one list of paths: built-in, from the boot disk, and made by programs |
+| `/dev`, `/proc` | real, from the kernel | `/dev` real, `/proc` optional | a few entries, made up by the linux brick |
+| CPUs | many, with a full scheduler | many | one; running a program is a message |
+| Source | the kernel only; a distro adds the programs | kernel and programs in one tree | one repo makes the whole system |
+
+Its closest relatives are other systems that answer Linux's system calls
+without being Linux: FreeBSD's Linux layer, Windows' first WSL, and Google's
+gVisor. The message bus is closer to small kernels such as Minix or QNX,
+where parts talk by messages, though those keep each part behind a wall.
+
+It shares one thing with BSD: one repo makes the whole system.
+
+## The folders
+
+### The repo
+
+```
+slopos/
+├── slopos.asm     the base
+├── bricks.inc     which bricks are in, in the order they hear messages
+├── types.inc      the message types
+├── font.inc       the 8x13 font (tools/font.py writes it)
+├── bricks/        one file per brick
+├── programs/      Linux programs built into the image, and the desktop's settings
+├── files.list     Debian programs to bring along as \files (dash, zenity ...)
+├── web.list       what `make web` adds (WebKit, Mesa)
+├── tools/         mkfiles (builds \files), mkstick (a bootable USB stick), font.py
+├── test/          run.sh (`make test`) and small test programs
+├── img/           the logo and screenshots
+├── build/         made by make, not in git
+└── disk.img       where QEMU keeps the files programs make, not in git
+```
+
+### The tree programs see
+
+The paths follow Linux and Debian, so programs find what they expect.
+
+```
+/bin          bare (also /bin/sh), show, scribe, pointer, the configurators;
+              on the desktop also frame, tile, tile-strip, glass, tock, astro, bits-*
+/dev          null, urandom, random, tty, ptmx, pts/N, dsp, dri/card0, input/event0
+/proc         self/maps, meminfo, stat, loadavg, uptime
+/etc          hosts, nsswitch.conf, resolv.conf (and fonts/fonts.conf from \files)
+/home/slop    the user's home, with the desktop's rc files
+/tmp          emptied at each start
+/usr/share/fonts/truetype/dejavu   the desktop's font
+/README.md    this project's README
+```
+
+Files come from three places, searched in this order:
+
+1. **Built in.** Part of the image: the programs in `programs/`, the folders
+   and `/dev` and `/proc` entries.
+2. **From the boot disk.** `\files`, which UEFI reads at boot: dash, zenity,
+   WebKit and the shared libraries they need, at the same paths as on Debian.
+3. **Made by programs.** Kept in memory and saved to `disk.img` (or the
+   stick's second partition) about a second after a change.
+
+## Four images from one source
+
+| Make | NASM flag | Bricks | Size |
+|------|-----------|--------|-----:|
+| `make` | none | serial, screen, keyboard, usb, shell | 20 KB |
+| `make test` | `-dTEST` | the same, plus crash | |
+| `make bare` | `-dBARE` | serial, screen, keyboard, usb, timer, linux; bare and the Fe2O3 programs | 15 MB |
+| `make desk` | `-dDESK` | the same, plus the desktop's programs, settings and font | 30 MB |
+
+`make web` boots the desk image with a bigger `\files` that adds WebKit.

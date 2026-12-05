@@ -6,8 +6,8 @@
 ; tables. A 2 MiB piece of memory comes the first time the program touches that part,
 ; so a program may set aside far more room than it uses. A program runs until it waits (for a
 ; key, a byte from another program, a child, some time); then the next one runs. Its
-; system calls land here, on its own stack. The files are built in and can only be
-; read; writes to a file go nowhere. Programs talk through pipes, sockets and
+; system calls land here, on its own stack. Files are built in, come from the boot
+; disk, or are made by programs and saved to a disk. Programs talk through pipes, sockets and
 ; terminals made here, and frame draws through a screen device that copies each
 ; finished picture to the real screen.
 LX_VIRT  equ 0x400000           ; where a program starts
@@ -96,7 +96,8 @@ FT_RAND  equ 16                 ; /dev/urandom and /dev/random
 FT_TIMER equ 17                 ; timerfd: F_POS when it fires next (ms, 0 for not set),
                                 ; F_B how often after that, F_A its clock
 FT_DSP   equ 18                 ; /dev/dsp: the sound card
-FT_LAST  equ 18
+FT_PROC  equ 19                 ; a /proc file, written at each read (F_A: which one)
+FT_LAST  equ 19
 SD_BUFS  equ 32                 ; the sound card plays a ring of 32 buffers,
 SD_BUF   equ 4096               ; each 1024 stereo 16-bit samples: 21 ms at 48 kHz
 
@@ -243,7 +244,11 @@ lx_tick:                        ; wake the programs whose time has come
         mov byte [lx_sdwait], 0
         call lx_wake
 .p3:    mov rax, [lx_now]
-.p2:    lea rcx, [lx_procs]
+.p2:    cmp rax, [lx_lnext]     ; and every 5 s, the load averages
+        jb .p4
+        call lx_lavg
+        mov rax, [lx_now]
+.p4:    lea rcx, [lx_procs]
 .p:     cmp dword [rcx + P_STATE], SLEEP
         jne .n
         mov rdx, [rcx + P_WAKE]
@@ -1770,18 +1775,22 @@ lx_sysinfo:                     ; sysinfo(info): time since boot, memory in byte
         mov rax, [lx_total]
         shl rax, 21
         mov [r8 + 32], rax      ; totalram
-        xor eax, eax
-        xor ecx, ecx
-.f:     popcnt rdx, [lx_free + rcx * 8]
-        add rax, rdx
-        inc ecx
-        cmp ecx, 32768 / 64
-        jb .f
+        call lx_freepcs
         shl rax, 21
         mov [r8 + 40], rax      ; freeram: the pieces not handed out
         mov dword [r8 + 104], 1 ; mem_unit
         xor eax, eax
         ret
+lx_freepcs:                     ; eax = the 2 MiB pieces not handed out
+        xor eax, eax
+        xor ecx, ecx
+.f:     popcnt rdx, [lx_free + rcx * 8]
+        add eax, edx
+        inc ecx
+        cmp ecx, 32768 / 64
+        jb .f
+        ret
+
 lx_uts: db "Linux", 0, "host", 0, "6.1.0", 0, "#1 SlopOS", 0, "x86_64", 0, "(none)", 0
 
 lx_randread:                    ; read /dev/urandom: the same bytes as getrandom
@@ -3134,7 +3143,17 @@ lx_open:                        ; open(path, flags)
         jne .mk2
         cmp dword [lx_sdbm], 0
         je lx_enodev            ; no sound card
-.mk2:   call lx_fnew
+.mk2:   cmp al, FT_PROC
+        je .proc
+        call lx_fnew
+        jmp lx_install
+.proc:  mov ecx, eax            ; FT_PROC + 256 * which /proc file
+        shr ecx, 8
+        mov eax, FT_PROC
+        call lx_fnew
+        test rax, rax
+        jz lx_enfile
+        mov [rax + F_A], rcx
         jmp lx_install
 
 lx_creat:                       ; creat(path, mode)
@@ -3673,7 +3692,7 @@ lx_read:                        ; read(fd, buf, n)
         jmp [rdi + rcx * 8]
 lx_rtab: dq lx_ebadf, lx_ttyread, lx_fread, lx_piperead, lx_ebadf, lx_sockread
         dq lx_einval, lx_ptmread, lx_ptsread, lx_zero, lx_kbdread, lx_zero, lx_sigread, lx_einval
-        dq lx_evread, lx_einval, lx_randread, lx_timread, lx_einval
+        dq lx_evread, lx_einval, lx_randread, lx_timread, lx_einval, lx_procread
 
 lx_write:                       ; write(fd, buf, n)
         xor r8d, r8d
@@ -3685,7 +3704,7 @@ lx_write:                       ; write(fd, buf, n)
         jmp [rdi + rcx * 8]
 lx_wtab: dq lx_ebadf, lx_ttywrite, lx_fwrite, lx_ebadf, lx_pipewrite, lx_sockwrite
         dq lx_einval, lx_ptywrite, lx_ptywrite, lx_einval, lx_count, lx_count, lx_einval, lx_einval
-        dq lx_evwrite, lx_einval, lx_count, lx_einval, lx_dspwrite
+        dq lx_evwrite, lx_einval, lx_count, lx_einval, lx_dspwrite, lx_einval
 lx_count:
         mov rax, rdx
         ret
@@ -4309,6 +4328,199 @@ lx_fread:                       ; a built-in file: rax = it, rsi = buf, rdx = n
         ret
 .dir:   mov rax, -21            ; EISDIR
         ret
+
+; /proc/meminfo, stat, loadavg and uptime: written afresh at each read, then read
+; like a file. What the cpu and mem segments of the desktop's bar read.
+lx_procread:
+        push rbx
+        push r12
+        push r13
+        mov rbx, rax
+        mov r12, rsi
+        mov r13, rdx
+        lea rdi, [lx_ptxt]
+        mov eax, [rbx + F_A]
+        lea rcx, [lx_proctab]
+        call [rcx + rax * 8]    ; rdi = the end of the text
+        lea rsi, [lx_ptxt]
+        sub rdi, rsi            ; its length
+        mov rax, [rbx + F_POS]
+        sub rdi, rax            ; what is left to read
+        jg .some
+        xor eax, eax
+        jmp .out
+.some:  add rsi, rax
+        cmp r13, rdi
+        cmova r13, rdi
+        add [rbx + F_POS], r13
+        mov rdi, r12
+        mov rcx, r13
+        mov rax, r13
+        rep movsb
+.out:   pop r13
+        pop r12
+        pop rbx
+        ret
+lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup
+
+lx_pmem:                        ; /proc/meminfo, in kB (a piece is 2048 kB); no swap
+        call lx_freepcs
+        shl eax, 11
+        mov r8d, eax
+        mov eax, [lx_total]
+        shl eax, 11
+        lea rsi, [lx_tmem]
+        call lx_pkb             ; MemTotal
+        mov eax, r8d
+        call lx_pkb             ; MemFree
+        mov eax, r8d
+        call lx_pkb             ; MemAvailable
+        xor eax, eax
+        call lx_pkb             ; SwapTotal
+        xor eax, eax            ; SwapFree
+lx_pkb: push rax                ; the 0-ended name at rsi, then eax kB; rsi = the next name
+        call lx_cat
+        pop rax
+        call lx_dec
+        mov dword [rdi], ` kB\n`
+        add rdi, 4
+        ret
+lx_tmem: db "MemTotal: ", 0, "MemFree: ", 0, "MemAvailable: ", 0, "SwapTotal: ", 0
+        db "SwapFree: ", 0
+
+lx_pstat:                       ; /proc/stat: where the timer found the CPU, in its ticks
+        pushfq                  ; (10 ms, as Linux counts them), for all and for CPU 0
+        cli
+        mov r8, [cpu_ticks]
+        mov r9, [cpu_idle]
+        mov r10, [cpu_user]
+        popfq
+        sub r8, r9
+        sub r8, r10             ; system: the brick and the base
+        mov eax, "cpu "
+        stosd
+        call .line
+        mov eax, "cpu0"
+        stosd
+.line:  mov al, ' '
+        stosb
+        mov eax, r10d
+        call lx_dec
+        lea rsi, [lx_tnice]
+        call lx_cat
+        mov eax, r8d
+        call lx_dec
+        mov al, ' '
+        stosb
+        mov eax, r9d
+        call lx_dec
+        lea rsi, [lx_tzeros]
+        jmp lx_cat
+lx_tnice: db " 0 ", 0
+lx_tzeros: db " 0 0 0 0 0 0", 10, 0
+
+lx_pload:                       ; /proc/loadavg: "0.12 0.08 0.02 1/9 42"
+        xor r8d, r8d
+.a:     mov rax, [lx_load3 + r8 * 8]
+        imul rax, rax, 100
+        add rax, 1024           ; to the nearest hundredth
+        shr rax, 11
+        call lx_dec2
+        mov al, ' '
+        stosb
+        inc r8d
+        cmp r8d, 3
+        jb .a
+        call lx_runs
+        push rdx
+        call lx_dec
+        mov al, '/'
+        stosb
+        pop rax
+        call lx_dec
+        mov al, ' '
+        stosb
+        mov eax, [lx_nextpid]
+        call lx_dec
+        mov al, 10
+        stosb
+        ret
+
+lx_pup:                         ; /proc/uptime: seconds since boot, and seconds asleep
+        mov rax, [lx_now]
+        xor edx, edx
+        mov ecx, 10
+        div rcx
+        call lx_dec2
+        mov al, ' '
+        stosb
+        mov eax, [cpu_idle]
+        call lx_dec2
+        mov al, 10
+        stosb
+        ret
+
+lx_dec2:                        ; write eax hundredths at rdi as 1.23
+        xor edx, edx
+        mov ecx, 100
+        div ecx
+        push rdx
+        call lx_dec
+        mov al, '.'
+        stosb
+        pop rax
+        xor edx, edx
+        mov ecx, 10
+        div ecx
+        add al, '0'
+        stosb
+        lea eax, [rdx + '0']
+        stosb
+        ret
+
+lx_runs:                        ; eax = the programs that want the CPU, edx = all of them
+        xor eax, eax
+        xor edx, edx
+        lea rcx, [lx_procs]
+        lea r11, [lx_procs + LX_PROCS * P_SIZE]
+.c:     cmp dword [rcx + P_STATE], 0
+        je .n
+        inc edx
+        cmp dword [rcx + P_STATE], RUN
+        jne .n
+        inc eax
+.n:     add rcx, P_SIZE
+        cmp rcx, r11
+        jb .c
+        ret
+
+; lx_lavg: rax = now. Every 5 s, the load averages as Linux keeps them: in 2048ths,
+; each a running average of the programs that want the CPU, over 1, 5 and 15 minutes.
+lx_lavg:
+        add rax, 5000
+        mov [lx_lnext], rax
+        call lx_runs
+        shl eax, 11
+        mov r8d, eax
+        xor ecx, ecx
+.a:     movzx r9d, word [lx_lexp + rcx * 2]
+        mov rdx, [lx_load3 + rcx * 8]   ; the old average
+        mov rax, rdx
+        imul rax, r9
+        mov r10d, 2048
+        sub r10d, r9d
+        imul r10, r8
+        add rax, r10
+        cmp r8, rdx
+        jb .t
+        add rax, 2047           ; rising: round up, as Linux does
+.t:     shr rax, 11
+        mov [lx_load3 + rcx * 8], rax
+        inc ecx
+        cmp ecx, 3
+        jb .a
+        ret
+lx_lexp: dw 1884, 2014, 2037    ; 2048 / e^(5 s / 1, 5 and 15 min)
 
 ; The console: typed keys in, TEXT out.
 lx_ttyread:
@@ -8756,6 +8968,8 @@ lx_bare:
         LXF EXE, "/bin/tock", "programs/tock"
         LXF EXE, "/bin/astro", "programs/astro"
         LXF EXE, "/bin/bits-moonphase", "programs/bits-moonphase"
+        LXF EXE, "/bin/bits-cpu", "programs/bits-cpu"
+        LXF EXE, "/bin/bits-mem", "programs/bits-mem"
 %endif
         LXF DIR, "/dev"
         LXDEV FT_NULL, "/dev/null"
@@ -8768,6 +8982,10 @@ lx_bare:
         LXF DIR, "/proc"                ; glibc finds the main thread's stack here
         LXF DIR, "/proc/self"
         LXTXT "/proc/self/maps", {"ffe000000-1000000000 rw-p 00000000 00:00 0 [stack]", 10}
+        LXDEV FT_PROC + 0 * 256, "/proc/meminfo"
+        LXDEV FT_PROC + 1 * 256, "/proc/stat"
+        LXDEV FT_PROC + 2 * 256, "/proc/loadavg"
+        LXDEV FT_PROC + 3 * 256, "/proc/uptime"
         LXTXT "/etc/hosts", {"127.0.0.1 localhost", 10, "::1 localhost", 10}
         LXTXT "/etc/nsswitch.conf", {"hosts: files dns", 10}
         LXTXT "/etc/resolv.conf", {"nameserver 10.0.2.3", 10}   ; QEMU's name server
@@ -8863,6 +9081,10 @@ lx_chtcb:       resb LX_CHANS   ; a channel's TCP connection + 1, or 0
 lx_tcbs:        resb LX_TCBS * TC_SIZE
 lx_tcbrst:      resb TC_SIZE    ; for answering a stray segment with a reset
 lx_nextpid:     resd 1
+lx_ptxt:        resb 256        ; a /proc file as it is read
+                alignb 8
+lx_load3:       resq 3          ; the load averages, in 2048ths
+lx_lnext:       resq 1          ; when to work them out next (ms since boot)
 lx_kb_head:     resd 1
 lx_kb_tail:     resd 1
 lx_kev_head:    resd 1

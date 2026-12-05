@@ -226,7 +226,7 @@ bus_loop:
         jne .take
         sti
         hlt                     ; nothing to do: sleep until an interrupt
-        jmp bus_loop
+.nap:   jmp bus_loop
 .take:  shl eax, 5
         lea rsi, [queue + rax]
         lea rdi, [msg]
@@ -439,9 +439,17 @@ irq:    push rax
         jb .m
         out 0xA0, al
 .m:     out 0x20, al
-        test esi, esi           ; the timer: a brick may take the CPU back from a program
+        test esi, esi           ; the timer: count where it found the CPU, for /proc/stat
         jnz .back
-        cmp qword [tick_hook], 0
+        inc qword [cpu_ticks]
+        lea rax, [bus_loop.nap]
+        cmp [rsp + 88], rax     ; asleep in the loop
+        jne .u
+        inc qword [cpu_idle]
+.u:     test byte [rsp + 95], 0x80      ; in a program: a low address, not the base's
+        jnz .h
+        inc qword [cpu_user]
+.h:     cmp qword [tick_hook], 0        ; and a brick may take the CPU back from a program
         je .back
         call [tick_hook]
 .back:  pop r11
@@ -642,6 +650,9 @@ pf_hook:        resq 1          ; a brick that gives memory on a page fault (it 
                                 ; to fault.go when the fault is not its own), 0 for none
 tick_hook:      resq 1          ; a brick called on each timer tick, interrupts off, 0 for none
 img_phys:       resq 1          ; the physical address of image
+cpu_ticks:      resq 1          ; timer ticks (10 ms) since boot,
+cpu_idle:       resq 1          ; those that found the CPU asleep,
+cpu_user:       resq 1          ; and those that found it in a program
 tss:            resb 104
         alignb 4096
 pml4:           resq 512        ; our page tables
