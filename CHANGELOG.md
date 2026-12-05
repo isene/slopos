@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.23 (2026-12-05)
+
+- Line mode in terminals, the console and those glass opens: a typed
+  line waits for Enter, and it shows as it is typed. Backspace takes
+  back a byte, Ctrl-U the whole line, and Ctrl-D ends the input. dash
+  runs on its own in bare. The console starts in line mode, as Linux's
+  does; bare switches it off for itself and back on for the programs it
+  starts.
+- `make test` runs dash in bare, and `test/share.asm` types into a
+  terminal from `/dev/ptmx`.
+
 ## 0.0.22 (2026-12-05)
 
 - A built-in file that a program deletes or renames stays gone after a

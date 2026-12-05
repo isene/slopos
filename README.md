@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.22-blue)
+![Version](https://img.shields.io/badge/version-0.0.23-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -180,7 +180,8 @@ The brick plays the parts of Linux they use:
   and mouse, and the mouse pointer, which the brick draws over frame's
   picture as a graphics card would;
 - Unix sockets, so tile and glass talk X11 to frame;
-- terminals (`/dev/ptmx`), so glass can run bare;
+- terminals (`/dev/ptmx`), so glass can run bare, and line mode, where
+  a typed line waits for Enter and Backspace takes back a byte;
 - pipes, `poll`, the clock, and word when a child program ends;
 - shared memory (`memfd_create`), counts to wait on (`eventfd`), timers
   (`timerfd`), sockets that keep each message apart, and open files sent
@@ -267,9 +268,7 @@ pages load over https.
 text yet, since frame has no X11 fonts of its own (the old core fonts
 that xmessage asks for).
 
-dash needs `-c` or a script for now. A SlopOS terminal has no line mode
-(where the terminal gathers a typed line and shows it as you type), so
-dash on its own waits for a line that never comes.
+Type `dash` in bare for Debian's shell; Ctrl-D ends it.
 
 ## On a real PC
 
@@ -293,8 +292,8 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 
 ## What it cannot do yet
 
-No USB or sound, and no disk but QEMU's own (virtio). Terminals
-have no line mode. No power saving beyond
+No USB or sound, and no disk but QEMU's own (virtio). Ctrl-C in a
+terminal stops nothing: it reaches the program as a key. No power saving beyond
 halting the CPU between interrupts.
 
 ## License

@@ -144,6 +144,11 @@ PT_WS    equ 12                 ; 8 bytes: its size
 PT_TIO   equ 20                 ; 36 bytes: its settings (struct termios)
 PT_SIZE  equ 64
 
+LN_LEN   equ 0                  ; a terminal's line being typed: dd its bytes,
+LN_EOF   equ 4                  ; dd Ctrl-D on an empty line (the next read gets 0)
+LN_BUF   equ 8                  ; 256 bytes: the line
+LN_SIZE  equ 264
+
 LS_USED  equ 0                  ; a listener: dd in use, dd how many wait
 LS_N     equ 4
 LS_Q     equ 8                  ; 8 queued connections (their server-side files)
@@ -242,6 +247,8 @@ lx_tick:                        ; wake the programs whose time has come
         jmp lx_kick
 
 lx_key:                         ; a typed key, for whoever reads the console
+        test byte [lx_termios + 12], 0x0A       ; ICANON or ECHO: line mode
+        jnz .line
         mov eax, [lx_kb_tail]
         lea ecx, [eax + 1]
         and ecx, 255
@@ -251,6 +258,18 @@ lx_key:                         ; a typed key, for whoever reads the console
         mov [lx_kb + rax], dl
         mov [lx_kb_tail], ecx
         jmp lx_wake
+.line:  push rbx
+        push r12
+        push r13
+        mov al, [rdi + 4]
+        lea rbx, [lx_cline]
+        xor r12d, r12d
+        lea r13, [lx_termios]
+        call ld_byte
+        pop r13
+        pop r12
+        pop rbx
+        ret
 
 ; A raw scan code: an input event for /dev/input/event0, as Linux would make it.
 lx_scan:
@@ -396,7 +415,11 @@ lx_start:
         mov byte [rdx + 24], 0
 .fn:    add rdx, [rdx]
         jmp .fd
-.nof:   mov eax, [current]      ; a program that breaks is ended, not the brick
+.nof:   lea rsi, [lx_tio0]      ; the console starts in line mode, as Linux's does
+        lea rdi, [lx_termios]
+        mov ecx, 36
+        rep movsb
+        mov eax, [current]      ; a program that breaks is ended, not the brick
         lea rcx, [lx_caught]
         mov [catchers + rax * 8], rcx
         lea rsi, [mm_buf]       ; the memory UEFI left free, in whole 2 MiB pieces
@@ -4276,7 +4299,13 @@ lx_ttyread:
 .wait:  mov eax, [lx_kb_head]
         cmp eax, [lx_kb_tail]
         jne .take
-        test dword [r13 + F_FLAGS], 0x800
+        xor eax, eax
+        xchg eax, [lx_cline + LN_EOF]   ; Ctrl-D on an empty line: 0, the end
+        test eax, eax
+        jz .none
+        xor eax, eax
+        jmp .out
+.none:  test dword [r13 + F_FLAGS], 0x800
         jnz .again
         call lx_sleep
         jmp .wait
@@ -4857,10 +4886,173 @@ lx_ptmread:                     ; the master reads what programs wrote
         jmp lx_cread
 lx_ptsread:                     ; a slave reads typed keys
         mov ecx, [rax + F_A]
+        imul r9d, ecx, LN_SIZE
         imul ecx, ecx, PT_SIZE
         mov ecx, [lx_ptys + rcx + PT_M2S]
-        xor r8d, r8d
+        mov r10d, ecx
+        shl r10d, 4
+        mov r11d, [lx_chans + r10 + CH_TAIL]
+        cmp r11d, [lx_chans + r10 + CH_HEAD]
+        jne .read
+        xor r11d, r11d
+        xchg r11d, [lx_plines + r9 + LN_EOF]    ; Ctrl-D on an empty line: 0
+        test r11d, r11d
+        jnz lx_zero
+        test dword [rax + F_FLAGS], 0x800
+        jnz .read
+        push rax                ; nothing yet: wait, then look again
+        push rsi
+        push rdx
+        call lx_sleep
+        pop rdx
+        pop rsi
+        pop rax
+        jmp lx_ptsread
+.read:  xor r8d, r8d
         jmp lx_cread
+
+; lx_ptyline: the master writes typed keys to a terminal in line mode (r8: its entry).
+lx_ptyline:
+        push rbx
+        push r12
+        push r13
+        push r14
+        push r15
+        push rdx
+        mov r12, r8
+        lea r13, [r8 + PT_TIO]
+        imul ebx, [rax + F_A], LN_SIZE
+        add rbx, lx_plines
+        mov r14, rsi
+        mov r15, rdx
+.b:     test r15, r15
+        jz .done
+        mov al, [r14]
+        inc r14
+        dec r15
+        call ld_byte
+        jmp .b
+.done:  pop rax
+        pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop rbx
+        ret
+
+; ---- Line mode: what a terminal does with typed keys before a program reads them ----
+; With ICANON a typed line waits for Enter, and Backspace (VERASE) and Ctrl-U (VKILL)
+; take back what is typed. Ctrl-D (VEOF) hands over the line so far; on an empty line
+; the next read gets 0, the end. With ECHO each key shows. Ctrl-C is a plain key here.
+
+; ld_byte: al = a typed byte. rbx = its line, r13 = its settings, r12 = its terminal
+; (an lx_ptys entry), or 0 for the console.
+ld_byte:
+        test byte [r13 + 1], 1  ; ICRNL
+        jz .c
+        cmp al, 13
+        jne .c
+        mov al, 10
+.c:     mov [lx_ldc], al
+        test byte [r13 + 12], 2 ; ICANON
+        jz .raw
+        mov ecx, [rbx + LN_LEN]
+        cmp al, 10
+        je .nl
+        cmp al, [r13 + 19]      ; VERASE
+        je .erase
+        cmp al, [r13 + 20]      ; VKILL
+        je .kill
+        cmp al, [r13 + 21]      ; VEOF
+        je .eof
+        cmp ecx, 255            ; the newline keeps its room
+        jae .r
+        mov [rbx + LN_BUF + rcx], al
+        inc dword [rbx + LN_LEN]
+        jmp .echo
+.nl:    mov [rbx + LN_BUF + rcx], al
+        inc dword [rbx + LN_LEN]
+        call ld_line
+        jmp .echo
+.eof:   test ecx, ecx
+        jnz ld_line
+        mov dword [rbx + LN_EOF], 1
+        jmp lx_wake
+.erase: test ecx, ecx
+        jz .r
+        dec dword [rbx + LN_LEN]
+        jmp ld_rub
+.kill:  mov ecx, [rbx + LN_LEN]
+        test ecx, ecx
+        jz .r
+        dec dword [rbx + LN_LEN]
+        call ld_rub
+        jmp .kill
+.raw:   lea rsi, [lx_ldc]
+        mov edx, 1
+        call ld_push
+.echo:  test byte [r13 + 12], 8 ; ECHO
+        jz .r
+        lea rsi, [lx_ldc]
+        mov edx, 1
+        cmp byte [rsi], 10
+        jne ld_echo
+        lea rsi, [lx_nl]
+        mov edx, 2
+        jmp ld_echo
+.r:     ret
+
+; ld_rub: one typed byte was taken back: rub it out on the screen.
+ld_rub: test byte [r13 + 12], 8 ; ECHO
+        jz .r
+        lea rsi, [lx_rub]
+        mov edx, 3
+        jmp ld_echo
+.r:     ret
+
+; ld_line: line rbx is ready: its reader gets it.
+ld_line:
+        lea rsi, [rbx + LN_BUF]
+        mov edx, [rbx + LN_LEN]
+        mov dword [rbx + LN_LEN], 0
+; ld_push: rsi = bytes, edx = how many, for the reader of terminal r12 (0: the console).
+ld_push:
+        test r12, r12
+        jz .con
+        mov ecx, [r12 + PT_M2S]
+        call chan_put
+        jmp lx_wake
+.con:   test edx, edx
+        jz lx_wake
+        mov eax, [lx_kb_tail]
+        lea ecx, [eax + 1]
+        and ecx, 255
+        cmp ecx, [lx_kb_head]
+        je lx_wake              ; full: the rest is lost
+        mov r9b, [rsi]
+        mov [lx_kb + rax], r9b
+        mov [lx_kb_tail], ecx
+        inc rsi
+        dec edx
+        jmp .con
+
+; ld_echo: show rsi, edx bytes on terminal r12 (0: the console).
+ld_echo:
+        test r12, r12
+        jz .con
+        mov ecx, [r12 + PT_S2M]
+        call chan_put
+        jmp lx_wake
+.con:   mov al, [rsi + rdx - 1]
+        mov [lx_last], al
+        jmp print
+
+; ld_flush: line mode went off: what was typed of a line goes to the reader as it is.
+; rbx = the line, r12 = its terminal (0: the console).
+ld_flush:
+        cmp dword [rbx + LN_LEN], 0
+        jne ld_line
+        ret
 
 ; lx_ptywrite: rax = a terminal's master or slave, rsi = buf, rdx = n. The master's
 ; CR becomes LF (ICRNL); a slave's LF becomes CR LF (OPOST and ONLCR). With neither,
@@ -4871,6 +5063,8 @@ lx_ptywrite:
         lea r8, [lx_ptys + rcx]
         cmp dword [rax + F_TYPE], FT_PTS
         je .slave
+        test byte [r8 + PT_TIO + 12], 0x0A      ; ICANON or ECHO: line mode
+        jnz lx_ptyline
         mov ecx, [r8 + PT_M2S]
         test dword [r8 + PT_TIO], 0x100
         jz lx_cwrite
@@ -7583,6 +7777,15 @@ lx_ttyctl:                      ; the console: a terminal that says yes
         mov rsi, rdx
         mov ecx, 36
         rep movsb
+        test byte [lx_termios + 12], 2  ; ICANON
+        jnz lx_zero
+        push rbx
+        push r12
+        lea rbx, [lx_cline]
+        xor r12d, r12d
+        call ld_flush
+        pop r12
+        pop rbx
         jmp lx_zero
 .size:  mov ax, [lx_rows]
         mov [rdx], ax
@@ -7628,6 +7831,16 @@ lx_ptyctl:                      ; a terminal from /dev/ptmx
         mov rsi, rdx
         mov ecx, 36
         rep movsb
+        test byte [r8 + PT_TIO + 12], 2 ; ICANON
+        jnz lx_zero
+        push rbx
+        push r12
+        imul ebx, [rax + F_A], LN_SIZE
+        add rbx, lx_plines
+        mov r12, r8
+        call ld_flush
+        pop r12
+        pop rbx
         jmp lx_zero
 .gsize: mov rax, [r8 + PT_WS]
         mov [rdx], rax
@@ -8121,6 +8334,8 @@ lx_kbname_len   equ $ - lx_kbname
 lx_tio0:        dd 0x500, 5, 0xBF, 0x8A3B       ; a new terminal's settings, as Linux's
                 db 0, 3, 0x1C, 0x7F, 0x15, 4, 0, 1
                 times 12 db 0
+lx_nl:          db 13, 10       ; a typed Enter, shown
+lx_rub:         db 8, " ", 8    ; a typed byte taken back, rubbed out
 lx_e0keys:      db 0x1C, 96, 0x1D, 97, 0x35, 98, 0x37, 99, 0x38, 100, 0x47, 102
                 db 0x48, 103, 0x49, 104, 0x4B, 105, 0x4D, 106, 0x4F, 107, 0x50, 108
                 db 0x51, 109, 0x52, 110, 0x53, 111, 0x5B, 125, 0x5C, 126, 0x5D, 127
@@ -8338,6 +8553,10 @@ lx_drawing:     resb 1          ; frame has the screen
 lx_crlf:        resb 2
 lx_down:        resb 16         ; keys held down
 lx_kb:          resb 256        ; typed keys for the console
+lx_ldc:         resb 1          ; the typed byte line mode works on
+                alignb 8
+lx_cline:       resb LN_SIZE    ; the console's line being typed
+lx_plines:      resb LX_PTYS * LN_SIZE  ; each terminal's
 lx_termios:     resb 36
 lx_pbuf:        resb 256        ; a whole path, made by lx_find
 lx_nbuf:        resb 112        ; a socket name

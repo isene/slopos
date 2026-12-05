@@ -6,7 +6,9 @@
 ; thread that spins must let another run, and a SOCK_SEQPACKET socket must keep each
 ; packet apart. sysinfo must tell the memory,
 ; /proc/self/maps must open, a timerfd must fire once, and pwrite must leave the
-; file position alone. Last it deletes /bin/bigmem and moves /bin/stripconf to /tmp,
+; file position alone. A terminal from /dev/ptmx must keep a typed line until Enter,
+; take back a byte on Backspace, show what is typed, and end on Ctrl-D.
+; Last it deletes /bin/bigmem and moves /bin/stripconf to /tmp,
 ; so the test can check that both stay gone after a restart.
 ; Build: nasm -f elf64 share.asm -o share.o && ld share.o -o share
 SIZE    equ 4 << 20
@@ -282,6 +284,80 @@ _start:
         syscall
         cmp dword [status], 0
         jne fail
+        mov r15b, 'P'
+        mov eax, 2                      ; open /dev/ptmx
+        lea rdi, [ptmx]
+        mov esi, 2
+        syscall
+        test rax, rax
+        js fail
+        mov r12d, eax
+        mov eax, 16                     ; ioctl TIOCGPTN: its number
+        mov edi, r12d
+        mov esi, 0x80045430
+        lea rdx, [count]
+        syscall
+        test rax, rax
+        jnz fail
+        mov eax, [count]
+        add al, '0'
+        mov [ptsn], al
+        mov eax, 2                      ; open its slave
+        lea rdi, [pts]
+        mov esi, 2
+        syscall
+        test rax, rax
+        js fail
+        mov r13d, eax
+        mov r15b, 'T'
+        mov eax, 1                      ; type "ab", Backspace, "c", Enter
+        mov edi, r12d
+        lea rsi, [typed]
+        mov edx, typed_len
+        syscall
+        cmp rax, typed_len
+        jne fail
+        xor eax, eax                    ; the slave reads the line
+        mov edi, r13d
+        lea rsi, [sbuf]
+        mov edx, 64
+        syscall
+        cmp rax, 3
+        jne fail
+        cmp word [sbuf], "ac"
+        jne fail
+        cmp byte [sbuf + 2], 10
+        jne fail
+        mov r15b, 'O'
+        xor eax, eax                    ; the master reads what showed
+        mov edi, r12d
+        lea rsi, [sbuf]
+        mov edx, 64
+        syscall
+        cmp rax, shown_len
+        jne fail
+        mov rax, [shown]
+        cmp [sbuf], rax
+        jne fail
+        mov r15b, 'D'
+        mov eax, 1                      ; Ctrl-D on an empty line
+        mov edi, r12d
+        lea rsi, [ctrld]
+        mov edx, 1
+        syscall
+        xor eax, eax                    ; reads 0: the end
+        mov edi, r13d
+        lea rsi, [sbuf]
+        mov edx, 64
+        syscall
+        test rax, rax
+        jnz fail
+        mov eax, 3
+        mov edi, r13d
+        syscall
+        mov eax, 3
+        mov edi, r12d
+        syscall
         mov r15b, 'u'
         mov eax, 87                     ; unlink
         lea rdi, [bigmem]
@@ -402,6 +478,14 @@ section .data
 name:   db "share", 0
 maps:   db "/proc/self/maps", 0
 pwname: db "pw.tmp", 0
+ptmx:   db "/dev/ptmx", 0
+pts:    db "/dev/pts/"
+ptsn:   db "0", 0
+typed:  db "ab", 127, "c", 13
+typed_len equ $ - typed
+shown:  db "ab", 8, " ", 8, "c", 13, 10
+shown_len equ $ - shown
+ctrld:  db 4
 bigmem: db "/bin/bigmem", 0
 strip:  db "/bin/stripconf", 0
 stript: db "/tmp/stripconf", 0
@@ -420,7 +504,7 @@ smsg:   dq 0, 0, siov, 1, scm, 24, 0
 rmsg:   dq 0, 0, riov, 1, cbuf, 32, 0
 pfd:    dd 0
         dw 1, 0                         ; POLLIN
-ok:     db "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd, eventfd, unlink and rename work", 10
+ok:     db "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd, eventfd, line mode, unlink and rename work", 10
 ok_len  equ $ - ok
 no:     db "share: failed at ?", 10
 no_len  equ $ - no

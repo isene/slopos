@@ -217,7 +217,7 @@ has "bigmem: 8 GiB set aside, 2 GiB used and given back" \
     && ok "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused" \
     || bad "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused"
 type_line "share"
-has "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd, eventfd, unlink and rename work" \
+has "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd, eventfd, line mode, unlink and rename work" \
     && ok "vfork waits, threads share fds, a spinning thread lets others run, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket" \
     || bad "vfork waits, threads share fds, a spinning thread lets others run, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket"
 type_line "net"
@@ -238,6 +238,15 @@ s=$SECONDS
 has "::1             localhost" && [ $((SECONDS - s)) -lt 4 ] \
     && ok "glibc looks up a name at once (getent), with no wait for nscd" \
     || bad "glibc looks up a name at once (getent), with no wait for nscd"
+type_line "dash"                # the console in line mode: dash reads whole lines
+sleep 1                         # keys typed before dash starts reach it raw, as on Linux
+printf 'echo hxx\177\177i there\r' >&3
+n=0
+has "hi there" && n=$(lines | grep -c "slop@") && printf '\004' >&3 \
+    && for _ in $(seq 50); do [ "$(lines | grep -c "slop@")" -gt "$n" ] && break; sleep 0.1; done
+[ "$n" -gt 0 ] && [ "$(lines | grep -c "slop@")" -gt "$n" ] \
+    && ok "dash reads a whole typed line, Backspace takes back a byte, and Ctrl-D ends it" \
+    || bad "dash reads a whole typed line, Backspace takes back a byte, and Ctrl-D ends it"
 type_line "cd bin"
 printf 'show ../RE\t\r' >&3
 has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" \
