@@ -1,8 +1,15 @@
-# SlopOS
+# SlopOS - A Lego-Simple Operating System in Assembly
+
+<img src="img/slopos.svg" align="left" width="150" height="150">
 
 ![Version](https://img.shields.io/badge/version-0.0.1-blue)
-![Assembly](https://img.shields.io/badge/language-x86__64%20asm-purple)
+![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
+![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
+![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
+![Binary](https://img.shields.io/badge/binary-12KB-orange)
+![Design](https://img.shields.io/badge/design-Lego-ff6600)
+![Stay Amazing](https://img.shields.io/badge/Stay-Amazing-important)
 
 SlopOS is a tiny operating system in x86-64 assembly, built like Lego: a
 base, and bricks that snap onto it. It boots on a UEFI PC, draws text on
@@ -11,6 +18,10 @@ The whole thing is one 12 KB file.
 
 It started as a question: can Claude Code write a working OS? The name is
 a joke on the "AI slop" fight. It does not try to save battery.
+
+It is pure NASM assembly: no C, no libc, no linker. NASM writes the UEFI
+file header itself.
+<br clear="left"/>
 
 ![SlopOS in QEMU](img/screenshot.png)
 
