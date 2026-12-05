@@ -2,8 +2,9 @@
 ; gets two fds through a socket: a memfd and an eventfd. It maps the memfd, reads what
 ; the parent wrote there, writes back, and wakes the parent through the eventfd.
 ; First a vfork child (clone with CLONE_VM and CLONE_VFORK, as posix_spawn does) must
-; have run before its parent goes on, an fd a thread opens must be its program's, and
-; a SOCK_SEQPACKET socket must keep each packet apart. sysinfo must tell the memory,
+; have run before its parent goes on, an fd a thread opens must be its program's, a
+; thread that spins must let another run, and a SOCK_SEQPACKET socket must keep each
+; packet apart. sysinfo must tell the memory,
 ; /proc/self/maps must open, a timerfd must fire once, and pwrite must leave the
 ; file position alone.
 ; Build: nasm -f elf64 share.asm -o share.o && ld share.o -o share
@@ -62,6 +63,19 @@ _start:
         syscall
         cmp rax, 8
         jne fail
+        mov r15b, 's'
+        mov eax, 56                     ; a thread that sets sflag
+        mov edi, 0x10f00
+        lea rsi, [sstack + 4096]
+        xor edx, edx
+        xor r10d, r10d
+        xor r8d, r8d
+        syscall
+        test rax, rax
+        jz schild
+        js fail
+.spin:  cmp byte [sflag], 0             ; no system call: only a timer tick lets it run
+        je .spin
         mov r15b, 'a'
         mov eax, 53                     ; socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv)
         mov edi, 1
@@ -292,6 +306,11 @@ tchild: mov eax, 290                    ; eventfd2(0, 0)
         xor edi, edi
         syscall
 
+schild: mov byte [sflag], 1
+        mov eax, 60                     ; exit: this thread alone
+        xor edi, edi
+        syscall
+
 child:  mov r15b, 'h'
         mov eax, 47                     ; recvmsg: the byte and the fds
         mov edi, [sv + 4]
@@ -384,7 +403,7 @@ smsg:   dq 0, 0, siov, 1, scm, 24, 0
 rmsg:   dq 0, 0, riov, 1, cbuf, 32, 0
 pfd:    dd 0
         dw 1, 0                         ; POLLIN
-ok:     db "share: vfork, threads, packets, sysinfo, maps, timers, pwrite, fd passing, memfd and eventfd work", 10
+ok:     db "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd and eventfd work", 10
 ok_len  equ $ - ok
 no:     db "share: failed at ?", 10
 no_len  equ $ - no
@@ -396,7 +415,9 @@ tfd:    resd 1
 status: resd 1
 rbyte:  resb 1
 vflag:  resb 1
+sflag:  resb 1
         alignb 8
 cbuf:   resb 32
 sbuf:   resb 128
 vstack: resb 4096
+sstack: resb 4096

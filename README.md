@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.18-blue)
+![Version](https://img.shields.io/badge/version-0.0.19-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -139,12 +139,15 @@ The brick loads bare at its usual address (`0x400000`) and starts it.
 When bare makes a system call, the CPU jumps into the brick, which
 answers 113 of them: keys for `read`, `TEXT` for `write`, a terminal for
 `ioctl`, and files for `open`, `stat` and `getdents64`. bare runs until it
-waits for a key; then the loop goes on with other messages.
+waits for a key; then the loop goes on with other messages. A program that
+runs through a whole timer tick (10 ms) waits its turn too, so a thread
+that spins on a lock lets the thread holding it run.
 
 The files are built in: `/bin/bare`, `/bin/show`, the Fe2O3 programs and
 `/README.md`, plus the desktop's programs, settings and font with `make desk`.
-Programs can make, change, rename and delete files too. Those live in 8 MiB
-of memory until the machine is switched off. Type `show README.md` and
+Programs can make, change, rename and delete files too. Those live in
+memory until the machine is switched off, and get it 2 MiB at a time as
+they grow, up to 1 GiB. Type `show README.md` and
 [show](https://github.com/isene/show), the CHasm pager, pages through this
 file; `q` brings bare back.
 
@@ -198,8 +201,8 @@ SlopOS; Ctrl+Alt+G gives it back. The settings are in `programs/`: `tilerc`,
 glass or straight in bare: type `scribe README.md`. So do
 [pointer](https://github.com/isene/pointer), the file manager, and the
 configurators bareconf, glassconf, tileconf and stripconf. On the
-desktop, tock shows the calendar, and astro the sky planner, with no
-weather, since SlopOS has no https yet. Fe2O3 programs are
+desktop, tock shows the calendar, and astro the sky planner, with the
+weather fetched over https. Fe2O3 programs are
 Rust, so the brick runs them as static musl builds, made with
 
 ```
@@ -244,16 +247,17 @@ desktop tells GTK to draw with cairo (`GSK_RENDERER=cairo`).
 in glass, and WebKitGTK's test browser shows the page. WebKit runs as
 three programs that talk through sockets. It needs GL even when GTK
 draws with cairo, so Mesa draws it on the CPU (`LIBGL_ALWAYS_SOFTWARE=1`).
-The files come to 451 MB and live in memory, so QEMU gets 3 GiB.
+The files come to 452 MB and live in memory, so QEMU gets 3 GiB.
 
 ![WebKit's MiniBrowser on SlopOS](img/minibrowser.png)
 
 [gaze](https://github.com/isene/gaze), a GTK4 browser built on WebKit,
 runs the same way: add the path of its binary to `web.list`, run `make
-web`, and start it in glass with an address: `gaze http://example.com`.
-Pages over https do not load yet.
+web`, and start it in glass with an address: `gaze https://en.wikipedia.org`.
+`web.list` brings GLib's TLS module and the certificates it trusts, so
+pages load over https.
 
-![gaze on SlopOS, showing example.com](img/gaze.png)
+![gaze on SlopOS, showing Wikipedia over https](img/gaze.png)
 
 `xmessage hi` opens a window too, from the older X11 toolkit. It has no
 text yet, since frame has no X11 fonts of its own (the old core fonts
@@ -285,7 +289,7 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 
 ## What it cannot do yet
 
-No disk driver, USB, sound or https, and no program can wait for others to
+No disk driver, USB or sound, and no program can wait for others to
 connect over the network. The only files are the
 ones built in and `\files`, read from the boot disk at start, and what a
 program writes is gone at the next start. Terminals

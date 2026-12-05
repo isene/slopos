@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.19 (2026-12-05)
+
+- gaze loads pages over https: `web.list` brings GLib's TLS module
+  (`libgiognutls.so`) and the certificates it trusts. Wikipedia loads in
+  full, and astro shows the weather.
+- A program that runs through a whole timer tick (10 ms) waits its turn.
+  Before, a WebKit thread that spun on a lock kept the CPU, so the thread
+  holding the lock never ran and the clock stopped: about every other
+  Wikipedia load hung at 10%. `make test` has a thread spin until another
+  sets a flag.
+- Files programs make get memory 2 MiB at a time as they grow, up to
+  1 GiB, in place of a fixed 8 MiB. The newest file grows where it is.
+  The image is 8 MiB smaller, and gaze's ad blocker, which writes a
+  30 MB file, compiles its list of 80608 domains.
+
 ## 0.0.18 (2026-12-05)
 
 - UDP, and names: the linux brick sends and takes UDP datagrams

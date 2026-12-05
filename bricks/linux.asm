@@ -25,7 +25,8 @@ LX_PASS  equ 64                 ; fds on their way through sockets
 LX_MEMS  equ 64                 ; pieces of shared memory (memfd_create)
 LX_TCBS  equ 16                 ; TCP connections
 MO_N     equ 32                 ; 2 MiB pieces in each, so 64 MiB at most
-LX_RAM   equ 0x800000           ; room for files made while it runs, 8 MiB
+LX_RAM   equ 0x40000000         ; room for files made while it runs: the top GiB of
+lx_ram   equ -LX_RAM            ; addresses, given memory 2 MiB at a time as they grow
 RAM_HDR  equ 280                ; such a file's entry: 24 bytes, a 256-byte path, then its bytes
 LX_ARGS  equ 8192               ; room for the words and settings execve passes on
 DIR      equ 0x41ED             ; file modes: a folder, a program, a text, a device
@@ -364,12 +365,12 @@ lx_start:
         je .fl
         add rdx, [rdx]
         jmp .fw
-.fl:    lea rax, [lx_ram]
+.fl:    mov rax, lx_ram
         sub rax, rdx
         mov [rdx], rax
         mov rdx, PHYS           ; a folder the image has too is taken out, so a
         add rdx, [files_at]     ; listing shows it once
-.fd:    lea rax, [lx_ram]
+.fd:    mov rax, lx_ram
         cmp rdx, rax
         je .nof
         cmp dword [rdx + 16], DIR
@@ -440,6 +441,14 @@ lx_start:
         jnz .pd
         lea rax, [lx_pf]        ; a page fault in a program's room brings memory
         mov [pf_hook], rax
+        lea rax, [lx_preempt]   ; and a program that runs through a tick lets others run
+        mov [tick_hook], rax
+        lea rax, [lx_rampd]     ; lx_ram is the top GiB
+        lea rcx, [image]
+        sub rax, rcx
+        add rax, [img_phys]
+        or rax, 3
+        mov [pdpt_high + 511 * 8], rax
         push rbx
         mov eax, 1
         cpuid
@@ -730,6 +739,44 @@ lx_host:                        ; back to lx_run, for good if the program has en
         ret
 
 lx_yield equ lx_leave           ; it stays runnable: lx_run comes back to it
+
+; lx_preempt: the base's tick hook, on the interrupt stack with interrupts off. A
+; program the tick broke into waits its turn, as if it had called sched_yield, so a
+; thread that spins on a lock lets the thread holding it run. What the base saved
+; (136 bytes: our way back, nine registers, the line, and the CPU's frame) moves to
+; the program's own stack, as a system call's registers do, first giving that
+; memory a piece if it has none.
+lx_preempt:
+        cmp qword [rsp + 96], 0         ; the CPU's frame: where it broke in. Programs
+        jl .r                           ; run in ring 0 too; ours is the high half
+        cmp qword [lx_cur], 0
+        je .r
+        mov rdi, [rsp + 120]            ; the program's stack pointer
+        sub rdi, 128 + 136              ; past the 128 bytes it may still use
+        and rdi, -16
+        cmp rdi, LX_VIRT
+        jb .r
+        mov rax, LX_TOP - 136
+        cmp rdi, rax
+        jae .r
+        push rdi
+        call lx_map
+        mov rdi, [rsp]
+        add rdi, 135
+        test rax, rax
+        jz .no
+        call lx_map
+.no:    pop rdi
+        test rax, rax
+        jz .r
+        lea rsi, [rsp]
+        mov rdx, rdi
+        mov ecx, 136 / 8
+        cld
+        rep movsq
+        mov rsp, rdx
+        call lx_yield
+.r:     ret
 
 lx_sleep:                       ; wait until something happens
         xor eax, eax
@@ -1112,16 +1159,20 @@ lx_pdpage:
 
 ; lx_pf: the base's page-fault hook. A program touched room it set aside (below its
 ; break, or its stack) that has no memory yet: that 2 MiB piece gets memory and the
-; program goes on. Any other fault goes on to the base, which ends the program.
+; program goes on. So does lx_ram, where the files programs make grow. Any other
+; fault goes on to the base, which ends the program.
 lx_pf:  push rax
         push rcx
         push rdx
         push rdi
-        cmp qword [lx_cur], 0
-        je .no
         test byte [rsp + 40], 1 ; the error code: 1 = the page was there
         jnz .no
         mov rdi, cr2
+        mov rax, lx_ram
+        cmp rdi, rax
+        jae .ram
+        cmp qword [lx_cur], 0
+        je .no
         cmp rdi, LX_VIRT
         jb .no
         mov rax, LX_STK
@@ -1138,12 +1189,22 @@ lx_pf:  push rax
         call lx_map
         test rax, rax
         jz .no
-        pop rdi
+.on:    pop rdi
         pop rdx
         pop rcx
         pop rax
         add rsp, 16             ; the fault number and error code
         iretq
+.ram:   shr edi, 21             ; its place in lx_rampd
+        and edi, 511
+        lea rdx, [lx_rampd + rdi * 8]
+        cld
+        call lx_chunk
+        test rax, rax
+        jz .no
+        or rax, 0x83            ; present, writable, 2 MiB
+        mov [rdx], rax
+        jmp .on
 .no:    pop rdi
         pop rdx
         pop rcx
@@ -3056,7 +3117,7 @@ lx_rename:                      ; rename(old, new): files only
         test rax, rax
         jz .move
         mov byte [rax + 24], 0  ; the file it replaces goes
-.move:  lea rax, [lx_ram]       ; a built-in file moves to memory first
+.move:  mov rax, lx_ram         ; a built-in file moves to memory first
         cmp rcx, rax
         jae .name
         mov rdx, [rcx + 8]
@@ -3122,7 +3183,25 @@ lx_move:
         lea rdx, [rdx * 2 + 4095]
         and rdx, -4096
         mov r12, [lx_ram_used]
-        lea rax, [r12 + rdx + RAM_HDR + 8]      ; 8: the 0 that ends the list stays
+        mov rax, lx_ram         ; the last file made grows where it is
+        cmp rbx, rax
+        jb .new
+        add rax, r12
+        mov rcx, rbx
+        add rcx, [rbx]
+        cmp rcx, rax
+        jne .new
+        sub r12, [rbx]
+        lea rax, [r12 + rdx + RAM_HDR + 8]
+        cmp rax, LX_RAM
+        ja .full
+        lea rax, [rdx + RAM_HDR]
+        mov [rbx], rax
+        add rax, r12
+        mov [lx_ram_used], rax
+        mov rax, rbx
+        jmp .out
+.new:   lea rax, [r12 + rdx + RAM_HDR + 8]      ; 8: the 0 that ends the list stays
         cmp rax, LX_RAM
         ja .full
         lea rdi, [lx_ram + r12]
@@ -3176,7 +3255,7 @@ lx_fwrite:                      ; a file: rax = it, rsi = buf, rdx = n
         mov [rbx + F_POS], rax
 .at:    mov r8, [rbx + F_POS]
         add r8, rdx             ; where the write ends
-        lea rax, [lx_ram]
+        mov rax, lx_ram
         cmp rcx, rax
         jb .move                ; built in: it moves to memory
         mov rax, [rcx]
@@ -7660,8 +7739,8 @@ lx_xsave:       resb 1          ; 1: the CPU has XSAVE, and AVX is on if it has 
 lx_ofiles:      resb LX_FILES * F_SIZE
 lx_ram_used:    resq 1
 lx_nent:        resb RAM_HDR    ; a new entry, before it has a place
-                alignb 8
-lx_ram:         resb LX_RAM
+                alignb 4096
+lx_rampd:       resq 512        ; the page directory of lx_ram
 lx_chans:       resb LX_CHANS * 16
 lx_ptys:        resb LX_PTYS * PT_SIZE
 lx_lsn:         resb LX_LSN * LS_SIZE

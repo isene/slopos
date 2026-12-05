@@ -420,7 +420,12 @@ irq:    push rax
         jb .m
         out 0xA0, al
 .m:     out 0x20, al
-        pop r11
+        test esi, esi           ; the timer: a brick may take the CPU back from a program
+        jnz .back
+        cmp qword [tick_hook], 0
+        je .back
+        call [tick_hook]
+.back:  pop r11
         pop r10
         pop r9
         pop r8
@@ -616,6 +621,7 @@ unplugged:      resb NBRICKS    ; 1 for a brick that broke
 catchers:       resq NBRICKS    ; where a brick catches its own faults, 0 for none
 pf_hook:        resq 1          ; a brick that gives memory on a page fault (it goes on
                                 ; to fault.go when the fault is not its own), 0 for none
+tick_hook:      resq 1          ; a brick called on each timer tick, interrupts off, 0 for none
 img_phys:       resq 1          ; the physical address of image
 tss:            resb 104
         alignb 4096

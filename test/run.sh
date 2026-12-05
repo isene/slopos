@@ -214,9 +214,9 @@ has "bigmem: 8 GiB set aside, 2 GiB used and given back" \
     && ok "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused" \
     || bad "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused"
 type_line "share"
-has "share: vfork, threads, packets, sysinfo, maps, timers, pwrite, fd passing, memfd and eventfd work" \
-    && ok "vfork waits, threads share fds, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket" \
-    || bad "vfork waits, threads share fds, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket"
+has "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd and eventfd work" \
+    && ok "vfork waits, threads share fds, a spinning thread lets others run, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket" \
+    || bad "vfork waits, threads share fds, a spinning thread lets others run, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket"
 type_line "net"
 has "net: 256 KiB went to cat and came back in order" \
     && ok "a TCP connection carries 256 KiB to a program outside and back" \
