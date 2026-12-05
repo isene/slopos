@@ -1,8 +1,8 @@
-# SlopOS - A Lego-Simple Operating System in Assembly
+# SlopOS - Simple Lego Open Project OS
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.3-blue)
+![Version](https://img.shields.io/badge/version-0.0.4-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -14,9 +14,10 @@
 SlopOS is a tiny operating system in x86-64 assembly, built like Lego: a
 base, and bricks that snap onto it. It boots on a UEFI PC, draws text on
 the screen, reads the keyboard and the serial port, and runs a small shell.
-The whole thing is one 12 KB file. It also runs bare, the CHasm shell,
-from the same file Linux runs, unchanged, and bare can start show, the
-CHasm pager.
+The whole thing is one 12 KB file. Add the linux brick and it runs CHasm
+programs from the same files Linux runs, unchanged: bare, the CHasm shell,
+and the whole CHasm desktop, with frame (the display server), tile (the
+window manager) and glass (the terminal).
 
 It started as a question: can Claude Code write a working OS? The name is
 a joke on the "AI slop" fight. It does not try to save battery.
@@ -33,8 +34,9 @@ The whole design fits in six lines:
 
 1. **One file boots.** `slopos.efi` is a UEFI program. UEFI hands over the
    screen and a map of the memory, then SlopOS takes the machine.
-2. **One place to live.** One CPU, one address space. No processes and
-   no memory allocator: every buffer has a fixed size.
+2. **One place to live.** One CPU and one address space for the base and
+   its bricks, and no memory allocator: every buffer has a fixed size.
+   Only the linux brick hands out memory, to the programs it runs.
 3. **One message shape.** 32 bytes: a type, a number `n`, and three data
    words. Text rides inside the message, 24 bytes at a time, so bricks
    never share memory.
@@ -53,10 +55,11 @@ Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
 | Brick | What it does |
 |-------|--------------|
 | serial   | Prints `TEXT` to the first serial port; turns bytes from it into `KEY`s |
-| screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines; reads terminal codes |
-| keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout) |
+| screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines; reads terminal codes; steps aside while a program draws the screen |
+| keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout), and passes each raw code on as `SCAN` |
+| timer    | Ticks 100 times a second and sends `TICK` (comes with the linux brick) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
-| linux    | Runs bare and the programs it starts, answering their Linux system calls (`make bare`) |
+| linux    | Runs Linux programs, answering their system calls: bare (`make bare`) or the CHasm desktop (`make desk`) |
 
 ## The message types
 
@@ -70,6 +73,9 @@ Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
 | `FAULT` | A brick broke and was unplugged: `n` is the CPU fault, then the brick and the address |
 | `RESUME` | The linux brick runs its program a bit further (it sends this to itself) |
 | `SIZE`  | How much text the screen fits: `n` columns, the first data word rows |
+| `TICK`  | The timer ticked: the first data word is milliseconds since boot |
+| `SCAN`  | `n` is a raw scan code from the PS/2 keyboard |
+| `DISPLAY` | `n` is 1 while a program draws the whole screen, 0 when it gives it back |
 
 New types go in `types.inc`.
 
@@ -109,6 +115,7 @@ make test       # boots it in QEMU and types at it; needs qemu-system-x86_64 and
 make run        # try it in this terminal, over the serial port (Ctrl-A X quits)
 make window     # the same in a QEMU window, to see the screen
 make bare       # run bare, the CHasm shell, in place of the shell
+make desk       # the CHasm desktop in a QEMU window (QEMU gets 2 GiB)
 ```
 
 On Debian and Ubuntu, `apt install nasm qemu-system-x86 ovmf` gives all
@@ -123,25 +130,47 @@ in assembly. `make bare` builds SlopOS with the linux brick in place of the
 shell, and the brick carries a copy of bare (`programs/bare`), byte for byte
 the file Linux runs.
 
-The brick copies bare to its usual address (`0x400000`) in 8 MiB of free
-memory and starts it. When bare makes a system call, the CPU jumps into
-the brick, which answers 35 of them: keys for `read`, `TEXT` for `write`,
-a terminal for `ioctl`, and files for `open`, `stat` and `getdents64`.
-bare runs until it waits for a key; then the loop goes on with other
-messages.
+The brick loads bare at its usual address (`0x400000`) and starts it.
+When bare makes a system call, the CPU jumps into the brick, which
+answers 83 of them: keys for `read`, `TEXT` for `write`, a terminal for
+`ioctl`, and files for `open`, `stat` and `getdents64`. bare runs until it
+waits for a key; then the loop goes on with other messages.
 
-Three files are built in, and they can only be read: `/bin/bare`,
-`/bin/show` and `/README.md`. Type `show README.md` and
+The files are built in, and they can only be read: `/bin/bare`,
+`/bin/show` and `/README.md`, plus the desktop's programs, settings and
+font with `make desk`. A write to a file goes nowhere. Type `show README.md` and
 [show](https://github.com/isene/show), the CHasm pager, pages through this
 file; `q` brings bare back.
 
 ![show on SlopOS](img/show.png)
 
-SlopOS has one set of addresses, so `fork` is faked. The brick copies
-bare's 8 MiB to a second 8 MiB and points the addresses there. The copy
-calls `execve`, which loads show over it. When show ends, the brick points
-the addresses back at bare's 8 MiB, and bare's `wait4` finds show already
-ended.
+Each program gets its own memory: its own first GiB of addresses, made
+of 2 MiB pieces. `fork` copies the pieces, `execve` replaces them, and
+when a program waits (for a key, a byte from another program, a child)
+the next one runs.
+
+## Running the CHasm desktop
+
+![The CHasm desktop on SlopOS](img/desktop.png)
+
+`make desk` boots the CHasm desktop. The linux brick starts frame, the
+CHasm X11 display server, and tile, the window manager. tile starts its
+status bar and glass, the terminal, and glass starts bare. All of them
+are the files Linux runs.
+
+The brick plays the parts of Linux they use:
+
+- a screen, `/dev/dri/card0`: frame draws a picture in memory and asks
+  to show it, and the brick copies it to the real screen;
+- a keyboard, `/dev/input/event0`, fed by the PS/2 keyboard;
+- Unix sockets, so tile and glass talk X11 to frame;
+- terminals (`/dev/ptmx`), so glass can run bare;
+- pipes, `poll`, the clock, and word when a child program ends.
+
+Mod4 (the Windows key) + Return opens another glass, and Mod4+Tab
+changes the layout. The settings are in `programs/`: `tilerc`,
+`striprc`, `glassrc` and `framerc`. The idle desktop costs QEMU about
+1% of one CPU core.
 
 ## On a real PC
 
@@ -164,10 +193,9 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 
 ## What it cannot do yet
 
-No disk, network, USB, mouse, timer or sound. The only files are the
-three built in, and nothing can be written. No power saving beyond
-halting the CPU between interrupts. bare runs one program at a time,
-and pipes (`a | b`) do not work.
+No disk, network, USB, mouse or sound. The only files are the ones
+built in, and nothing written to a file is kept. No power saving beyond
+halting the CPU between interrupts.
 
 ## License
 

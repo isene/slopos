@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.4 (2026-12-05)
+
+- The CHasm desktop runs: `make desk` boots frame, tile, its status bar
+  and glass with bare inside, all unchanged.
+- The linux brick runs many programs at once, each in its own memory,
+  taking turns whenever one waits. `fork` copies a program and `execve`
+  replaces it.
+- New in the linux brick: pipes, Unix sockets, terminals (`/dev/ptmx`),
+  `poll`, a screen (`/dev/dri/card0`), a keyboard (`/dev/input/event0`),
+  word when a child ends (`SIGCHLD`, `signalfd`) and the clock.
+- New timer brick: 100 ticks a second (`TICK`).
+- The keyboard brick passes raw scan codes on (`SCAN`), and the screen
+  brick steps aside while a program draws the screen (`DISPLAY`).
+- The base reaches all memory at a second address, gives interrupts
+  their own stack, and lets a brick catch its own faults.
+
 ## 0.0.3 (2026-12-05)
 
 - bare starts programs: the linux brick has three built-in files

@@ -37,6 +37,11 @@ keyboard:
         test al, 0x20           ; a mouse byte: drop it
         in al, 0x60
         jnz .read
+        push rax
+        movzx esi, al           ; the raw code, for programs that read keys themselves
+        mov edi, SCAN
+        call send
+        pop rax
         call .scan
         jmp .read
 .done:  ret

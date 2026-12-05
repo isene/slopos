@@ -1,8 +1,10 @@
 # make: build slopos.efi    make test: check it in QEMU
 # make run: try it in this terminal (Ctrl-A X quits)    make window: see its screen
 # make bare: the same, running bare (the CHasm shell) in place of the shell
+# make desk: the CHasm desktop (frame, tile, glass) in a QEMU window
 OVMF ?= /usr/share/OVMF
-QEMU = qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m 256 -net none \
+MEM = 256
+QEMU = qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m $(MEM) -net none \
 	-drive if=pflash,format=raw,readonly=on,file=$(OVMF)/OVMF_CODE_4M.fd \
 	-drive if=pflash,format=raw,file=build/vars.fd \
 	-drive if=virtio,format=raw,file=fat:rw:$(ESP)
@@ -37,7 +39,17 @@ bare: slopos-bare.efi build/vars.fd
 	cp slopos-bare.efi build/bare/EFI/BOOT/BOOTX64.EFI
 	$(QEMU) -nographic
 
-clean:
-	rm -rf slopos.efi slopos-bare.efi build
+slopos-desk.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md
+	nasm -f bin -dDESK slopos.asm -o $@
 
-.PHONY: test run window bare clean
+desk: ESP = build/desk
+desk: MEM = 2048
+desk: slopos-desk.efi build/vars.fd
+	mkdir -p build/desk/EFI/BOOT
+	cp slopos-desk.efi build/desk/EFI/BOOT/BOOTX64.EFI
+	$(QEMU) -serial stdio
+
+clean:
+	rm -rf slopos.efi slopos-bare.efi slopos-desk.efi build
+
+.PHONY: test run window bare desk clean

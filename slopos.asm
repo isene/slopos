@@ -6,6 +6,8 @@ bits 64
 default rel
 
 VBASE   equ 0xFFFFFFFF80000000  ; where we run: our own page tables map us here
+PHYS    equ 0xFFFF800000000000  ; all memory is also here: physical address a is at PHYS + a
+IMG_MAX equ 4                   ; the image may be up to this many times 2 MiB
 CODE_SEL equ 0x08               ; our code segment; data is the next one, 0x10
 Q_LEN   equ 256                 ; messages the queue can hold (a power of two)
 MM_MAX  equ 65536               ; room for UEFI's memory map
@@ -134,6 +136,17 @@ start:                          ; rcx = our handle, rdx = UEFI's system table
         lea rax, [pdpt_low]
         or rax, 3
         mov [pml4], rax
+        lea rdi, [pdpt_phys]    ; and all of it again at PHYS, which no brick moves
+        mov eax, 0x83
+        xor ecx, ecx
+.phys:  mov [rdi + rcx * 8], rax
+        add rax, 0x40000000
+        inc ecx
+        cmp ecx, 512
+        jb .phys
+        lea rax, [pdpt_phys]
+        or rax, 3
+        mov [pml4 + 256 * 8], rax
         lea rax, [pdpt_high]    ; and we go at VBASE, in 4 KiB pages (2 MiB at most)
         or rax, 3
         mov [pml4 + 511 * 8], rax
@@ -142,9 +155,16 @@ start:                          ; rcx = our handle, rdx = UEFI's system table
         mov [pdpt_high + 510 * 8], rax
         lea rax, [pt_high]
         or rax, 3
-        mov [pd_high], rax
+        lea rdi, [pd_high]      ; an index rules out rip-relative, and VBASE is not mapped yet
+        xor ecx, ecx
+.pts:   mov [rdi + rcx * 8], rax
+        add rax, 4096
+        inc ecx
+        cmp ecx, IMG_MAX
+        jb .pts
         lea rdi, [pt_high]
         lea rax, [image]
+        mov [img_phys], rax     ; where UEFI put us, for bricks that need a physical address
         or rax, 3
         mov ecx, image_end - image
         shr ecx, 12
@@ -167,7 +187,26 @@ start:                          ; rcx = our handle, rdx = UEFI's system table
         lea rax, [.cs]
         push rax
         retfq
-.cs:    call idt_setup
+.cs:    lea rax, [tss]          ; a task segment, only for its interrupt stack: an
+        lea rdi, [gdt + 24]     ; interrupt then never writes below a program's stack
+        mov word [rdi], 103
+        mov [rdi + 2], ax
+        shr rax, 16
+        mov [rdi + 4], al
+        mov byte [rdi + 5], 0x89
+        mov [rdi + 7], ah
+        shr rax, 16
+        mov [rdi + 8], eax
+        lea rax, [irq_stack_top]
+        mov [tss + 36], rax     ; IST1
+        mov word [tss + 102], 104
+        mov eax, 0x18
+        ltr ax
+        cmp qword [fb_base], 0  ; reach the screen through PHYS, since programs
+        je .nofb                ; get the low addresses as their own
+        mov rax, PHYS
+        add [fb_base], rax
+.nofb:  call idt_setup
         call pic_setup
         mov dword [current], -1
         mov edi, START
@@ -270,6 +309,14 @@ irq_on: mov ecx, edi
 
 ; power: reboot (edi = 0) or switch off (edi = 2), through UEFI's runtime services.
 power:  cli
+        lea rax, [pd_low]       ; the first GiB as UEFI left it, for its code there
+        lea rcx, [image]
+        sub rax, rcx
+        add rax, [img_phys]
+        or rax, 3
+        mov [pdpt_low], rax
+        mov rax, cr3
+        mov cr3, rax
         mov ecx, edi
         xor edx, edx
         xor r8d, r8d
@@ -313,7 +360,7 @@ idt_setup:
 .e:     mov rax, rsi
         mov [rdi], ax
         mov [rdi + 2], r8w
-        mov word [rdi + 4], 0x8E00      ; present, interrupt gate
+        mov word [rdi + 4], 0x8E01      ; present, interrupt gate, on the interrupt stack
         shr rax, 16
         mov [rdi + 6], ax
         shr rax, 16
@@ -380,9 +427,15 @@ irq:    push rax
         iretq
 
 ; A CPU fault. In a brick: unplug it, report it, go on. In the base: stop.
+; A brick that set catchers[its number] handles its own faults there instead.
 fault:  mov eax, [current]      ; stack: fault number, error code, address
         test eax, eax
         js .base
+        mov rcx, [catchers + rax * 8]
+        test rcx, rcx
+        jz .unplug
+        jmp rcx
+.unplug:
         mov byte [unplugged + rax], 1
         mov edi, FAULT
         mov esi, [rsp]
@@ -411,7 +464,8 @@ gop_guid:
 gdt:    dq 0
         dq 0x00AF9A000000FFFF   ; 0x08: 64-bit code
         dq 0x00CF92000000FFFF   ; 0x10: data
-gdtr:   dw 23
+        dq 0, 0                 ; 0x18: the task segment, filled in at boot
+gdtr:   dw 39
         dq gdt
 idtr:   dw 48 * 16 - 1
         dq idt
@@ -466,17 +520,24 @@ q_tail:         resd 1
 q_lost:         resd 1          ; messages dropped on a full queue
 current:        resd 1          ; the brick running now, -1 for the base
 unplugged:      resb NBRICKS    ; 1 for a brick that broke
+        alignb 8
+catchers:       resq NBRICKS    ; where a brick catches its own faults, 0 for none
+img_phys:       resq 1          ; the physical address of image
+tss:            resb 104
         alignb 4096
 pml4:           resq 512        ; our page tables
 pdpt_low:       resq 512
 pdpt_high:      resq 512
+pdpt_phys:      resq 512
 pd_high:        resq 512
-pt_high:        resq 512
+pt_high:        resq 512 * IMG_MAX
 pd_low:         resq 512
 msg:            resb 32         ; the message being handed out
 queue:          resb Q_LEN * 32
 idt:            resb 48 * 16
 mm_buf:         resb MM_MAX
+irq_stack:      resb 16384
+irq_stack_top:
 stack:          resb 65536
 stack_top:
         alignb 0x1000

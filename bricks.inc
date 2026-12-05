@@ -2,8 +2,15 @@
 BRICK serial
 BRICK screen
 BRICK keyboard
+%ifdef DESK
+  %define LINUX
+%endif
 %ifdef BARE
-BRICK linux             ; built by make bare: runs bare, the CHasm shell, in place of shell
+  %define LINUX
+%endif
+%ifdef LINUX
+BRICK timer
+BRICK linux             ; make bare / make desk: runs Linux programs in place of shell
 %else
 BRICK shell
 %endif

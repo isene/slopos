@@ -1,0 +1,6 @@
+# glass on SlopOS
+bg = #000000
+fg = #ffffff
+cursor = #dd2222
+font_size = 18
+font_path = /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf

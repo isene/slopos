@@ -8,17 +8,19 @@ OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
 nasm -f bin -dBARE slopos.asm -o "$T/bare.efi" || exit 1
+nasm -f bin -dDESK slopos.asm -o "$T/desk.efi" || exit 1
 Q=
 trap 'kill $Q 2>/dev/null; rm -rf "$T"' EXIT
-# boot IMAGE: start QEMU on it, with its serial port on fd 3 and its monitor on fd 4
+# boot IMAGE [MiB]: start QEMU on it, with its serial port on fd 3 and its monitor on fd 4
 boot() {
+    kill $Q 2>/dev/null
     rm -rf "$T/esp" "$T"/s.* "$T"/m.* "$T/serial"
     mkdir -p "$T/esp/EFI/BOOT"
     cp "$1" "$T/esp/EFI/BOOT/BOOTX64.EFI"
     cp $OVMF/OVMF_VARS_4M.fd "$T/vars.fd"
     mkfifo "$T/s.in" "$T/s.out" "$T/m.in" "$T/m.out"
     # An IDE disk made one boot in three stall in the firmware; virtio does not.
-    qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m 256 -net none -display none \
+    qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m "${2:-256}" -net none -display none \
         -drive if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd \
         -drive if=pflash,format=raw,file="$T/vars.fd" \
         -drive if=virtio,format=raw,file=fat:rw:"$T/esp" \
@@ -117,7 +119,7 @@ red=$(ink "$T/c.ppm" ff0000)
 [ "$red" -gt 100 ] && ok "the screen draws bare's red prompt ($red red pixels)" \
     || bad "the screen draws bare's red prompt ($red red pixels)"
 type_line "show README.md"
-has "# SlopOS - A Lego-Simple" && has "README.md  L1-" \
+has "# SlopOS - Simple Lego Open Project OS" && has "README.md  L1-" \
     && ok "bare starts show, which reads a built-in file" || bad "bare starts show, which reads a built-in file"
 top=$(ink "$T/d.ppm" f2e8cf 13)
 [ "$top" -gt 50 ] && ok "a full last line does not scroll the page ($top text pixels on top)" \
@@ -138,5 +140,24 @@ has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" 
 printf q >&3
 type_line exit
 has "[bare has ended]" && ok "exit ends bare" || bad "exit ends bare"
+
+exec 3>&- 4>&-
+boot "$T/desk.efi" 2048
+has "frame: first PAGE_FLIP rc=0" && ok "frame, the CHasm display server, takes the screen" \
+    || bad "frame, the CHasm display server, takes the screen"
+has "tile: fork-exec: glass" && ok "tile starts the status bar and glass" || bad "tile starts the status bar and glass"
+sleep 3
+clock=$(ink "$T/f.ppm" eeeeee 22)
+[ "$clock" -gt 100 ] && ok "the status bar draws the clock ($clock pixels)" \
+    || bad "the status bar draws the clock ($clock pixels)"
+red=$(ink "$T/f.ppm" ff0000 60)
+[ "$red" -gt 100 ] && ok "glass shows bare's red prompt ($red red pixels)" \
+    || bad "glass shows bare's red prompt ($red red pixels)"
+white=$(ink "$T/f.ppm" ffffff 130)
+keys p w d ret
+sleep 2
+white2=$(ink "$T/g.ppm" ffffff 130)
+[ "$white2" -gt $((white + 100)) ] && ok "keys reach bare in glass, through frame ($white -> $white2 white pixels)" \
+    || bad "keys reach bare in glass, through frame ($white -> $white2 white pixels)"
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; tail -c 800 "$T/serial"; }
 exit $fails

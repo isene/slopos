@@ -1,0 +1,19 @@
+# tile on SlopOS: the status bar and one terminal at start
+exec tile-strip
+exec glass
+bind Mod4+Return        exec glass
+bind Mod4+q             kill
+bind Mod4+Tab           layout toggle
+bind Mod4+Right         workspace next-populated
+bind Mod4+Left          workspace prev-populated
+bind Mod4+1             workspace 1
+bind Mod4+2             workspace 2
+bind Mod4+3             workspace 3
+bind Mod4+Shift+1       move-to 1
+bind Mod4+Shift+2       move-to 2
+bind Mod4+Shift+3       move-to 3
+strip_height     = 22
+gap_inner        = 4
+bar_bg           = #111111
+tab_palette      = #ee4444,#44ee44,#4444ee,#dddd00,#cc00ee,#ff5c00,#00b7ff,#c58f4f
+border_focused   = #ffffff

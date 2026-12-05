@@ -1,0 +1,2 @@
+# frame on SlopOS: the screen never blanks
+blank_timeout = 0

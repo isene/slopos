@@ -1,0 +1,8 @@
+# tile-strip on SlopOS: built-in segments only
+height     = 22
+bg         = #000000
+fg         = #cccccc
+gap        = 8
+segment ws       #cccccc @workspaces  0
+segment wintitle +8 #cccccc @wintitle:25  0
+segment time     +16 #eeeeee @clock          60

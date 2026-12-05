@@ -12,6 +12,10 @@ screen:
         cmp qword [fb_base], 0
         je .done                ; no screen
         mov eax, [rdi]
+        cmp eax, DISPLAY
+        je .display
+        cmp byte [sc_off], 0
+        jne .done               ; a program draws the screen now
         cmp eax, TEXT
         je .text
         cmp eax, CLEAR
@@ -58,6 +62,12 @@ screen:
         mov [sc_fg], eax
         mov [sc_paper], ecx
         jmp screen_clear
+.display:
+        mov eax, [rdi + 4]
+        mov [sc_off], al
+        test eax, eax
+        jz screen_redraw        ; the screen is ours again
+        ret
 .text:  push rbx
         push r12
         lea rbx, [rdi + 8]
@@ -597,4 +607,5 @@ sc_alt_text:    resb SC_COLS * SC_ROWS  ; what screen_away kept, in the same ord
                 resd SC_COLS * SC_ROWS
                 resd 2
 sc_alt:         resb 1          ; on the other screen
+sc_off:         resb 1          ; a program draws the screen: draw nothing
 section .text
