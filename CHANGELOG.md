@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.5 (2026-12-05)
+
+- Fe2O3 runs: scribe, the Rust editor, opens files, takes keys and quits,
+  in glass on the desktop and straight in bare (`/bin/scribe`).
+- New in the linux brick: `arch_prctl` (each program's FS base, loaded
+  when it runs), `epoll`, `getrandom`, `set_tid_address`, `sigaltstack`,
+  `brk` (none, so musl takes `mmap`), the terminal settings calls musl
+  uses (`TCGETS2`), and `AT_PHDR` and friends on a new program's stack.
+  93 system calls in all.
+- `/dev/tty` is the terminal on the program's fd 0, so a program in glass
+  reads glass's size, not the console's.
+- `readlink` says a path is no link (`EINVAL`), as Linux does for files.
+- The image may now be 16 MiB.
+
 ## 0.0.4 (2026-12-05)
 
 - The CHasm desktop runs: `make desk` boots frame, tile, its status bar

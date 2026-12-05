@@ -43,6 +43,7 @@ P_FD     equ 56                 ; LX_FDS open files
 P_CLOEX  equ P_FD + LX_FDS * 8  ; a byte per fd: close it on execve
 P_CWD    equ P_CLOEX + LX_FDS   ; 256 bytes: its folder
 P_NAME   equ P_CWD + 256        ; 16 bytes: its name, for messages
+P_FS     equ 616                ; dq: its FS base, where musl keeps thread-local data
 P_FX     equ 640                ; 512 bytes: its SSE registers while it waits
 P_SIZE   equ 1152
 
@@ -53,7 +54,9 @@ F_POS    equ 8                  ; dq: how far it was read
 F_A      equ 16                 ; dq: the file's entry, a channel, a terminal...
 F_B      equ 24                 ; dq: a second channel, a listener
 F_FLAGS  equ 32                 ; dd: O_NONBLOCK
-F_SIZE   equ 64
+F_EP     equ 40                 ; epoll: EP_N watched fds (fd + 1, events, data)
+EP_N     equ 5
+F_SIZE   equ 128
 FT_TTY   equ 1                  ; the console
 FT_FILE  equ 2                  ; a built-in file or folder (F_A: its entry)
 FT_PIPER equ 3                  ; F_A: the channel
@@ -66,7 +69,8 @@ FT_DRM   equ 9                  ; /dev/dri/card0: the screen
 FT_KBD   equ 10                 ; /dev/input/event0: the keyboard
 FT_NULL  equ 11                 ; /dev/null, and files opened for writing
 FT_SIGFD equ 12                 ; signalfd: hears SIGCHLD
-FT_LAST  equ 12
+FT_EPOLL equ 13                 ; epoll: a list of fds to watch
+FT_LAST  equ 13
 
 CH_HEAD  equ 0                  ; a channel: dd read and write counts that never wrap
 CH_TAIL  equ 4                  ; back, then how many read and write ends are open
@@ -494,7 +498,11 @@ lx_enter:
         call lx_use
         mov rdi, [lx_cur]
         fxrstor [rdi + P_FX]
-        mov rsp, [rdi + P_RSP]
+        mov rax, [rdi + P_FS]   ; its FS base, only when it differs from the last one
+        cmp rax, [lx_fsnow]
+        je .fs
+        call lx_setfs
+.fs:    mov rsp, [rdi + P_RSP]
         xor eax, eax
         pop r15
         pop r14
@@ -661,6 +669,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXCALL 9, lx_mmap
         LXCALL 10, lx_zero      ; mprotect
         LXCALL 11, lx_munmap
+        LXCALL 12, lx_zero      ; brk: none, so musl's malloc takes mmap
         LXCALL 13, lx_sigaction
         LXCALL 14, lx_zero      ; rt_sigprocmask
         LXCALL 16, lx_ioctl
@@ -705,7 +714,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXCALL 84, lx_zero      ; rmdir
         LXCALL 85, lx_creat
         LXCALL 87, lx_zero      ; unlink
-        LXCALL 89, lx_enoent    ; readlink
+        LXCALL 89, lx_einval    ; readlink: there are no links
         LXCALL 90, lx_zero      ; chmod
         LXCALL 91, lx_zero      ; fchmod
         LXCALL 95, lx_umask
@@ -720,18 +729,27 @@ lx_calls:                       ; the Linux system calls answered here
         LXCALL 112, lx_getpid   ; setsid
         LXCALL 121, lx_getpgid
         LXCALL 124, lx_getpgid  ; getsid
+        LXCALL 131, lx_zero     ; sigaltstack
         LXCALL 157, lx_zero     ; prctl
+        LXCALL 158, lx_archprctl
         LXCALL 201, lx_time
         LXCALL 202, lx_zero     ; futex
+        LXCALL 213, lx_epcreate ; epoll_create
         LXCALL 217, lx_getdents
+        LXCALL 218, lx_getpid   ; set_tid_address
         LXCALL 228, lx_clock
         LXCALL 230, lx_clocksleep
         LXCALL 231, lx_exit     ; exit_group
+        LXCALL 232, lx_epwait   ; epoll_wait
+        LXCALL 233, lx_epctl
+        LXCALL 281, lx_epwait   ; epoll_pwait
         LXCALL 282, lx_signalfd
         LXCALL 288, lx_accept4
         LXCALL 289, lx_signalfd4
+        LXCALL 291, lx_epcreate ; epoll_create1
         LXCALL 292, lx_dup2     ; dup3
         LXCALL 293, lx_pipe2
+        LXCALL 318, lx_random   ; getrandom
         dd -1
 
 lx_zero:
@@ -1059,6 +1077,49 @@ lx_getpgid:
         ret
 lx_umask:
         mov eax, 0o22
+        ret
+
+lx_archprctl:                   ; arch_prctl(code, addr): ARCH_SET_FS only
+        cmp edi, 0x1002
+        jne lx_einval
+        mov rax, [lx_cur]
+        mov [rax + P_FS], rsi
+        mov rax, rsi
+        call lx_setfs
+        xor eax, eax
+        ret
+
+; lx_setfs: rax = the FS base to load. Keeps rdi and rsi.
+lx_setfs:
+        mov [lx_fsnow], rax
+        mov rdx, rax
+        shr rdx, 32
+        mov ecx, 0xC0000100     ; MSR_FS_BASE
+        wrmsr
+        ret
+
+lx_random:                      ; getrandom(buf, n, flags): xorshift bytes from the clock
+        mov rcx, rsi
+        rdtsc
+        shl rdx, 32
+        or rax, rdx
+        xor rax, [lx_seed]
+.b:     test rcx, rcx
+        jz .d
+        mov rdx, rax
+        shl rdx, 13
+        xor rax, rdx
+        mov rdx, rax
+        shr rdx, 7
+        xor rax, rdx
+        mov rdx, rax
+        shl rdx, 17
+        xor rax, rdx
+        stosb
+        dec rcx
+        jmp .b
+.d:     mov [lx_seed], rax
+        mov rax, rsi
         ret
 
 lx_fork:                        ; fork: a copy of the program, which gets 0
@@ -1473,7 +1534,7 @@ lx_load:
         mov r8, rdx             ; r8 = the strings
         mov eax, [lx_args]
         mov ecx, [lx_args + 4]
-        lea r9, [rax + rcx + 5] ; argc, the words, 0, the settings, 0, an empty auxv
+        lea r9, [rax + rcx + 13]        ; argc, the words, 0, the settings, 0, auxv
         shl r9, 3
         sub rdx, r9
         and rdx, -16            ; the stack pointer, at argc
@@ -1484,7 +1545,43 @@ lx_load:
         call .ptrs
         mov r9d, [lx_args + 4]
         call .ptrs
-        xor eax, eax            ; auxv ends at once: AT_NULL
+        mov r12, [rbx + 32]     ; auxv: where the headers are, for musl's thread-local data
+        add r12, rbx
+        movzx r13d, word [rbx + 56]
+        xor r9d, r9d            ; r9 = the headers in memory: in the piece at file offset 0
+.ah:    test r13d, r13d
+        jz .ahd
+        cmp dword [r12], 1
+        jne .ahn
+        cmp qword [r12 + 8], 0
+        jne .ahn
+        mov r9, [r12 + 16]
+        add r9, [rbx + 32]
+        jmp .ahd
+.ahn:   movzx eax, word [rbx + 54]
+        add r12, rax
+        dec r13d
+        jmp .ah
+.ahd:   movzx ecx, word [rbx + 56]
+        test r9, r9
+        cmovz ecx, r9d          ; not in memory: say there are none
+        mov eax, 3              ; AT_PHDR
+        stosq
+        mov rax, r9
+        stosq
+        mov eax, 4              ; AT_PHENT
+        stosq
+        movzx eax, word [rbx + 54]
+        stosq
+        mov eax, 5              ; AT_PHNUM
+        stosq
+        mov eax, ecx
+        stosq
+        mov eax, 6              ; AT_PAGESZ
+        stosq
+        mov eax, 4096
+        stosq
+        xor eax, eax            ; AT_NULL
         stosq
         stosq
         mov rax, [rbx + 24]
@@ -1961,7 +2058,18 @@ lx_open:                        ; open(path, flags)
 .dev:   mov eax, [rax + 8]      ; what the device is
         cmp eax, FT_PTM
         je lx_ptmx
-        call lx_fnew
+        cmp eax, FT_TTY         ; /dev/tty: the terminal on fd 0, when ptmx made it
+        jne .mk
+        xor edi, edi
+        call lx_fd
+        test rax, rax
+        jz .con
+        cmp dword [rax + F_TYPE], FT_PTS
+        jne .con
+        mov ecx, [rax + F_A]
+        jmp lx_ptsopen
+.con:   mov eax, FT_TTY
+.mk:    call lx_fnew
         jmp lx_install
 
 lx_creat:                       ; creat(path, mode): a file whose writes go nowhere
@@ -2197,7 +2305,7 @@ lx_read:                        ; read(fd, buf, n)
         lea rdi, [lx_rtab]
         jmp [rdi + rcx * 8]
 lx_rtab: dq lx_ebadf, lx_ttyread, lx_fread, lx_piperead, lx_ebadf, lx_sockread
-        dq lx_einval, lx_ptmread, lx_ptsread, lx_zero, lx_kbdread, lx_zero, lx_sigread
+        dq lx_einval, lx_ptmread, lx_ptsread, lx_zero, lx_kbdread, lx_zero, lx_sigread, lx_einval
 
 lx_write:                       ; write(fd, buf, n)
         call lx_fd
@@ -2207,7 +2315,7 @@ lx_write:                       ; write(fd, buf, n)
         lea rdi, [lx_wtab]
         jmp [rdi + rcx * 8]
 lx_wtab: dq lx_ebadf, lx_ttywrite, lx_ebadf, lx_ebadf, lx_pipewrite, lx_sockwrite
-        dq lx_einval, lx_ptywrite, lx_ptywrite, lx_einval, lx_count, lx_count, lx_einval
+        dq lx_einval, lx_ptywrite, lx_ptywrite, lx_einval, lx_count, lx_count, lx_einval, lx_einval
 lx_count:
         mov rax, rdx
         ret
@@ -3147,6 +3255,116 @@ lx_getsockopt:                  ; getsockopt(fd, level, name, val, len): zeros
 
 ; ---- Waiting on many files ----
 
+lx_epcreate:                    ; epoll_create1(flags): a list of fds to watch
+        mov esi, edi            ; EPOLL_CLOEXEC is O_CLOEXEC
+        mov eax, FT_EPOLL
+        call lx_fnew
+        jmp lx_install
+
+lx_epctl:                       ; epoll_ctl(epfd, op, fd, event)
+        call lx_fd
+        test rax, rax
+        jz lx_ebadf
+        cmp dword [rax + F_TYPE], FT_EPOLL
+        jne lx_einval
+        inc edx                 ; kept as fd + 1, so 0 is a free entry
+        lea r8, [rax + F_EP]
+        mov ecx, EP_N
+.f:     cmp [r8], edx
+        je .got
+        add r8, 16
+        dec ecx
+        jnz .f
+        cmp esi, 1              ; EPOLL_CTL_ADD: take a free entry
+        jne lx_enoent
+        lea r8, [rax + F_EP]
+        mov ecx, EP_N
+.free:  cmp dword [r8], 0
+        je .set
+        add r8, 16
+        dec ecx
+        jnz .free
+        mov rax, -28            ; ENOSPC
+        ret
+.got:   cmp esi, 2              ; EPOLL_CTL_DEL
+        je .del
+        cmp esi, 3              ; EPOLL_CTL_MOD
+        jne .exist
+.set:   mov [r8], edx
+        mov ecx, [r10]          ; events, then the data the program gets back
+        mov [r8 + 4], ecx
+        mov rcx, [r10 + 4]
+        mov [r8 + 8], rcx
+        jmp lx_zero
+.del:   mov dword [r8], 0
+        jmp lx_zero
+.exist: mov rax, -17            ; EEXIST
+        ret
+
+lx_epwait:                      ; epoll_wait(epfd, events, max, ms): a poll over the list
+        call lx_fd
+        test rax, rax
+        jz lx_ebadf
+        cmp dword [rax + F_TYPE], FT_EPOLL
+        jne lx_einval
+        push rbx
+        push r12
+        push r13
+        push r14
+        mov rbx, rax
+        mov r12, rsi
+        mov r13d, edx
+        mov r14d, r10d
+        sub rsp, EP_N * 8       ; a pollfd for each entry
+        lea r8, [rbx + F_EP]
+        mov r9, rsp
+        mov r10d, EP_N
+.b:     mov edi, [r8]
+        dec edi                 ; the fd, -1 for a free entry
+        js .put
+        call lx_fd              ; a closed fd is left out too
+        test rax, rax
+        jnz .put
+        mov edi, -1
+.put:   mov [r9], edi
+        mov eax, [r8 + 4]
+        mov [r9 + 4], ax
+        mov word [r9 + 6], 0
+        add r8, 16
+        add r9, 8
+        dec r10d
+        jnz .b
+        mov rdi, rsp
+        mov esi, EP_N
+        mov edx, r14d
+        call lx_poll
+        test eax, eax
+        jz .done
+        xor eax, eax            ; eax = events handed back
+        lea r8, [rbx + F_EP]
+        mov r9, rsp
+        mov r10d, EP_N
+.c:     cmp eax, r13d
+        jae .done
+        movzx ecx, word [r9 + 6]
+        test ecx, ecx
+        jz .cn
+        mov [r12], ecx          ; struct epoll_event: events, data, packed
+        mov rcx, [r8 + 8]
+        mov [r12 + 4], rcx
+        add r12, 12
+        inc eax
+.cn:    add r8, 16
+        add r9, 8
+        dec r10d
+        jnz .c
+.done:  add rsp, EP_N * 8
+        pop r14
+        pop r13
+        pop r12
+        pop rbx
+        ret
+
 lx_poll:                        ; poll(fds, n, ms)
         push rbx
         push r12
@@ -3207,7 +3425,7 @@ lx_ready:
         mov ecx, [rax + F_TYPE]
         lea rdx, [lx_ptab]
         jmp [rdx + rcx * 8]
-lx_ptab: dq .none, .tty, .both, .pr, .pw, .sock, .lsn, .ptm, .pts, .drm, .kbd, .both, .sig
+lx_ptab: dq .none, .tty, .both, .pr, .pw, .sock, .lsn, .ptm, .pts, .drm, .kbd, .both, .sig, .none
 .none:  xor eax, eax
         ret
 .both:  mov eax, 5              ; POLLIN | POLLOUT
@@ -3294,6 +3512,14 @@ lx_ioctl:                       ; ioctl(fd, request, arg)
         jz lx_ebadf
         cmp esi, 0x5421         ; FIONBIO
         je .nbio
+        cmp esi, 0x802C542A     ; TCGETS2: musl asks this way; the plain call answers
+        jne .t2
+        mov esi, 0x5401
+.t2:    lea ecx, [esi - 0x402C542B]     ; TCSETS2, TCSETSW2, TCSETSF2
+        cmp ecx, 2
+        ja .t3
+        lea esi, [ecx + 0x5402]
+.t3:
         mov ecx, [rax + F_TYPE]
         cmp ecx, FT_TTY
         je lx_ttyctl
@@ -3830,6 +4056,7 @@ lx_bare:
         LXF EXE, "/bin/bare", "programs/bare"
         LXALIAS "/bin/sh", lx_bare
         LXF EXE, "/bin/show", "programs/show"
+        LXF EXE, "/bin/scribe", "programs/scribe"
 %ifdef DESK
         LXF EXE, "/bin/frame", "programs/frame"
         LXF EXE, "/bin/tile", "programs/tile"
@@ -3881,6 +4108,8 @@ lx_now:         resq 1          ; ms since boot
 lx_epoch:       resq 1          ; seconds since 1970 at boot
 lx_cur:         resq 1          ; the program running now, 0 for none
 lx_host_rsp:    resq 1
+lx_fsnow:       resq 1          ; the FS base loaded now
+lx_seed:        resq 1          ; getrandom's state
 lx_args_end:    resq 1
 lx_nextpid:     resd 1
 lx_kb_head:     resd 1

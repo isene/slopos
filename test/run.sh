@@ -62,7 +62,7 @@ seen_re() {
 type_line() { printf '%s\r' "$1" >&3; }
 keys() { for k in "$@"; do echo "sendkey $k" >&4; sleep 0.05; done; }
 # ink FILE [RRGGBB [ROWS]]: how many pixels on a screen dump have that colour (the text
-# colour if none), in the top ROWS pixel rows if given
+# colour if none), in the top ROWS pixel rows if given (the bottom ones if ROWS < 0)
 ink() {
     rm -f "$1"
     echo "screendump $1" >&4
@@ -73,8 +73,9 @@ import sys
 d = open(sys.argv[1], "rb").read()
 h = d.index(b"255\n") + 4
 w = int(d[:h].split()[1])
-rows = int(sys.argv[3]) or len(d)
-print(d[h:h + rows * w * 3].count(bytes.fromhex(sys.argv[2])))' "$1" "${2:-f2e8cf}" "${3:-0}"
+rows = int(sys.argv[3])
+part = d[h:h + rows * w * 3] if rows > 0 else d[len(d) + rows * w * 3:] if rows < 0 else d[h:]
+print(part.count(bytes.fromhex(sys.argv[2])))' "$1" "${2:-f2e8cf}" "${3:-0}"
 }
 
 seen "slop> " && ok "boots to a prompt" || bad "boots to a prompt"
@@ -133,6 +134,15 @@ grey2=$(ink "$T/e.ppm" 585858)
 type_line "show /nope"
 has "show: cannot open file: /nope" && ok "a program that fails hands back to bare" \
     || bad "a program that fails hands back to bare"
+type_line "scribe /README.md"
+has "NORMAL" && ok "scribe, the Fe2O3 editor, opens a file" || bad "scribe, the Fe2O3 editor, opens a file"
+printf 'jjjjjihello slop\033' >&3
+has "hello slop!" && ok "scribe takes keys and inserts text" || bad "scribe takes keys and inserts text"
+n=$(lines | grep -oF '[?1049l' | wc -l)
+printf ':q!\r' >&3
+for _ in $(seq 100); do [ "$(lines | grep -oF '[?1049l' | wc -l)" -gt "$n" ] && break; sleep 0.1; done
+type_line "show /nope2"
+has "show: cannot open file: /nope2" && ok ":q! quits scribe and bare runs on" || bad ":q! quits scribe and bare runs on"
 type_line "cd bin"
 printf 'show ../RE\t\r' >&3
 has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" \
@@ -159,5 +169,10 @@ sleep 2
 white2=$(ink "$T/g.ppm" ffffff 130)
 [ "$white2" -gt $((white + 100)) ] && ok "keys reach bare in glass, through frame ($white -> $white2 white pixels)" \
     || bad "keys reach bare in glass, through frame ($white -> $white2 white pixels)"
+keys s c r i b e spc slash shift-r shift-e shift-a shift-d shift-m shift-e dot m d ret
+sleep 3
+md=$(ink "$T/h.ppm" 5fd7ff -30)
+[ "$md" -gt 20 ] && ok "scribe in glass fits its status bar to glass's width ($md pixels of ft:md)" \
+    || bad "scribe in glass fits its status bar to glass's width ($md pixels of ft:md)"
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; tail -c 800 "$T/serial"; }
 exit $fails
