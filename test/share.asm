@@ -1,6 +1,10 @@
 ; share: a test program for what WebKit's helpers need from the linux brick. A child
 ; gets two fds through a socket: a memfd and an eventfd. It maps the memfd, reads what
 ; the parent wrote there, writes back, and wakes the parent through the eventfd.
+; First a vfork child (clone with CLONE_VM and CLONE_VFORK, as posix_spawn does) must
+; have run before its parent goes on, an fd a thread opens must be its program's, and
+; a SOCK_SEQPACKET socket must keep each packet apart. sysinfo must tell the memory,
+; /proc/self/maps must open, and a timerfd must fire once.
 ; Build: nasm -f elf64 share.asm -o share.o && ld share.o -o share
 SIZE    equ 4 << 20
 
@@ -8,6 +12,55 @@ default rel
 section .text
 global _start
 _start:
+        mov r15b, 'v'
+        mov eax, 56                     ; clone(CLONE_VM | CLONE_VFORK | SIGCHLD, stack)
+        mov edi, 0x4111
+        lea rsi, [vstack + 4096]
+        xor edx, edx
+        xor r10d, r10d
+        xor r8d, r8d
+        syscall
+        test rax, rax
+        jz vchild
+        js fail
+        cmp byte [vflag], 1             ; it ran first
+        jne fail
+        mov edi, eax
+        mov eax, 61                     ; wait4(it, &status, 0, 0)
+        lea rsi, [status]
+        xor edx, edx
+        xor r10d, r10d
+        syscall
+        cmp dword [status], 0
+        jne fail
+        mov r15b, 't'
+        mov eax, 56                     ; clone(VM, FS, FILES, SIGHAND, THREAD, stack)
+        mov edi, 0x10f00
+        lea rsi, [vstack + 4096]
+        xor edx, edx
+        xor r10d, r10d
+        xor r8d, r8d
+        syscall
+        test rax, rax
+        jz tchild
+        js fail
+.tw:    mov eax, [tfd]                ; wait for the fd it opens
+        test eax, eax
+        jnz .tgot
+        mov eax, 202                    ; futex(&tfd, FUTEX_WAIT, 0, NULL)
+        lea rdi, [tfd]
+        xor esi, esi
+        xor edx, edx
+        xor r10d, r10d
+        syscall
+        jmp .tw
+.tgot:  lea edi, [rax - 1]
+        mov eax, 1                      ; write to it: the thread's fd is ours too
+        lea rsi, [one]
+        mov edx, 8
+        syscall
+        cmp rax, 8
+        jne fail
         mov r15b, 'a'
         mov eax, 53                     ; socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv)
         mov edi, 1
@@ -17,6 +70,83 @@ _start:
         syscall
         test rax, rax
         jnz fail
+        mov r15b, 'p'
+        mov eax, 20                     ; writev(sv[0], "ab", "c"): one packet of 3
+        mov edi, [sv]
+        lea rsi, [piov]
+        mov edx, 2
+        syscall
+        cmp rax, 3
+        jne fail
+        mov eax, 1                      ; write(sv[0], "de"): a second packet
+        mov edi, [sv]
+        lea rsi, [pkt + 3]
+        mov edx, 2
+        syscall
+        cmp rax, 2
+        jne fail
+        mov edi, 3                      ; each read takes one packet
+        call pread
+        mov edi, 2
+        call pread
+        mov r15b, 'm'
+        mov eax, 99                     ; sysinfo: how much memory there is
+        lea rdi, [sbuf]
+        syscall
+        test rax, rax
+        jnz fail
+        cmp qword [sbuf + 32], 0        ; totalram
+        je fail
+        cmp dword [sbuf + 104], 1       ; mem_unit
+        jne fail
+        mov r15b, 'r'
+        mov eax, 2                      ; open /proc/self/maps: glibc finds its stack there
+        lea rdi, [maps]
+        xor esi, esi
+        syscall
+        test rax, rax
+        js fail
+        mov edi, eax
+        xor eax, eax                    ; read a line of it
+        lea rsi, [sbuf]
+        mov edx, 128
+        syscall
+        test rax, rax
+        jle fail
+        mov r15b, 'i'
+        mov eax, 283                    ; timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK)
+        mov edi, 1
+        mov esi, 0x800
+        syscall
+        test rax, rax
+        js fail
+        mov [pfd], eax
+        call tread                      ; not set yet: nothing to read
+        cmp rax, -11
+        jne fail
+        mov eax, 286                    ; timerfd_settime(fd, 0, 20 ms from now, NULL)
+        mov edi, [pfd]
+        xor esi, esi
+        lea rdx, [its]
+        xor r10d, r10d
+        syscall
+        test rax, rax
+        jnz fail
+        mov eax, 7                      ; poll: it fires within 1 s
+        lea rdi, [pfd]
+        mov esi, 1
+        mov edx, 1000
+        syscall
+        cmp rax, 1
+        jne fail
+        call tread                      ; it fired once
+        cmp rax, 8
+        jne fail
+        cmp qword [count], 1
+        jne fail
+        call tread                      ; and only once
+        cmp rax, -11
+        jne fail
         mov eax, 57                     ; fork
         syscall
         test rax, rax
@@ -95,6 +225,26 @@ _start:
         xor ebx, ebx
         jmp say
 
+vchild: mov byte [vflag], 1
+        mov eax, 60                     ; exit(0)
+        xor edi, edi
+        syscall
+
+tchild: mov eax, 290                    ; eventfd2(0, 0)
+        xor edi, edi
+        xor esi, esi
+        syscall
+        inc eax
+        mov [tfd], eax
+        mov eax, 202                    ; futex(&tfd, FUTEX_WAKE, 1)
+        lea rdi, [tfd]
+        mov esi, 1
+        mov edx, 1
+        syscall
+        mov eax, 60                     ; exit: this thread alone
+        xor edi, edi
+        syscall
+
 child:  mov r15b, 'h'
         mov eax, 47                     ; recvmsg: the byte and the fds
         mov edi, [sv + 4]
@@ -124,6 +274,26 @@ child:  mov r15b, 'h'
 .end:   mov eax, 60
         syscall
 
+; pread: read sv[1] with room for 32 bytes; it fails unless that gives edi bytes.
+pread:  push rdi
+        xor eax, eax
+        mov edi, [sv + 4]
+        lea rsi, [cbuf]
+        mov edx, 32
+        syscall
+        pop rdi
+        cmp rax, rdi
+        jne fail
+        ret
+
+; tread: read the timer in pfd into count.
+tread:  xor eax, eax
+        mov edi, [pfd]
+        lea rsi, [count]
+        mov edx, 8
+        syscall
+        ret
+
 ; map: edi = a memfd. rax = SIZE bytes of it, shared, or it fails.
 map:    mov r8d, edi
         xor edi, edi
@@ -150,9 +320,13 @@ say:    mov edi, 1
 
 section .data
 name:   db "share", 0
+maps:   db "/proc/self/maps", 0
 one:    dq 1
 xbyte:  db "x"
+pkt:    db "abcde"
         align 8
+piov:   dq pkt, 2, pkt + 2, 1
+its:    dq 0, 0, 0, 20000000            ; no repeat, 20 ms
 siov:   dq xbyte, 1
 riov:   dq rbyte, 1
 scm:    dq 24                           ; cmsg_len
@@ -162,7 +336,7 @@ smsg:   dq 0, 0, siov, 1, scm, 24, 0
 rmsg:   dq 0, 0, riov, 1, cbuf, 32, 0
 pfd:    dd 0
         dw 1, 0                         ; POLLIN
-ok:     db "share: fds passed, memory shared, eventfd woke", 10
+ok:     db "share: vfork, threads, packets, sysinfo, maps, timers, fd passing, memfd and eventfd work", 10
 ok_len  equ $ - ok
 no:     db "share: failed at ?", 10
 no_len  equ $ - no
@@ -170,7 +344,11 @@ no_len  equ $ - no
 section .bss
 sv:     resd 2
 count:  resq 1
+tfd:    resd 1
 status: resd 1
 rbyte:  resb 1
+vflag:  resb 1
         alignb 8
 cbuf:   resb 32
+sbuf:   resb 128
+vstack: resb 4096

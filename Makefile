@@ -2,6 +2,7 @@
 # make run: try it in this terminal (Ctrl-A X quits)    make window: see its screen
 # make bare: the same, running bare (the CHasm shell) in place of the shell
 # make desk: the CHasm desktop (frame, tile, glass) in a QEMU window
+# make web: the desktop with WebKit's MiniBrowser too (web.list; QEMU gets 3 GiB)
 OVMF ?= /usr/share/OVMF
 MEM = 256
 QEMU = qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m $(MEM) -net none \
@@ -60,7 +61,21 @@ desk: slopos-desk.efi build/vars.fd build/files
 	cp build/files build/desk/files
 	$(QEMU) -serial stdio
 
+build/webfiles: files.list web.list tools/mkfiles
+	mkdir -p build
+	cat files.list web.list > build/web.list
+	tools/mkfiles build/web.list build/web.asm
+	nasm -f bin build/web.asm -o $@
+
+web: ESP = build/web
+web: MEM = 3072
+web: slopos-desk.efi build/vars.fd build/webfiles
+	mkdir -p build/web/EFI/BOOT
+	cp slopos-desk.efi build/web/EFI/BOOT/BOOTX64.EFI
+	cp build/webfiles build/web/files
+	$(QEMU) -serial stdio
+
 clean:
 	rm -rf slopos.efi slopos-bare.efi slopos-desk.efi build
 
-.PHONY: test run window bare desk clean
+.PHONY: test run window bare desk web clean

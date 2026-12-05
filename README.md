@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.13-blue)
+![Version](https://img.shields.io/badge/version-0.0.14-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -20,7 +20,7 @@ the whole CHasm desktop, with frame (the display server), tile (the
 window manager) and glass (the terminal), and Fe2O3 programs written in
 Rust: scribe (the editor), pointer (the file manager), tock (the
 calendar), astro and the CHasm configurators. Debian's own shell, dash,
-runs too, with its shared C library.
+runs too, with its shared C library, and so does WebKit's test browser.
 
 It started as a question: can Claude Code write a working OS? The name is
 a joke on the "AI slop" fight. It does not try to save battery.
@@ -135,7 +135,7 @@ the file Linux runs.
 
 The brick loads bare at its usual address (`0x400000`) and starts it.
 When bare makes a system call, the CPU jumps into the brick, which
-answers 107 of them: keys for `read`, `TEXT` for `write`, a terminal for
+answers 111 of them: keys for `read`, `TEXT` for `write`, a terminal for
 `ioctl`, and files for `open`, `stat` and `getdents64`. bare runs until it
 waits for a key; then the loop goes on with other messages.
 
@@ -172,8 +172,9 @@ The brick plays the parts of Linux they use:
 - Unix sockets, so tile and glass talk X11 to frame;
 - terminals (`/dev/ptmx`), so glass can run bare;
 - pipes, `poll`, the clock, and word when a child program ends;
-- shared memory (`memfd_create`), counts to wait on (`eventfd`), and
-  open files sent through a socket, which WebKit's helper programs use.
+- shared memory (`memfd_create`), counts to wait on (`eventfd`), timers
+  (`timerfd`), sockets that keep each message apart, and open files sent
+  through a socket, which WebKit's helper programs use.
 
 Mod4 (the Windows key) + Return opens another glass, and Mod4+Tab
 changes the layout. The settings are in `programs/`: `tilerc`,
@@ -228,6 +229,16 @@ pango, fontconfig and more), 90 MB in all. SlopOS has no GL, so the
 desktop tells GTK to draw with cairo (`GSK_RENDERER=cairo`).
 
 ![zenity, a GTK4 program, on SlopOS](img/zenity.png)
+
+`make web` adds WebKit (`web.list`). Type
+`/usr/lib/x86_64-linux-gnu/webkitgtk-6.0/MiniBrowser data:text/html,hello`
+in glass, and WebKitGTK's test browser shows the page. WebKit runs as
+three programs that talk through sockets. It needs GL even when GTK
+draws with cairo, so Mesa draws it on the CPU (`LIBGL_ALWAYS_SOFTWARE=1`).
+The files come to 451 MB and live in memory, so QEMU gets 3 GiB. With no
+network, a page has to come in its address.
+
+![WebKit's MiniBrowser on SlopOS](img/minibrowser.png)
 
 `xmessage hi` opens a window too, from the older X11 toolkit. It has no
 text yet, since frame has no X11 fonts of its own (the old core fonts

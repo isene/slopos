@@ -1,0 +1,12 @@
+# What `make web` adds to files.list: WebKitGTK's MiniBrowser and its helper programs,
+# and Mesa, which draws WebKit's GL on the CPU. Paths as on Debian and Ubuntu.
+/usr/lib/x86_64-linux-gnu/webkitgtk-6.0/MiniBrowser
+/usr/lib/x86_64-linux-gnu/webkitgtk-6.0/WebKitWebProcess
+/usr/lib/x86_64-linux-gnu/webkitgtk-6.0/WebKitNetworkProcess
+/usr/lib/x86_64-linux-gnu/webkitgtk-6.0/injected-bundle/libwebkitgtkinjectedbundle.so
+/usr/share/glvnd/egl_vendor.d/50_mesa.json
+/usr/lib/x86_64-linux-gnu/libEGL_mesa.so.0
+/usr/share/drirc.d/00-mesa-defaults.conf
+/usr/lib/x86_64-linux-gnu/libGLESv2.so.2
+/usr/lib/x86_64-linux-gnu/libGL.so.1
+/usr/lib/x86_64-linux-gnu/libGLX.so.0

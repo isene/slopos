@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.0.14 (2026-12-05)
+
+- WebKit runs: `make web` adds WebKitGTK's MiniBrowser (`web.list`, 451
+  MB; QEMU gets 3 GiB), and it shows a page given in its address
+  (`data:text/html,hello`).
+- Sockets made with `SOCK_SEQPACKET` keep each message apart, as
+  WebKit's programs need.
+- `timerfd`, `sysinfo`, `uname`, `/dev/urandom`, and `/proc/self/maps`
+  with the stack's place, where glibc finds the size of the first
+  thread's stack. 111 system calls.
+- A `vfork` child (as `posix_spawn` makes) runs before its parent goes
+  on, and threads share their program's open files (`CLONE_FILES`).
+- AVX is on, and a program's AVX registers are kept while it waits
+  (`XSAVE`).
+- The desktop sets `LIBGL_ALWAYS_SOFTWARE=1` and `GIGACAGE_ENABLED=no`.
+- `test/share.asm` checks vfork, threads, packets, sysinfo, the maps file
+  and timers too.
+
 ## 0.0.13 (2026-12-05)
 
 - Programs can share memory: `memfd_create`, `ftruncate`, and `mmap`
