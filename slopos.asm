@@ -7,7 +7,7 @@ default rel
 
 VBASE   equ 0xFFFFFFFF80000000  ; where we run: our own page tables map us here
 PHYS    equ 0xFFFF800000000000  ; all memory is also here: physical address a is at PHYS + a
-IMG_MAX equ 16                  ; the image may be up to this many times 2 MiB
+IMG_MAX equ 20                  ; the image may be up to this many times 2 MiB
 CODE_SEL equ 0x08               ; our code segment; data is the next one, 0x10
 Q_LEN   equ 256                 ; messages the queue can hold (a power of two)
 MM_MAX  equ 65536               ; room for UEFI's memory map

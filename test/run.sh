@@ -155,6 +155,26 @@ has "W:save" && ok "bareconf opens" || bad "bareconf opens"
 printf q >&3
 type_line "show /nope3"
 has "show: cannot open file: /nope3" && ok "q quits pointer and bareconf" || bad "q quits pointer and bareconf"
+type_line "pwd > /note"
+type_line "pwd >> /note"
+type_line "show /note"
+has "/note  L1-3/3" && ok "a redirect makes a file, >> adds to it, and show reads both lines" \
+    || bad "a redirect makes a file, >> adds to it, and show reads both lines"
+printf q >&3
+n=$(lines | grep -oF '[?1049h' | wc -l)
+type_line "scribe /new.txt"
+for _ in $(seq 100); do [ "$(lines | grep -oF '[?1049h' | wc -l)" -gt "$n" ] && break; sleep 0.1; done
+sleep 1
+printf 'isaved by scribe\033' >&3
+sleep 0.5
+printf ':w\r' >&3
+sleep 1
+n=$(lines | grep -oF '[?1049l' | wc -l)
+printf ':q\r' >&3
+for _ in $(seq 100); do [ "$(lines | grep -oF '[?1049l' | wc -l)" -gt "$n" ] && break; sleep 0.1; done
+type_line "show /new.txt"
+has "/new.txt  L1-1/1" && ok "scribe saves a new file" || bad "scribe saves a new file"
+printf q >&3
 type_line "cd bin"
 printf 'show ../RE\t\r' >&3
 has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" \
@@ -193,5 +213,12 @@ sleep 4
 bar=$(ink "$T/j.ppm" 005f87 -30)
 [ "$bar" -gt 5000 ] && ok "astro, the Fe2O3 sky planner, draws in glass ($bar pixels of its bar)" \
     || bad "astro, the Fe2O3 sky planner, draws in glass ($bar pixels of its bar)"
+keys q
+sleep 1
+keys t o c k ret
+sleep 4
+bar=$(ink "$T/k.ppm" 262626 -30)
+[ "$bar" -gt 5000 ] && ok "tock, the Fe2O3 calendar, makes its files and draws ($bar pixels of its bar)" \
+    || bad "tock, the Fe2O3 calendar, makes its files and draws ($bar pixels of its bar)"
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; tail -c 800 "$T/serial"; }
 exit $fails

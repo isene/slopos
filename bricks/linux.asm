@@ -19,6 +19,8 @@ LX_CHANS equ 32                 ; byte channels (pipes, sockets, terminals), 64 
 LX_PTYS  equ 8                  ; terminals programs can make (/dev/ptmx)
 LX_LSN   equ 8                  ; sockets listening on a name
 LX_DUMBS equ 4                  ; pictures frame can draw in
+LX_RAM   equ 0x800000           ; room for files made while it runs, 8 MiB
+RAM_HDR  equ 280                ; such a file's entry: 24 bytes, a 256-byte path, then its bytes
 LX_ARGS  equ 8192               ; room for the words and settings execve passes on
 DIR      equ 0x41ED             ; file modes: a folder, a program, a text, a device
 EXE      equ 0x81ED
@@ -711,13 +713,16 @@ lx_calls:                       ; the Linux system calls answered here
         LXCALL 62, lx_kill
         LXCALL 72, lx_fcntl
         LXCALL 79, lx_getcwd
+        LXCALL 73, lx_zero      ; flock: one program at a time anyway
+        LXCALL 74, lx_zero      ; fsync: the files are in memory
+        LXCALL 75, lx_zero      ; fdatasync
         LXCALL 80, lx_chdir
         LXCALL 81, lx_zero      ; fchdir
-        LXCALL 82, lx_zero      ; rename: writes go nowhere
+        LXCALL 82, lx_rename
         LXCALL 83, lx_mkdir
         LXCALL 84, lx_zero      ; rmdir
         LXCALL 85, lx_creat
-        LXCALL 87, lx_zero      ; unlink
+        LXCALL 87, lx_unlink
         LXCALL 89, lx_einval    ; readlink: there are no links
         LXCALL 90, lx_zero      ; chmod
         LXCALL 91, lx_zero      ; fchmod
@@ -2019,7 +2024,7 @@ lx_install:
         test rax, rax
         jz lx_enfile
         mov ecx, esi
-        and ecx, 0x800
+        and ecx, 0xC00          ; O_NONBLOCK, O_APPEND
         mov [rax + F_FLAGS], ecx
         mov rdx, [lx_cur]
         xor ecx, ecx
@@ -2307,9 +2312,15 @@ lx_open:                        ; open(path, flags)
         jz .none
         cmp dword [rax + 16], DEV
         je .dev
-        test esi, 3             ; for writing: the writes go nowhere
-        jnz .sink
-        test esi, 0x10000       ; O_DIRECTORY
+        test esi, 3             ; for writing
+        jz .rd
+        cmp dword [rax + 16], DIR
+        je lx_eisdir
+        test esi, 0x200         ; O_TRUNC: drop the old file, make a new one
+        jz .file
+        mov byte [rax + 24], 0
+        jmp .make
+.rd:    test esi, 0x10000       ; O_DIRECTORY
         jz .file
         cmp dword [rax + 16], DIR
         jne lx_enotdir
@@ -2321,8 +2332,17 @@ lx_open:                        ; open(path, flags)
         mov [rax + F_A], rcx
         jmp lx_install
 .none:  test esi, 0x40          ; O_CREAT
-        jnz .sink
-        cmp dword [lx_pbuf], "/dev"
+        jz .pts
+.make:  push rsi
+        mov eax, TXT
+        call lx_mkent
+        pop rsi
+        test rax, rax
+        jz lx_enoent
+        cmp rax, -4096          ; an error, not an entry
+        ja .r
+        jmp .file
+.pts:   cmp dword [lx_pbuf], "/dev"
         jne lx_enoent
         cmp dword [lx_pbuf + 4], "/pts"
         jne lx_enoent
@@ -2335,9 +2355,7 @@ lx_open:                        ; open(path, flags)
         cmp byte [lx_pbuf + 10], 0
         jne lx_enoent
         jmp lx_ptsopen
-.sink:  mov eax, FT_NULL
-        call lx_fnew
-        jmp lx_install
+.r:     ret
 .dev:   mov eax, [rax + 8]      ; what the device is
         cmp eax, FT_PTM
         je lx_ptmx
@@ -2355,17 +2373,207 @@ lx_open:                        ; open(path, flags)
 .mk:    call lx_fnew
         jmp lx_install
 
-lx_creat:                       ; creat(path, mode): a file whose writes go nowhere
-        mov eax, FT_NULL
-        call lx_fnew
-        xor esi, esi
-        jmp lx_install
+lx_creat:                       ; creat(path, mode)
+        mov esi, 0x241          ; O_CREAT, O_TRUNC, O_WRONLY
+        jmp lx_open
 
-lx_mkdir:                       ; mkdir(path): only folders already built in exist
+lx_mkdir:                       ; mkdir(path)
         call lx_find
         test rax, rax
-        jz lx_zero
-        mov rax, -17            ; EEXIST
+        jnz .have
+        mov eax, DIR
+        call lx_mkent
+        test rax, rax
+        jz lx_enoent
+        cmp rax, -4096
+        ja .r
+        jmp lx_zero
+.have:  mov rax, -17            ; EEXIST
+.r:     ret
+
+lx_unlink:                      ; unlink(path): the name goes; open files keep the bytes
+        call lx_find
+        test rax, rax
+        jz lx_enoent
+        cmp dword [rax + 16], DIR
+        je lx_eisdir
+        mov byte [rax + 24], 0
+        jmp lx_zero
+
+lx_rename:                      ; rename(old, new): files only
+        push rsi
+        call lx_find
+        pop rdi
+        test rax, rax
+        jz lx_enoent
+        cmp dword [rax + 16], DIR
+        je .dir
+        push rax
+        call lx_find            ; lx_pbuf: the new name
+        pop rcx
+        cmp rax, rcx
+        je lx_zero              ; the same file
+        test rax, rax
+        jz .move
+        mov byte [rax + 24], 0  ; the file it replaces goes
+.move:  lea rax, [lx_ram]       ; a built-in file moves to memory first
+        cmp rcx, rax
+        jae .name
+        mov rdx, [rcx + 8]
+        call lx_move
+        test rax, rax
+        jz lx_enospc
+        mov rcx, rax
+.name:  lea rsi, [lx_pbuf]
+        lea rdi, [rcx + 24]
+.c:     lodsb
+        stosb
+        test al, al
+        jnz .c
+        jmp lx_zero
+.dir:   mov rax, -18            ; EXDEV: folders stay where they are
+        ret
+
+; lx_mkent: a new file or folder (mode eax) named lx_pbuf, in a folder that
+; exists. rax = its entry, 0 when the folder is missing, -28 when memory is full.
+lx_mkent:
+        mov [lx_nent + 16], eax
+        lea rsi, [lx_pbuf]
+        lea rdi, [lx_nent + 24]
+.c:     lodsb
+        stosb
+        cmp al, '/'
+        jne .nc
+        lea rdx, [rdi - 1]      ; the last /
+.nc:    test al, al
+        jnz .c
+        lea rdi, [lx_nent + 24]
+        cmp rdx, rdi
+        je .top                 ; in /
+        mov byte [rdx], 0
+        push rdx
+        call lx_find            ; its folder
+        pop rdx
+        mov byte [rdx], '/'
+        test rax, rax
+        jz .r
+        cmp dword [rax + 16], DIR
+        jne .no
+.top:   lea rcx, [lx_nent]
+        xor edx, edx
+        call lx_move
+        test rax, rax
+        jnz .r
+        mov rax, -28            ; ENOSPC
+.r:     ret
+.no:    xor eax, eax
+        ret
+
+; lx_move: a new place for file rcx at the end of lx_ram, with room for rdx
+; bytes, twice over. Its old place loses its name, and open files follow.
+; rax = the new entry, 0 when lx_ram is full.
+lx_move:
+        push rbx
+        push r12
+        mov rbx, rcx
+        mov rax, [rbx + 8]
+        cmp rdx, rax
+        cmovb rdx, rax          ; at least what it has
+        lea rdx, [rdx * 2 + 4095]
+        and rdx, -4096
+        mov r12, [lx_ram_used]
+        lea rax, [r12 + rdx + RAM_HDR + 8]      ; 8: the 0 that ends the list stays
+        cmp rax, LX_RAM
+        ja .full
+        lea rdi, [lx_ram + r12]
+        lea rax, [rdx + RAM_HDR]
+        add [lx_ram_used], rax
+        mov [rdi], rax          ; the distance to the next entry
+        mov rax, [rbx + 8]
+        mov [rdi + 8], rax
+        mov eax, [rbx + 16]
+        mov [rdi + 16], eax
+        mov dword [rdi + 20], RAM_HDR
+        mov r12, rdi
+        lea rsi, [rbx + 24]
+        add rdi, 24
+.p:     lodsb
+        stosb
+        test al, al
+        jnz .p
+        mov rcx, [rbx + 8]      ; the bytes
+        mov esi, [rbx + 20]
+        add rsi, rbx
+        lea rdi, [r12 + RAM_HDR]
+        rep movsb
+        mov byte [rbx + 24], 0
+        lea rax, [lx_ofiles]
+        mov ecx, LX_FILES
+.f:     cmp dword [rax + F_TYPE], FT_FILE
+        jne .fn
+        cmp [rax + F_A], rbx
+        jne .fn
+        mov [rax + F_A], r12
+.fn:    add rax, F_SIZE
+        dec ecx
+        jnz .f
+        mov rax, r12
+        jmp .out
+.full:  xor eax, eax
+.out:   pop r12
+        pop rbx
+        ret
+
+lx_fwrite:                      ; a file: rax = it, rsi = buf, rdx = n
+        push rbx
+        mov rbx, rax
+        mov rcx, [rax + F_A]
+        cmp dword [rcx + 16], DIR
+        je .dir
+        test dword [rbx + F_FLAGS], 0x400       ; O_APPEND
+        jz .at
+        mov rax, [rcx + 8]
+        mov [rbx + F_POS], rax
+.at:    mov r8, [rbx + F_POS]
+        add r8, rdx             ; where the write ends
+        lea rax, [lx_ram]
+        cmp rcx, rax
+        jb .move                ; built in: it moves to memory
+        mov rax, [rcx]
+        sub rax, RAM_HDR        ; the room it has
+        cmp r8, rax
+        jbe .copy
+.move:  push rsi
+        push rdx
+        mov rdx, r8
+        call lx_move
+        pop rdx
+        pop rsi
+        test rax, rax
+        jz .full
+        mov rcx, rax
+.copy:  mov r9, rcx
+        mov eax, [rcx + 20]
+        lea rdi, [rcx + rax]
+        add rdi, [rbx + F_POS]
+        mov rcx, rdx
+        mov rax, rdx
+        rep movsb
+        add [rbx + F_POS], rax
+        mov rcx, [rbx + F_POS]
+        cmp rcx, [r9 + 8]
+        jbe .out
+        mov [r9 + 8], rcx       ; it grew
+.out:   pop rbx
+        ret
+.dir:   pop rbx
+        jmp lx_eisdir
+.full:  pop rbx
+lx_enospc:
+        mov rax, -28            ; ENOSPC
+        ret
+lx_eisdir:
+        mov rax, -21            ; EISDIR
         ret
 
 lx_stat:                        ; stat(path, buf)
@@ -2597,7 +2805,7 @@ lx_write:                       ; write(fd, buf, n)
         mov ecx, [rax + F_TYPE]
         lea rdi, [lx_wtab]
         jmp [rdi + rcx * 8]
-lx_wtab: dq lx_ebadf, lx_ttywrite, lx_ebadf, lx_ebadf, lx_pipewrite, lx_sockwrite
+lx_wtab: dq lx_ebadf, lx_ttywrite, lx_fwrite, lx_ebadf, lx_pipewrite, lx_sockwrite
         dq lx_einval, lx_ptywrite, lx_ptywrite, lx_einval, lx_count, lx_count, lx_einval, lx_einval
 lx_count:
         mov rax, rdx
@@ -4350,6 +4558,7 @@ lx_bare:
         LXF EXE, "/bin/tile", "programs/tile"
         LXF EXE, "/bin/tile-strip", "programs/tile-strip"
         LXF EXE, "/bin/glass", "programs/glass"
+        LXF EXE, "/bin/tock", "programs/tock"
         LXF EXE, "/bin/astro", "programs/astro"
 %endif
         LXF DIR, "/dev"
@@ -4381,13 +4590,18 @@ lx_bare:
         LXF TXT, "/usr/share/fonts/truetype/dejavu/LICENSE", "programs/DejaVu-LICENSE"
 %endif
         LXF TXT, "/README.md", "README.md"
-        dq 0
+lx_fend: dq lx_ram - lx_fend    ; then the files made while it runs
+        dq 0, 0, 0              ; with no name of its own
 
 section .bss
         alignb 16
 lx_procs:       resb LX_PROCS * P_SIZE
 lx_fpu0:        resb 512        ; the SSE registers a new program starts with
 lx_ofiles:      resb LX_FILES * F_SIZE
+lx_ram_used:    resq 1
+lx_nent:        resb RAM_HDR    ; a new entry, before it has a place
+                alignb 8
+lx_ram:         resb LX_RAM
 lx_chans:       resb LX_CHANS * 16
 lx_ptys:        resb LX_PTYS * PT_SIZE
 lx_lsn:         resb LX_LSN * LS_SIZE

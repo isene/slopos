@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.7 (2026-12-05)
+
+- Programs can write files. A new or changed file lives in 8 MiB of
+  memory until the machine is switched off: `open` with `O_CREAT`,
+  `O_TRUNC` and `O_APPEND`, `write`, `mkdir`, `rename` and `unlink`.
+  A built-in file moves into that memory the first time it is changed.
+  `flock`, `fsync` and `fdatasync` answer at once. 99 system calls.
+- tock, the Fe2O3 calendar, runs on the desktop: it keeps its database
+  in those files.
+- bare's `>` and `>>`, scribe's `:w` and a configurator's `W` now save.
+- The image may now be 40 MiB in memory.
+
 ## 0.0.6 (2026-12-05)
 
 - More Fe2O3 programs run: pointer (the file manager), the configurators
