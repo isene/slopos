@@ -3,7 +3,8 @@
 ; every byte comes back in order. The rings on the way hold 64 KiB, so this only works
 ; when each end tells the other how much room it has left. Then it sends two UDP
 ; datagrams at once (sendmmsg, as glibc asks for names) to 10.0.2.2 port 47123, where
-; the test echoes them, and checks what comes back and from where.
+; the test echoes them, and checks what comes back and from where. Last it listens on
+; port 7, which the test reaches through QEMU, and sends back the line that comes in.
 ; Build: nasm -f elf64 net.asm -o net.o && ld net.o -o net
 SIZE    equ 256 << 10
 ECHO    equ 47123
@@ -164,6 +165,90 @@ _start:
         syscall
         lea rsi, [uok]
         mov edx, uok_len
+        call put
+        mov r15b, 'S'
+        mov eax, 41                     ; socket(AF_INET, SOCK_STREAM, 0)
+        mov edi, 2
+        mov esi, 1
+        xor edx, edx
+        syscall
+        test rax, rax
+        js fail
+        mov [pfd], eax
+        mov r15b, 'B'
+        mov edi, eax
+        mov eax, 49                     ; bind: port 7
+        lea rsi, [srv]
+        mov edx, 16
+        syscall
+        test rax, rax
+        jnz fail
+        mov r15b, 'L'
+        mov eax, 50                     ; listen
+        mov edi, [pfd]
+        mov esi, 4
+        syscall
+        test rax, rax
+        jnz fail
+        lea rsi, [lok]
+        mov edx, lok_len
+        call put
+        mov r15b, 'W'
+        mov word [pfd + 4], 1           ; someone connects
+        call ready
+        mov r15b, 'A'
+        mov dword [len], 16
+        mov eax, 43                     ; accept, with who it is
+        mov edi, [pfd]
+        lea rsi, [peer]
+        lea rdx, [len]
+        syscall
+        test rax, rax
+        js fail
+        mov ebx, [pfd]
+        mov [pfd], eax
+        cmp dword [len], 16
+        jne fail
+        cmp word [peer], 2
+        jne fail
+        cmp dword [peer + 4], 0x0202000A        ; 10.0.2.2: QEMU, for the test
+        jne fail
+        mov r15b, 'R'
+        lea r12, [in + 6]               ; after "echo: "
+.line:  mov word [pfd + 4], 1
+        call ready
+        xor eax, eax                    ; read
+        mov edi, [pfd]
+        mov rsi, r12
+        mov edx, 64
+        syscall
+        test rax, rax
+        jle fail
+        add r12, rax
+        cmp byte [r12 - 1], 10
+        jne .line
+        mov eax, [epre]
+        mov [in], eax
+        mov ax, [epre + 4]
+        mov [in + 4], ax
+        mov r15b, 'E'
+        mov eax, 1                      ; write it back
+        mov edi, [pfd]
+        lea rsi, [in]
+        mov rdx, r12
+        sub rdx, rsi
+        mov r13, rdx
+        syscall
+        cmp rax, r13
+        jne fail
+        mov eax, 3
+        mov edi, [pfd]
+        syscall
+        mov eax, 3
+        mov edi, ebx
+        syscall
+        lea rsi, [sok]
+        mov edx, sok_len
         xor ebx, ebx
         jmp say
 
@@ -208,6 +293,11 @@ fail:   mov [no + no_len - 2], r15b
         lea rsi, [no]
         mov edx, no_len
         mov ebx, 1
+put:    mov edi, 1                      ; write rsi, rdx bytes
+        mov eax, 1
+        syscall
+        ret
+
 say:    mov edi, 1
         mov eax, 1                      ; write
         syscall
@@ -235,6 +325,14 @@ ok:     db "net: 256 KiB went to cat and came back in order", 10
 ok_len  equ $ - ok
 uok:    db "net: two UDP datagrams went out at once and came back", 10
 uok_len equ $ - uok
+srv:    dw 2, 0x0700                    ; port 7, from any address
+        dd 0
+        dq 0
+epre:   db "echo: "
+lok:    db "net: listening on port 7", 10
+lok_len equ $ - lok
+sok:    db "net: a connection came in on port 7 and its line went back", 10
+sok_len equ $ - sok
 no:     db "net: failed at ?", 10
 no_len  equ $ - no
 

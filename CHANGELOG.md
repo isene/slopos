@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.21 (2026-12-05)
+
+- Programs can wait for others to connect over TCP: `listen` on a bound
+  socket, then `accept`, which says who connected. A SYN to a listening
+  port gets its answer at once, and the connection waits for `accept`,
+  up to 8 at a time. `poll` says when one waits.
+- `make test` has a program listen on port 7 and connects to it from
+  outside through QEMU; the line it sends comes back.
+
 ## 0.0.20 (2026-12-05)
 
 - Files survive a restart. The linux brick drives a second virtio disk

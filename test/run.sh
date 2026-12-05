@@ -143,7 +143,8 @@ E=$!
 trap 'kill $Q $E 2>/dev/null; rm -rf "$T"' EXIT
 printf SLOPDISK > "$T/disk.img"        # a disk for the files programs make
 truncate -s 1026M "$T/disk.img"
-NET="-nic user,model=virtio-net-pci,guestfwd=tcp:10.0.2.100:80-cmd:cat" DISK="$T/disk.img" boot "$T/bare.efi"
+HP=$((20000 + RANDOM % 20000))        # this machine's port for port 7 in SlopOS
+NET="-nic user,model=virtio-net-pci,guestfwd=tcp:10.0.2.100:80-cmd:cat,hostfwd=tcp:127.0.0.1:$HP-:7" DISK="$T/disk.img" boot "$T/bare.efi"
 has "slop@" && ok "bare, the CHasm shell, starts unchanged" || bad "bare, the CHasm shell, starts unchanged"
 type_line pwd
 seen "/" && ok "bare runs pwd" || bad "bare runs pwd"
@@ -226,6 +227,12 @@ has "net: 256 KiB went to cat and came back in order" \
 has "net: two UDP datagrams went out at once and came back" \
     && ok "UDP: two datagrams sent at once come back, with the address they came from" \
     || bad "UDP: two datagrams sent at once come back, with the address they came from"
+l=
+has "net: listening on port 7" \
+    && l=$(exec 5<>/dev/tcp/127.0.0.1/$HP && printf 'hi slop\n' >&5 && read -t 5 -r x <&5 && echo "$x")
+[ "$l" = "echo: hi slop" ] && has "net: a connection came in on port 7 and its line went back" \
+    && ok "a program waits on port 7, and a connection from outside gets its line back" \
+    || bad "a program waits on port 7, and a connection from outside gets its line back ($l)"
 type_line "getent hosts localhost"
 s=$SECONDS
 has "::1             localhost" && [ $((SECONDS - s)) -lt 4 ] \

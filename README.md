@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.20-blue)
+![Version](https://img.shields.io/badge/version-0.0.21-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -184,10 +184,11 @@ The brick plays the parts of Linux they use:
 - shared memory (`memfd_create`), counts to wait on (`eventfd`), timers
   (`timerfd`), sockets that keep each message apart, and open files sent
   through a socket, which WebKit's helper programs use;
-- TCP and UDP out, through a virtio network card: SlopOS takes QEMU's
+- TCP and UDP, through a virtio network card: SlopOS takes QEMU's
   address, 10.0.2.15, its gateway is 10.0.2.2 and its name server
-  10.0.2.3. In bare, `getent hosts example.com` looks up a name. No
-  program can wait for others to connect yet.
+  10.0.2.3. In bare, `getent hosts example.com` looks up a name. A
+  program can wait on a TCP port (`listen`, `accept`); QEMU's
+  `hostfwd` lets this machine connect to it.
 
 Mod4 (the Windows key) + Return opens another glass, and Mod4+Tab
 changes the layout. A click in the QEMU window hands the mouse to
@@ -291,9 +292,8 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 
 ## What it cannot do yet
 
-No USB or sound, no disk but QEMU's own (virtio), and no program can wait
-for others to connect over the network. A built-in file that a program
-deletes comes back at the next start. Terminals
+No USB or sound, and no disk but QEMU's own (virtio). A built-in file
+that a program deletes comes back at the next start. Terminals
 have no line mode. No power saving beyond
 halting the CPU between interrupts.
 

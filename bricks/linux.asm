@@ -183,8 +183,9 @@ TC_SIZE  equ 64                 ; (the code multiplies by it with shl 6)
 TS_NEW   equ 1                  ; made, not connected
 TS_DEAD  equ 2                  ; refused, reset or timed out
 TS_UDP   equ 3                  ; a UDP socket (below TS_SYN, so TCP never finds it)
-TS_SYN   equ 4                  ; asked to connect
-TS_EST   equ 5                  ; connected
+TS_LSN   equ 4                  ; listening on its port (TC_RX: its listener)
+TS_SYN   equ 5                  ; asked to connect
+TS_EST   equ 6                  ; connected
 TF_FIN   equ 1                  ; our FIN has gone
 TF_APP   equ 2                  ; the program has closed it
 TF_ACK   equ 4                  ; a segment found no free buffer: send again (net_kick)
@@ -948,7 +949,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXCALL 47, lx_recvmsg
         LXCALL 48, lx_zero      ; shutdown
         LXCALL 49, lx_bind
-        LXCALL 50, lx_zero      ; listen
+        LXCALL 50, lx_listen
         LXCALL 51, lx_sockname
         LXCALL 52, lx_peername
         LXCALL 53, lx_socketpair
@@ -2788,7 +2789,12 @@ lx_fput:
         shr ecx, 4
         call lx_passdrop        ; fds nobody can read now
         jmp lx_wake
-.lsn:   push rbx
+.lsn:   mov eax, [rdi + F_TCB]  ; a TCP port: its connection slot is free again
+        test eax, eax
+        jz .lsn2
+        shl eax, 6
+        mov dword [lx_tcbs + rax - TC_SIZE + TC_STATE], 0
+.lsn2:  push rbx
         push r12
         imul ebx, edx, LS_SIZE
         add rbx, lx_lsn
@@ -4976,8 +4982,8 @@ lx_name:
 lx_listener:
         lea rax, [lx_lsn]
         mov ecx, LX_LSN
-.l:     cmp dword [rax + LS_USED], 0
-        je .n
+.l:     cmp dword [rax + LS_USED], 1    ; 2: a TCP port, which has no name
+        jne .n
         lea rdi, [rax + LS_NAME]
         push rsi
 .c:     mov dl, [rsi]
@@ -5049,6 +5055,43 @@ lx_bind:                        ; bind(fd, addr, len): listen on a name
 .out:   pop rbx
         ret
 
+lx_listen:                      ; listen(fd, n): a Unix socket listens once bound;
+        call lx_fd              ; a TCP socket gets a listener, as a name has
+        test rax, rax
+        jz lx_ebadf
+        cmp dword [rax + F_TYPE], FT_SOCK
+        jne lx_zero
+        mov ecx, [rax + F_TCB]
+        test ecx, ecx
+        jz lx_zero
+        push rbx
+        shl ecx, 6
+        lea rbx, [lx_tcbs + rcx - TC_SIZE]
+        mov rdx, -22            ; EINVAL: connected, or UDP
+        cmp dword [rbx + TC_STATE], TS_NEW
+        jne .out
+        lea rdx, [lx_lsn]
+        xor ecx, ecx
+.f:     cmp dword [rdx + LS_USED], 0
+        je .got
+        add rdx, LS_SIZE
+        inc ecx
+        cmp ecx, LX_LSN
+        jb .f
+        mov rdx, -105           ; ENOBUFS
+        jmp .out
+.got:   mov dword [rdx + LS_USED], 2
+        mov dword [rdx + LS_N], 0
+        mov [rbx + TC_RX], ecx
+        mov dword [rbx + TC_STATE], TS_LSN
+        mov dword [rax + F_TYPE], FT_LSN
+        mov [rax + F_B], rcx
+        call net_port           ; no bind: a port of our own, as Linux gives
+        xor edx, edx
+.out:   mov rax, rdx
+        pop rbx
+        ret
+
 lx_accept:
         xor r10d, r10d
 lx_accept4:                     ; accept4(fd, addr, addrlen, flags)
@@ -5086,10 +5129,25 @@ lx_accept4:                     ; accept4(fd, addr, addrlen, flags)
         dec dword [rcx + LS_N]
         test r12, r12
         jz .na
+        mov edx, [rax + F_TCB]
+        test edx, edx
+        jnz .tcp
         mov word [r12], 1       ; AF_UNIX, no name
         test r13, r13
         jz .na
         mov dword [r13], 2
+        jmp .na
+.tcp:   shl edx, 6              ; AF_INET: who connected
+        lea rdx, [lx_tcbs + rdx - TC_SIZE]
+        mov dword [r12], 2
+        mov cx, [rdx + TC_RPORT]
+        mov [r12 + 2], cx
+        mov ecx, [rdx + TC_RIP]
+        mov [r12 + 4], ecx
+        mov qword [r12 + 8], 0
+        test r13, r13
+        jz .na
+        mov dword [r13], 16
 .na:    mov esi, r14d
         call lx_install
         jmp .out
@@ -6116,7 +6174,13 @@ net_tcpin:
         lea rcx, [lx_tcbs + LX_TCBS * TC_SIZE]
         cmp rbx, rcx
         jb .f
-        call tcp_rst            ; no connection of ours
+        movzx eax, byte [r13 + 13]
+        and eax, 0x16           ; SYN, RST, ACK
+        cmp eax, 2              ; a SYN alone: a socket may listen on that port
+        jne .rst
+        call tcp_passive
+        jmp .out
+.rst:   call tcp_rst            ; no connection of ours
         jmp .out
 .got:   movzx eax, byte [r13 + 13]
         test al, 4              ; RST: it is gone
@@ -6220,6 +6284,99 @@ net_tcpin:
         pop r14
         pop r13
         pop r12
+        pop rbx
+        ret
+
+; tcp_passive: a SYN that found no connection (r12, r13, r14 as in net_tcpin). If a
+; socket listens on its port, a new connection answers SYN, ACK and waits for accept,
+; connected already: the ACK that comes back is an ordinary one. Else a reset.
+tcp_passive:
+        push rbx
+        push r15
+        mov dx, [r13 + 2]       ; our port
+        lea rbx, [lx_tcbs]
+.f:     cmp dword [rbx + TC_STATE], TS_LSN
+        jne .n
+        cmp dx, [rbx + TC_LPORT]
+        je .lsn
+.n:     add rbx, TC_SIZE
+        lea rcx, [lx_tcbs + LX_TCBS * TC_SIZE]
+        cmp rbx, rcx
+        jb .f
+        jmp .rst
+.lsn:   imul r15d, [rbx + TC_RX], LS_SIZE
+        add r15, lx_lsn
+        cmp dword [r15 + LS_N], 8
+        jae .rst                ; 8 wait already
+        call tcp_new
+        test rax, rax
+        jz .rst
+        mov rbx, rax
+        mov eax, [r12 + 12]
+        mov [rbx + TC_RIP], eax
+        mov eax, [r13]          ; their port, then ours
+        mov [rbx + TC_RPORT], eax
+        call chan_new           ; in
+        test eax, eax
+        js .free
+        mov [rbx + TC_RX], eax
+        shl eax, 4
+        mov dword [lx_chans + rax + CH_R], 1
+        mov dword [lx_chans + rax + CH_W], 1
+        call chan_new           ; out
+        test eax, eax
+        js .undo
+        mov [rbx + TC_TX], eax
+        shl eax, 4
+        mov dword [lx_chans + rax + CH_R], 1
+        mov dword [lx_chans + rax + CH_W], 1
+        mov eax, FT_SOCK        ; its file, for accept to hand out
+        call lx_fnew
+        test rax, rax
+        jz .undo2
+        mov ecx, [rbx + TC_RX]
+        mov [rax + F_A], rcx
+        mov edx, [rbx + TC_TX]
+        mov [rax + F_B], rdx
+        mov r8, rbx
+        sub r8, lx_tcbs
+        shr r8d, 6
+        inc r8d
+        mov [rax + F_TCB], r8d
+        mov [lx_chtcb + rcx], r8b
+        mov [lx_chtcb + rdx], r8b
+        mov ecx, [r15 + LS_N]
+        mov [r15 + LS_Q + rcx * 8], rax
+        inc dword [r15 + LS_N]
+        rdtsc                   ; our first number: hard to guess
+        mov [rbx + TC_UNA], eax
+        inc eax
+        mov [rbx + TC_NXT], eax
+        mov eax, [r13 + 4]
+        bswap eax
+        inc eax                 ; its SYN takes a number
+        mov [rbx + TC_RCV], eax
+        mov dword [rbx + TC_MSS], 536
+        call tcp_mss
+        movzx eax, word [r13 + 14]
+        xchg al, ah
+        mov [rbx + TC_WND], eax
+        mov dword [rbx + TC_STATE], TS_EST
+        mov r8d, 0x12           ; SYN, ACK
+        xor r9d, r9d
+        xor r10d, r10d
+        call tcp_send
+        call lx_wake            ; accept may wait
+        jmp .out
+.undo2: mov eax, [rbx + TC_TX]
+        shl eax, 4
+        mov qword [lx_chans + rax + CH_R], 0
+.undo:  mov eax, [rbx + TC_RX]
+        shl eax, 4
+        mov qword [lx_chans + rax + CH_R], 0
+.free:  mov dword [rbx + TC_STATE], 0
+.rst:   call tcp_rst
+.out:   pop r15
         pop rbx
         ret
 
