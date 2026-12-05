@@ -7,7 +7,10 @@ OVMF ?= /usr/share/OVMF
 MEM = 256
 # a network card, TCP and UDP out through QEMU (NET="-net none" for none)
 NET = -nic user,model=virtio-net-pci,ipv6=off
+# a sound card, AC97, played through PulseAudio or PipeWire (AUDIO=none for silence)
+AUDIO = pa
 QEMU = qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m $(MEM) $(NET) \
+	-audiodev $(AUDIO),id=snd -device AC97,audiodev=snd \
 	-drive if=pflash,format=raw,readonly=on,file=$(OVMF)/OVMF_CODE_4M.fd \
 	-drive if=pflash,format=raw,file=build/vars.fd \
 	-drive if=virtio,format=raw,file=fat:rw:$(ESP) \
@@ -46,11 +49,11 @@ build/files: files.list tools/mkfiles
 	tools/mkfiles files.list build/files.asm
 	nasm -f bin build/files.asm -o $@
 
-build/bigmem build/share build/net: build/%: test/%.asm
+build/bigmem build/share build/net build/tone: build/%: test/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $@.o -o $@
 
-slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/bare programs/show README.md build/bigmem build/share build/net
+slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/bare programs/show README.md build/bigmem build/share build/net build/tone
 	nasm -f bin -dBARE slopos.asm -o $@
 
 bare: ESP = build/bare

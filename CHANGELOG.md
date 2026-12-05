@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.24 (2026-12-05)
+
+- Sound. The linux brick drives QEMU's AC97 card, and programs play
+  16-bit stereo samples at 48 kHz by writing them to `/dev/dsp` (OSS).
+  The card reads a ring of 32 buffers by itself; a writer that fills it
+  waits, and the 100 Hz tick wakes it once a buffer has played.
+- `make` gives QEMU the card, played through PulseAudio or PipeWire
+  (`AUDIO=none` for silence).
+- `tone`, in the bare image, plays 1 s of 440 Hz (`test/tone.asm`), and
+  `make test` checks that QEMU heard it.
+
 ## 0.0.23 (2026-12-05)
 
 - Line mode in terminals, the console and those glass opens: a typed

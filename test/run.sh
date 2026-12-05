@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/files build/bigmem build/share build/net || exit 1
+make -s build/files build/bigmem build/share build/net build/tone || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -22,7 +22,7 @@ boot() {
     cp $OVMF/OVMF_VARS_4M.fd "$T/vars.fd"
     mkfifo "$T/s.in" "$T/s.out" "$T/m.in" "$T/m.out"
     # An IDE disk made one boot in three stall in the firmware; virtio does not.
-    qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m "${2:-256}" ${NET:--net none} -display none \
+    qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m "${2:-256}" ${NET:--net none} ${SND:-} -display none \
         -drive if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd \
         -drive if=pflash,format=raw,file="$T/vars.fd" \
         -drive if=virtio,format=raw,file=fat:rw:"$T/esp" ${DISK:+-drive if=virtio,format=raw,file=$DISK} \
@@ -144,6 +144,8 @@ trap 'kill $Q $E 2>/dev/null; rm -rf "$T"' EXIT
 printf SLOPDISK > "$T/disk.img"        # a disk for the files programs make
 truncate -s 1026M "$T/disk.img"
 HP=$((20000 + RANDOM % 20000))        # this machine's port for port 7 in SlopOS
+# and a sound card whose sound QEMU writes to tone.wav
+SND="-audiodev wav,id=snd,path=$T/tone.wav -device AC97,audiodev=snd" \
 NET="-nic user,model=virtio-net-pci,guestfwd=tcp:10.0.2.100:80-cmd:cat,hostfwd=tcp:127.0.0.1:$HP-:7" DISK="$T/disk.img" boot "$T/bare.efi"
 has "slop@" && ok "bare, the CHasm shell, starts unchanged" || bad "bare, the CHasm shell, starts unchanged"
 type_line pwd
@@ -233,6 +235,8 @@ has "net: listening on port 7" \
 [ "$l" = "echo: hi slop" ] && has "net: a connection came in on port 7 and its line went back" \
     && ok "a program waits on port 7, and a connection from outside gets its line back" \
     || bad "a program waits on port 7, and a connection from outside gets its line back ($l)"
+type_line "tone"
+has "tone: 1 s of 440 Hz went to /dev/dsp" || bad "tone writes 1 s of sound to /dev/dsp"
 type_line "getent hosts localhost"
 s=$SECONDS
 has "::1             localhost" && [ $((SECONDS - s)) -lt 4 ] \
@@ -274,6 +278,18 @@ has "show: cannot open file: /bin/bigmem" && type_line "show /bin/stripconf" \
     && has "show: cannot open file: /bin/stripconf" \
     && ok "a built-in file that was deleted or moved stays gone after a restart" \
     || bad "a built-in file that was deleted or moved stays gone after a restart"
+# the first bare has ended, so QEMU has written all it played: 1 s of a 440 Hz wave
+r=$(python3 -c '
+import struct, sys
+d = open(sys.argv[1], "rb").read()[44:]
+left = struct.unpack("<%dh" % (len(d) // 4 * 2), d[:len(d) // 4 * 4])[0::2]
+loud = sum(1 for x in left if abs(x) > 2000) / 44100
+turns = sum(1 for a, b in zip(left, left[1:]) if (a > 0) != (b > 0))
+print("%.2f s, %d turns" % (loud, turns))' "$T/tone.wav" 2>&1)
+case "$r" in 0.9*|1.0*) t=${r#*, }; t=${t% turns} ;; *) t=0 ;; esac
+[ "$t" -gt 840 ] && [ "$t" -lt 940 ] \
+    && ok "the sound card plays 1 s of 440 Hz ($r)" \
+    || bad "the sound card plays 1 s of 440 Hz ($r)"
 
 exec 3>&- 4>&-
 boot "$T/desk.efi" 2048

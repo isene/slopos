@@ -94,7 +94,11 @@ FT_EVENT equ 14                 ; eventfd: a count to wait on (F_POS)
 FT_MEM   equ 15                 ; memfd: memory programs share (F_A: its MO_ entry)
 FT_RAND  equ 16                 ; /dev/urandom and /dev/random
 FT_TIMER equ 17                 ; timerfd: F_POS when it fires next (ms, 0 for not set),
-FT_LAST  equ 17                 ; F_B how often after that, F_A its clock
+                                ; F_B how often after that, F_A its clock
+FT_DSP   equ 18                 ; /dev/dsp: the sound card
+FT_LAST  equ 18
+SD_BUFS  equ 32                 ; the sound card plays a ring of 32 buffers,
+SD_BUF   equ 4096               ; each 1024 stereo 16-bit samples: 21 ms at 48 kHz
 
 ; FPSAVE / FPLOAD mem: a program's x87, SSE and AVX registers, with XSAVE when the CPU
 ; has it. Both change eax and edx.
@@ -231,7 +235,15 @@ lx_tick:                        ; wake the programs whose time has come
         mov [lx_dnext], rax
         call lx_flush
         mov rax, [lx_now]
-.p1:    lea rcx, [lx_procs]
+.p1:    cmp byte [lx_sdwait], 0 ; and wake a sound writer once the card has room
+        je .p2
+        call sd_free
+        test eax, eax
+        jz .p3
+        mov byte [lx_sdwait], 0
+        call lx_wake
+.p3:    mov rax, [lx_now]
+.p2:    lea rcx, [lx_procs]
 .p:     cmp dword [rcx + P_STATE], SLEEP
         jne .n
         mov rdx, [rcx + P_WAKE]
@@ -525,6 +537,7 @@ lx_start:
         call lx_rtc
         call lx_netinit
         call lx_diskinit
+        call lx_sndinit
         mov byte [lx_last], 10  ; the cursor starts at the left edge
         lea rsi, [lx_boot]
         mov edx, lx_boot_len
@@ -1059,6 +1072,9 @@ lx_enoent:
         ret
 lx_ebadf:
         mov rax, -9
+        ret
+lx_enodev:
+        mov rax, -19
         ret
 lx_eagain:
         mov rax, -11
@@ -2790,6 +2806,8 @@ lx_fput:
         je .pts
         cmp eax, FT_MEM
         je .mem
+        cmp eax, FT_DSP
+        je sd_queue             ; what is left plays
 .r:     ret
 .mem:   mov rax, rcx
         jmp mo_unref
@@ -3112,7 +3130,11 @@ lx_open:                        ; open(path, flags)
         mov ecx, [rax + F_A]
         jmp lx_ptsopen
 .con:   mov eax, FT_TTY
-.mk:    call lx_fnew
+.mk:    cmp eax, FT_DSP
+        jne .mk2
+        cmp dword [lx_sdbm], 0
+        je lx_enodev            ; no sound card
+.mk2:   call lx_fnew
         jmp lx_install
 
 lx_creat:                       ; creat(path, mode)
@@ -3651,7 +3673,7 @@ lx_read:                        ; read(fd, buf, n)
         jmp [rdi + rcx * 8]
 lx_rtab: dq lx_ebadf, lx_ttyread, lx_fread, lx_piperead, lx_ebadf, lx_sockread
         dq lx_einval, lx_ptmread, lx_ptsread, lx_zero, lx_kbdread, lx_zero, lx_sigread, lx_einval
-        dq lx_evread, lx_einval, lx_randread, lx_timread
+        dq lx_evread, lx_einval, lx_randread, lx_timread, lx_einval
 
 lx_write:                       ; write(fd, buf, n)
         xor r8d, r8d
@@ -3663,7 +3685,7 @@ lx_write:                       ; write(fd, buf, n)
         jmp [rdi + rcx * 8]
 lx_wtab: dq lx_ebadf, lx_ttywrite, lx_fwrite, lx_ebadf, lx_pipewrite, lx_sockwrite
         dq lx_einval, lx_ptywrite, lx_ptywrite, lx_einval, lx_count, lx_count, lx_einval, lx_einval
-        dq lx_evwrite, lx_einval, lx_count, lx_einval
+        dq lx_evwrite, lx_einval, lx_count, lx_einval, lx_dspwrite
 lx_count:
         mov rax, rdx
         ret
@@ -5931,6 +5953,216 @@ lx_dtidy:
 .r:     pop rbx
         ret
 
+; ---- Sound: an AC97 card (Intel 82801AA), played through /dev/dsp ----
+; A program writes 16-bit stereo samples at 48 kHz, the card's own rate, to /dev/dsp,
+; as with Linux's old OSS. They fill a ring of SD_BUFS buffers that the card reads
+; itself; a full buffer joins what it plays (LVI). A writer that finds the ring full
+; waits, and the 100 Hz tick wakes it once the card has played a buffer.
+
+; lx_sndinit: find the card, wake its codec, turn the volume up and give it the ring.
+lx_sndinit:
+        push rbx
+        xor ebx, ebx
+.slot:  xor ecx, ecx
+        call lx_pci
+        cmp eax, 0x24158086     ; Intel (0x8086), 82801AA AC97 (0x2415)
+        je .found
+        inc ebx
+        cmp ebx, 32
+        jb .slot
+        jmp .out                ; no card: /dev/dsp says so
+.found: mov ecx, 4
+        call lx_pci
+        or eax, 5               ; it may answer I/O and reach memory itself
+        out dx, ax
+        mov ecx, 0x10
+        call lx_pci
+        and eax, 0xFFFC
+        mov [lx_sdam], eax      ; the mixer
+        mov ecx, 0x14
+        call lx_pci
+        and eax, 0xFFFC
+        mov r8d, eax            ; the bus master
+        lea edx, [r8 + 0x2C]    ; out of cold reset
+        mov eax, 2
+        out dx, eax
+        lea edx, [r8 + 0x30]
+        mov ecx, 1 << 22
+.rdy:   in eax, dx
+        test eax, 0x100         ; the codec is ready
+        jnz .ok
+        pause
+        dec ecx
+        jnz .rdy
+        jmp .out
+.ok:    mov edx, [lx_sdam]
+        xor eax, eax
+        out dx, ax              ; reset the mixer
+        add edx, 2
+        out dx, ax              ; the main volume: loudest, not muted
+        add edx, 0x18 - 2
+        mov eax, 0x0808         ; the samples' volume: as they are
+        out dx, ax
+        lea edx, [r8 + 0x1B]    ; the output's registers start again
+        mov al, 2
+        out dx, al
+        mov ecx, 1 << 20
+.rst:   in al, dx
+        test al, 2
+        jz .list
+        pause
+        dec ecx
+        jnz .rst
+        jmp .out
+.list:  lea rax, [lx_sdbuf]     ; each buffer's place, in the list the card reads
+        call lx_phys
+        lea rdi, [lx_sdbdl]
+        mov ecx, SD_BUFS
+.bd:    mov [rdi], eax
+        mov dword [rdi + 4], 0
+        add eax, SD_BUF
+        add rdi, 8
+        dec ecx
+        jnz .bd
+        lea rax, [lx_sdbdl]
+        call lx_phys
+        lea edx, [r8 + 0x10]
+        out dx, eax
+        mov [lx_sdbm], r8d
+.out:   pop rbx
+        ret
+
+; sd_free: eax = buffers a writer may fill now. The card plays CIV, up to LVI, the
+; buffer before lx_sdw; once it played LVI it stops (DCH) and all are free.
+sd_free:
+        mov eax, SD_BUFS
+        cmp byte [lx_sdrun], 0
+        je .r
+        push rdx
+        mov edx, [lx_sdbm]
+        add edx, 0x16
+        in ax, dx
+        test al, 1              ; DCH: stopped, all played
+        mov eax, SD_BUFS
+        jnz .p
+        sub edx, 2
+        in al, dx               ; CIV
+        movzx eax, al
+        sub eax, [lx_sdw]
+        and eax, SD_BUFS - 1    ; 0: all 32 wait
+.p:     pop rdx
+.r:     ret
+
+; sd_queue: buffer lx_sdw, with what it has, joins what the card plays.
+sd_queue:
+        mov ecx, [lx_sdn]
+        shr ecx, 1              ; in samples
+        jz .r
+        mov eax, [lx_sdw]
+        lea rdx, [lx_sdbdl]
+        mov [rdx + rax * 8 + 4], cx
+        mov word [rdx + rax * 8 + 6], 0 ; QEMU then plays silence once it runs out
+        mov edx, [lx_sdbm]
+        add edx, 0x15           ; LVI: a stopped card goes on from here
+        out dx, al
+        cmp byte [lx_sdrun], 0
+        jne .next
+        add edx, 0x1B - 0x15
+        mov al, 1               ; run
+        out dx, al
+        mov byte [lx_sdrun], 1
+.next:  mov eax, [lx_sdw]
+        inc eax
+        and eax, SD_BUFS - 1
+        mov [lx_sdw], eax
+        mov dword [lx_sdn], 0
+.r:     ret
+
+; lx_dspwrite: rax = /dev/dsp, rsi = samples, rdx = how many bytes.
+lx_dspwrite:
+        push rbx
+        push r12
+        push r13
+        push r14
+        mov rbx, rax
+        mov r12, rsi
+        mov r13, rdx
+        xor r14d, r14d          ; bytes taken
+.more:  cmp r14, r13
+        jae .done
+        call sd_free
+        test eax, eax
+        jnz .fill
+        test dword [rbx + F_FLAGS], 0x800
+        jz .wait
+        test r14, r14
+        jnz .done
+        mov rax, -11
+        jmp .out
+.wait:  mov byte [lx_sdwait], 1
+        call lx_sleep
+        jmp .more
+.fill:  mov edi, [lx_sdw]
+        shl edi, 12
+        add rdi, lx_sdbuf
+        mov eax, [lx_sdn]
+        add rdi, rax
+        mov edx, SD_BUF
+        sub edx, eax            ; room in it
+        mov rcx, r13
+        sub rcx, r14
+        cmp rcx, rdx
+        cmova rcx, rdx
+        lea rsi, [r12 + r14]
+        add r14, rcx
+        add [lx_sdn], ecx
+        rep movsb
+        cmp dword [lx_sdn], SD_BUF
+        jb .more
+        call sd_queue
+        jmp .more
+.done:  mov rax, r14
+.out:   pop r14
+        pop r13
+        pop r12
+        pop rbx
+        ret
+
+; lx_dspctl: OSS's settings. The card plays 16-bit stereo at 48 kHz, so every
+; setting answers that.
+lx_dspctl:
+        mov eax, esi
+        shr eax, 8
+        cmp al, 'P'
+        jne .notty
+        movzx ecx, sil
+        cmp ecx, 1              ; SNDCTL_DSP_SYNC: what is left plays
+        je .sync
+        cmp ecx, 0x0B           ; SNDCTL_DSP_GETFMTS
+        je .fmt
+        cmp ecx, 0x0C           ; SNDCTL_DSP_GETOSPACE
+        je .space
+        cmp ecx, 2
+        jb lx_zero              ; SNDCTL_DSP_RESET
+        cmp ecx, 6
+        ja lx_zero
+        mov eax, [lx_sdans + rcx * 4 - 8]
+        mov [rdx], eax
+        jmp lx_zero
+.fmt:   mov dword [rdx], 0x10   ; AFMT_S16_LE
+        jmp lx_zero
+.sync:  call sd_queue
+        jmp lx_zero
+.space: call sd_free
+        mov [rdx], eax          ; buffers free, of how many, their size, bytes
+        mov dword [rdx + 4], SD_BUFS
+        mov dword [rdx + 8], SD_BUF
+        shl eax, 12
+        mov [rdx + 12], eax
+        jmp lx_zero
+.notty: mov rax, -25
+        ret
+
 ; ---- The network: QEMU's virtio card, and TCP over IPv4 ----
 ; One card on PCI bus 0, driven the legacy way, through I/O ports: queue 0 brings
 ; frames in, queue 1 sends them. Our address is the one QEMU gives its guest, and
@@ -7614,7 +7846,14 @@ lx_ready:
         lea rdx, [lx_ptab]
         jmp [rdx + rcx * 8]
 lx_ptab: dq .none, .tty, .both, .pr, .pw, .sock, .lsn, .ptm, .pts, .drm, .kbd, .both, .sig, .none
-        dq .ev, .both, .both, .tim
+        dq .ev, .both, .both, .tim, .dsp
+.dsp:   call sd_free            ; POLLOUT while the card has room
+        test eax, eax
+        jz .full
+        mov eax, 4
+        ret
+.full:  mov byte [lx_sdwait], 1 ; the tick looks again
+        ret
 .none:  xor eax, eax
         ret
 .tim:   mov rcx, [rax + F_POS]  ; POLLIN once it fired
@@ -7744,6 +7983,8 @@ lx_ioctl:                       ; ioctl(fd, request, arg)
         je lx_drm
         cmp ecx, FT_KBD
         je lx_evdev
+        cmp ecx, FT_DSP
+        je lx_dspctl
         mov rax, -25            ; ENOTTY
         ret
 .nbio:  mov ecx, [rdx]
@@ -8334,6 +8575,7 @@ lx_kbname_len   equ $ - lx_kbname
 lx_tio0:        dd 0x500, 5, 0xBF, 0x8A3B       ; a new terminal's settings, as Linux's
                 db 0, 3, 0x1C, 0x7F, 0x15, 4, 0, 1
                 times 12 db 0
+lx_sdans:       dd 48000, 1, SD_BUF, 0x10, 2    ; OSS: speed, stereo, block, format, channels
 lx_nl:          db 13, 10       ; a typed Enter, shown
 lx_rub:         db 8, " ", 8    ; a typed byte taken back, rubbed out
 lx_e0keys:      db 0x1C, 96, 0x1D, 97, 0x35, 98, 0x37, 99, 0x38, 100, 0x47, 102
@@ -8428,6 +8670,7 @@ lx_bare:
         LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)
         LXF EXE, "/bin/share", "build/share"    ; a test of fd passing, memfd, eventfd, unlink
         LXF EXE, "/bin/net", "build/net"        ; a test of TCP (test/net.asm)
+        LXF EXE, "/bin/tone", "build/tone"      ; a test of sound: 1 s of 440 Hz
 %endif
 %ifdef DESK
         LXF EXE, "/bin/frame", "programs/frame"
@@ -8441,6 +8684,7 @@ lx_bare:
         LXDEV FT_NULL, "/dev/null"
         LXDEV FT_RAND, "/dev/urandom"
         LXDEV FT_RAND, "/dev/random"
+        LXDEV FT_DSP, "/dev/dsp"
         LXDEV FT_TTY, "/dev/tty"
         LXDEV FT_PTM, "/dev/ptmx"
         LXF DIR, "/dev/pts"
@@ -8554,6 +8798,16 @@ lx_crlf:        resb 2
 lx_down:        resb 16         ; keys held down
 lx_kb:          resb 256        ; typed keys for the console
 lx_ldc:         resb 1          ; the typed byte line mode works on
+lx_sdrun:       resb 1          ; the sound card has been told to run
+lx_sdwait:      resb 1          ; a program waits for room in its ring
+                alignb 4
+lx_sdam:        resd 1          ; its mixer's ports
+lx_sdbm:        resd 1          ; its bus master's ports; 0: no card
+lx_sdw:         resd 1          ; the buffer being filled
+lx_sdn:         resd 1          ; bytes in it
+lx_sdbdl:       resq SD_BUFS    ; the list the card reads: dd where, dw samples, dw flags
+                alignb 4096
+lx_sdbuf:       resb SD_BUFS * SD_BUF
                 alignb 8
 lx_cline:       resb LN_SIZE    ; the console's line being typed
 lx_plines:      resb LX_PTYS * LN_SIZE  ; each terminal's
