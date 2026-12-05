@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.12-blue)
+![Version](https://img.shields.io/badge/version-0.0.13-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -135,7 +135,7 @@ the file Linux runs.
 
 The brick loads bare at its usual address (`0x400000`) and starts it.
 When bare makes a system call, the CPU jumps into the brick, which
-answers 103 of them: keys for `read`, `TEXT` for `write`, a terminal for
+answers 107 of them: keys for `read`, `TEXT` for `write`, a terminal for
 `ioctl`, and files for `open`, `stat` and `getdents64`. bare runs until it
 waits for a key; then the loop goes on with other messages.
 
@@ -171,7 +171,9 @@ The brick plays the parts of Linux they use:
 - a keyboard, `/dev/input/event0`, fed by the PS/2 keyboard;
 - Unix sockets, so tile and glass talk X11 to frame;
 - terminals (`/dev/ptmx`), so glass can run bare;
-- pipes, `poll`, the clock, and word when a child program ends.
+- pipes, `poll`, the clock, and word when a child program ends;
+- shared memory (`memfd_create`), counts to wait on (`eventfd`), and
+  open files sent through a socket, which WebKit's helper programs use.
 
 Mod4 (the Windows key) + Return opens another glass, and Mod4+Tab
 changes the layout. The settings are in `programs/`: `tilerc`,

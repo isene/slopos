@@ -15,12 +15,15 @@ LX_GIB   equ 64                 ; a program's room, in GiB
 LX_TOP   equ LX_GIB << 30
 LX_STK   equ LX_TOP - 0x200000  ; its stack: the last 2 MiB
 LX_PROCS equ 128                ; programs and threads at once
-LX_FDS   equ 32                 ; open files per program
-LX_FILES equ 256                ; open files in all
+LX_FDS   equ 128                ; open files per program
+LX_FILES equ 1024               ; open files in all
 LX_CHANS equ 32                 ; byte channels (pipes, sockets, terminals), 64 KiB each
 LX_PTYS  equ 8                  ; terminals programs can make (/dev/ptmx)
 LX_LSN   equ 8                  ; sockets listening on a name
 LX_DUMBS equ 4                  ; pictures frame can draw in
+LX_PASS  equ 64                 ; fds on their way through sockets
+LX_MEMS  equ 64                 ; pieces of shared memory (memfd_create)
+MO_N     equ 32                 ; 2 MiB pieces in each, so 64 MiB at most
 LX_RAM   equ 0x800000           ; room for files made while it runs, 8 MiB
 RAM_HDR  equ 280                ; such a file's entry: 24 bytes, a 256-byte path, then its bytes
 LX_ARGS  equ 8192               ; room for the words and settings execve passes on
@@ -47,12 +50,12 @@ P_FD     equ 56                 ; LX_FDS open files
 P_CLOEX  equ P_FD + LX_FDS * 8  ; a byte per fd: close it on execve
 P_CWD    equ P_CLOEX + LX_FDS   ; 256 bytes: its folder
 P_NAME   equ P_CWD + 256        ; 16 bytes: its name, for messages
-P_FS     equ 616                ; dq: its FS base, where musl keeps thread-local data
-P_FUTEX  equ 624                ; dq: the futex word it waits on, 0 once woken
-P_CTID   equ 632                ; dq: its tid word, zeroed when the thread ends
-P_FX     equ 640                ; 512 bytes: its SSE registers while it waits
-P_TGID   equ 1152               ; dd: its program's pid; a thread has its own P_PID
-P_SIZE   equ 1168
+P_FS     equ P_NAME + 16        ; dq: its FS base, where musl keeps thread-local data
+P_FUTEX  equ P_FS + 8           ; dq: the futex word it waits on, 0 once woken
+P_CTID   equ P_FUTEX + 8        ; dq: its tid word, zeroed when the thread ends
+P_FX     equ (P_CTID + 8 + 15) / 16 * 16       ; 512 bytes: its SSE registers while it waits
+P_TGID   equ P_FX + 512         ; dd: its program's pid; a thread has its own P_PID
+P_SIZE   equ P_TGID + 16
 
 ; An open file
 F_TYPE   equ 0                  ; dd: one of the FT_ below, 0 for a free slot
@@ -77,7 +80,21 @@ FT_KBD   equ 10                 ; /dev/input/event0: the keyboard
 FT_NULL  equ 11                 ; /dev/null, and files opened for writing
 FT_SIGFD equ 12                 ; signalfd: hears SIGCHLD
 FT_EPOLL equ 13                 ; epoll: a list of fds to watch
-FT_LAST  equ 13
+FT_EVENT equ 14                 ; eventfd: a count to wait on (F_POS)
+FT_MEM   equ 15                 ; memfd: memory programs share (F_A: its MO_ entry)
+FT_LAST  equ 15
+
+MO_REFS  equ 0                  ; shared memory: dd open files plus pieces mapped, 0 if free
+MO_SIZE  equ 8                  ; dq: its size, from ftruncate
+MO_PC    equ 16                 ; MO_N dq: its pieces (physical), 0 until first mapped
+MO_LEN   equ MO_PC + MO_N * 8
+SHARED   equ 0x200              ; a page entry bit the CPU leaves alone: a shared piece
+
+PS_CHAN  equ 0                  ; an fd passing through a socket: dd its channel + 1,
+PS_POS   equ 4                  ; dd where in the bytes it travels, dd the order it was
+PS_SEQ   equ 8                  ; sent in, dq the open file
+PS_FILE  equ 16
+PS_SIZE  equ 24
 
 CH_HEAD  equ 0                  ; a channel: dd read and write counts that never wrap
 CH_TAIL  equ 4                  ; back, then how many read and write ends are open
@@ -802,6 +819,10 @@ lx_calls:                       ; the Linux system calls answered here
         LXCALL 292, lx_dup2     ; dup3
         LXCALL 293, lx_pipe2
         LXCALL 318, lx_random   ; getrandom
+        LXCALL 77, lx_ftruncate
+        LXCALL 284, lx_eventfd
+        LXCALL 290, lx_eventfd2
+        LXCALL 319, lx_memfd    ; memfd_create
         LXCALL 257, lx_openat
         LXCALL 262, lx_fstatat
         LXCALL 302, lx_prlimit
@@ -886,18 +907,9 @@ lx_slot:
 ; lx_map: rdi = an address in the current program's room. Give its 2 MiB piece memory
 ; if it has none. rax = 0 if the machine has no memory left. Changes rax rcx rdx.
 lx_map:
-        mov rdx, [lx_cur]
-        mov rdx, [rdx + P_PD]
-        mov rcx, rdi
-        shr rcx, 30
-        cmp qword [rdx + rcx * 8], 0
-        jne .pd
-        call lx_pdpage          ; a page directory for this GiB
+        call lx_pdfor
         test rax, rax
         jz .r
-        or rax, 3
-        mov [rdx + rcx * 8], rax
-.pd:    call lx_slot
         cmp qword [rax], 0
         jne .ok
         mov rdx, rax
@@ -907,6 +919,24 @@ lx_map:
         or rax, 0x83            ; present, writable, 2 MiB
         mov [rdx], rax
 .ok:    mov eax, 1
+.r:     ret
+
+; lx_pdfor: rdi = an address in the current program's room. rax = where the page entry
+; of its 2 MiB piece is, making a page directory for that GiB if need be, or 0 if the
+; machine has no memory left. Changes rax rcx rdx.
+lx_pdfor:
+        mov rdx, [lx_cur]
+        mov rdx, [rdx + P_PD]
+        mov rcx, rdi
+        shr rcx, 30
+        cmp qword [rdx + rcx * 8], 0
+        jne lx_slot
+        call lx_pdpage
+        test rax, rax
+        jz .r
+        or rax, 3
+        mov [rdx + rcx * 8], rax
+        jmp lx_slot
 .r:     ret
 
 ; lx_pdpage: rax = a zeroed 4 KiB page for a page directory (its physical address), or
@@ -1008,26 +1038,37 @@ lx_clear:
         ret
 
 ; lx_drop: rdi = an address, rsi = a length. The 2 MiB pieces wholly inside go back to
-; the machine. Changes rax rcx rdx r11.
+; the machine; a shared piece it touches is let go. Changes rax rcx rdx r8 r11.
 lx_drop:
         push rdi
+        mov r8, rdi
         lea r11, [rdi + rsi]
-        add rdi, 0x1FFFFF
-        and rdi, -0x200000      ; the first whole piece
-.d:     lea rdx, [rdi + 0x200000]
-        cmp rdx, r11
-        ja .r
+        and rdi, -0x200000
+.d:     cmp rdi, r11
+        jae .r
+        lea rdx, [rdi + 0x200000]
         call lx_slot
         test rax, rax
         jz .n
         mov rcx, [rax]
         test rcx, rcx
         jz .n
-        mov qword [rax], 0
+        test ecx, SHARED        ; mapped whole, so any part of it means all of it
+        jnz .go
+        cmp rdi, r8
+        jb .n
+        cmp rdx, r11
+        ja .n
+.go:    mov qword [rax], 0
         invlpg [rdi]
+        mov rax, rcx
+        test ecx, SHARED
+        jnz .sh
         shr rcx, 21
         and ecx, 0x7FFFFFF
         bts [lx_free], rcx
+        jmp .n
+.sh:    call lx_shput
 .n:     mov rdi, rdx
         jmp .d
 .r:     pop rdi
@@ -1063,9 +1104,13 @@ lx_wipe:
         test rax, rax
         jz .n
         mov qword [r9 + rdx * 8], 0
+        test eax, SHARED
+        jnz .sh
         shr rax, 21
         and eax, 0x7FFFFFF
         bts [r8], rax
+        jmp .n
+.sh:    call lx_shput
 .n:     inc edx
         cmp edx, 512
         jb .s
@@ -1097,6 +1142,8 @@ lx_mmap:                        ; mmap(addr, n, prot, flags, fd, offset)
         jz lx_ebadf
         cmp dword [rax + F_TYPE], FT_DRM
         je .dumb
+        cmp dword [rax + F_TYPE], FT_MEM
+        je lx_shmap
         cmp dword [rax + F_TYPE], FT_FILE
         jne lx_einval
         push rax
@@ -1634,6 +1681,8 @@ lx_copy:
 .s:     mov rsi, [r10 + rdx * 8]
         test rsi, rsi
         jz .sn
+        test esi, SHARED        ; shared memory stays shared
+        jnz .sh
         call lx_chunk
         test rax, rax
         jz .nomem
@@ -1649,6 +1698,14 @@ lx_copy:
 .sn:    inc edx
         cmp edx, 512
         jb .s
+        jmp .gn
+.sh:    mov [r11 + rdx * 8], rsi
+        mov rax, rsi
+        call lx_shfind
+        test rax, rax
+        jz .sn
+        inc dword [rax + MO_REFS]
+        jmp .sn
 .gn:    inc r13d
         cmp r13d, LX_GIB
         jb .g
@@ -2414,7 +2471,11 @@ lx_fput:
         je .ptm
         cmp eax, FT_PTS
         je .pts
+        cmp eax, FT_MEM
+        je .mem
 .r:     ret
+.mem:   mov rax, rcx
+        jmp mo_unref
 .pr:    shl ecx, 4
         dec dword [lx_chans + rcx + CH_R]
         jmp lx_wake
@@ -2427,6 +2488,10 @@ lx_fput:
         dec dword [lx_chans + rcx + CH_R]
         shl edx, 4
         dec dword [lx_chans + rdx + CH_W]
+        cmp dword [lx_chans + rcx + CH_R], 0
+        jne lx_wake
+        shr ecx, 4
+        call lx_passdrop        ; fds nobody can read now
         jmp lx_wake
 .lsn:   push rbx
         push r12
@@ -2985,7 +3050,15 @@ lx_fstat:                       ; fstat(fd, buf)
         jne .dev
         mov rdx, [rax + F_A]
         jmp lx_fill
-.dev:   mov eax, 0x1180         ; a pipe
+.dev:   cmp ecx, FT_MEM
+        jne .pipe
+        mov rcx, [rax + F_A]
+        push qword [rcx + MO_SIZE]
+        mov eax, TXT
+        call lx_fill
+        pop qword [rsi + 48]    ; its size
+        ret
+.pipe:  mov eax, 0x1180         ; a pipe
         cmp ecx, FT_PIPER
         je lx_fill
         cmp ecx, FT_PIPEW
@@ -3188,6 +3261,7 @@ lx_read:                        ; read(fd, buf, n)
         jmp [rdi + rcx * 8]
 lx_rtab: dq lx_ebadf, lx_ttyread, lx_fread, lx_piperead, lx_ebadf, lx_sockread
         dq lx_einval, lx_ptmread, lx_ptsread, lx_zero, lx_kbdread, lx_zero, lx_sigread, lx_einval
+        dq lx_evread, lx_einval
 
 lx_write:                       ; write(fd, buf, n)
         call lx_fd
@@ -3198,6 +3272,7 @@ lx_write:                       ; write(fd, buf, n)
         jmp [rdi + rcx * 8]
 lx_wtab: dq lx_ebadf, lx_ttywrite, lx_fwrite, lx_ebadf, lx_pipewrite, lx_sockwrite
         dq lx_einval, lx_ptywrite, lx_ptywrite, lx_einval, lx_count, lx_count, lx_einval, lx_einval
+        dq lx_evwrite, lx_einval
 lx_count:
         mov rax, rdx
         ret
@@ -3264,17 +3339,388 @@ lx_readv:                       ; readv(fd, iov, count): into the first buffer t
         mov rsi, [rsi]
         jmp lx_read
 
-lx_sendmsg:                     ; sendmsg(fd, msg, flags): its buffers; passed fds are dropped
-        mov rdx, [rsi + 24]
-        mov rsi, [rsi + 16]
-        jmp lx_writev
+lx_sendmsg:                     ; sendmsg(fd, msg, flags): its buffers, and the fds it
+        push rbx                ; passes (SCM_RIGHTS), which travel with its first byte
+        push r12
+        push r13
+        push r14
+        push r15
+        mov r12d, edi
+        mov r13, rsi
+        call lx_fd
+        test rax, rax
+        jz .bad
+        mov rbx, [r13 + 32]     ; msg_control
+        test rbx, rbx
+        jz .data
+        cmp qword [r13 + 40], 16
+        jb .data
+        cmp dword [rax + F_TYPE], FT_SOCK
+        jne .data
+        cmp dword [rbx + 8], 1  ; SOL_SOCKET
+        jne .data
+        cmp dword [rbx + 12], 1 ; SCM_RIGHTS
+        jne .data
+        mov r14, [rax + F_B]    ; the channel out
+        test r14, r14
+        js .data
+        mov r15, [rbx]
+        sub r15, 16
+        shr r15, 2              ; how many fds
+        add rbx, 16
+.fd:    test r15, r15
+        jz .data
+        mov edi, [rbx]
+        call lx_fd
+        test rax, rax
+        jz .nfd
+        mov rdi, rax
+        mov esi, r14d
+        call lx_passput
+.nfd:   add rbx, 4
+        dec r15
+        jmp .fd
+.data:  mov edi, r12d
+        mov rsi, [r13 + 16]
+        mov rdx, [r13 + 24]
+        call lx_writev
+        jmp .out
+.bad:   mov rax, -9
+.out:   pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop rbx
+        ret
 
-lx_recvmsg:                     ; recvmsg(fd, msg, flags)
-        mov qword [rsi + 40], 0 ; no passed fds
-        mov dword [rsi + 48], 0
-        mov rdx, [rsi + 24]
-        mov rsi, [rsi + 16]
-        jmp lx_readv
+lx_recvmsg:                     ; recvmsg(fd, msg, flags): bytes, and the fds that came
+        push rbx                ; with them
+        push r12
+        push r13
+        push r14
+        push r15
+        mov r12d, edi
+        mov r13, rsi
+        mov r15d, edx
+        mov rsi, [r13 + 16]
+        mov rdx, [r13 + 24]
+        call lx_readv
+        mov rbx, rax
+        mov dword [r13 + 48], 0 ; msg_flags
+        test rax, rax
+        jle .none
+        mov edi, r12d
+        call lx_fd
+        test rax, rax
+        jz .none
+        cmp dword [rax + F_TYPE], FT_SOCK
+        jne .none
+        mov r14, [rax + F_A]    ; the channel in
+        test r14, r14
+        js .none
+        cmp qword [r13 + 32], 0
+        je .none
+        mov r12, [r13 + 40]     ; room for this many fds
+        sub r12, 16
+        jb .none
+        shr r12, 2
+        shr r15d, 11            ; MSG_CMSG_CLOEXEC becomes O_CLOEXEC
+        and r15d, 0x80000
+        xor r8d, r8d            ; fds given
+.pick:  cmp r8, r12
+        jae .give
+        mov ecx, r14d
+        call lx_passnext
+        test rax, rax
+        jz .give
+        push r8
+        mov dword [rax + PS_CHAN], 0
+        mov rax, [rax + PS_FILE]        ; its reference goes to the new fd
+        mov esi, r15d
+        call lx_install
+        pop r8
+        test eax, eax
+        js .pick
+        mov rdi, [r13 + 32]
+        mov [rdi + 16 + r8 * 4], eax
+        inc r8
+        jmp .pick
+.give:  test r8, r8
+        jz .none
+        mov rdi, [r13 + 32]
+        lea rax, [r8 * 4 + 16]
+        mov [rdi], rax          ; cmsg_len
+        mov dword [rdi + 8], 1  ; SOL_SOCKET
+        mov dword [rdi + 12], 1 ; SCM_RIGHTS
+        add rax, 7
+        and rax, -8
+        mov [r13 + 40], rax
+        jmp .out
+.none:  mov qword [r13 + 40], 0 ; no fds
+.out:   mov rax, rbx
+        pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop rbx
+        ret
+
+; lx_passput: rdi = an open file, esi = a channel. The file waits in lx_pass for the
+; byte about to be written there; it keeps a reference until a recvmsg takes it.
+lx_passput:
+        lea rax, [lx_pass]
+        mov ecx, LX_PASS
+.f:     cmp dword [rax + PS_CHAN], 0
+        je .got
+        add rax, PS_SIZE
+        dec ecx
+        jnz .f
+        ret                     ; no room: the fd does not arrive
+.got:   inc dword [rdi + F_REFS]
+        mov [rax + PS_FILE], rdi
+        lea ecx, [esi + 1]
+        mov [rax + PS_CHAN], ecx
+        shl esi, 4
+        mov ecx, [lx_chans + rsi + CH_TAIL]
+        mov [rax + PS_POS], ecx
+        inc dword [lx_passseq]
+        mov ecx, [lx_passseq]
+        mov [rax + PS_SEQ], ecx
+        ret
+
+; lx_passnext: ecx = a channel. rax = the first-sent fd waiting there whose byte has
+; been read, or 0. Changes rax rcx rdx rsi r9 r10.
+lx_passnext:
+        mov edx, ecx
+        shl edx, 4
+        mov r9d, [lx_chans + rdx + CH_HEAD]
+        inc ecx
+        xor eax, eax
+        lea rsi, [lx_pass]
+        mov r10d, LX_PASS
+.f:     cmp [rsi + PS_CHAN], ecx
+        jne .n
+        mov edx, r9d
+        sub edx, [rsi + PS_POS]
+        jle .n                  ; its byte is still to come
+        test rax, rax
+        jz .take
+        mov edx, [rsi + PS_SEQ]
+        sub edx, [rax + PS_SEQ]
+        jns .n
+.take:  mov rax, rsi
+.n:     add rsi, PS_SIZE
+        dec r10d
+        jnz .f
+        ret
+
+; lx_passdrop: ecx = a channel nobody reads now. The fds waiting there close.
+lx_passdrop:
+        push rbx
+        push r12
+        lea rbx, [lx_pass]
+        lea r12d, [ecx + 1]
+.f:     cmp [rbx + PS_CHAN], r12d
+        jne .n
+        mov dword [rbx + PS_CHAN], 0
+        mov rdi, [rbx + PS_FILE]
+        call lx_fput
+.n:     add rbx, PS_SIZE
+        lea rax, [lx_pass + LX_PASS * PS_SIZE]
+        cmp rbx, rax
+        jb .f
+        pop r12
+        pop rbx
+        ret
+
+; ---- eventfd and shared memory ----
+
+lx_eventfd:                     ; eventfd(count)
+        xor esi, esi
+lx_eventfd2:                    ; eventfd2(count, flags): a count to wait on
+        mov eax, FT_EVENT
+        call lx_fnew            ; it keeps rdi
+        test rax, rax
+        jz lx_enfile
+        mov edi, edi
+        mov [rax + F_POS], rdi
+        jmp lx_install          ; EFD_NONBLOCK and EFD_CLOEXEC are the O_ ones
+
+lx_evread:                      ; read the count and set it to 0, waiting for one
+        cmp rdx, 8
+        jb lx_einval
+.again: mov rcx, [rax + F_POS]
+        test rcx, rcx
+        jnz .got
+        test dword [rax + F_FLAGS], 0x800
+        jnz lx_eagain
+        push rax
+        push rsi
+        call lx_sleep
+        pop rsi
+        pop rax
+        jmp .again
+.got:   mov [rsi], rcx
+        mov qword [rax + F_POS], 0
+        mov eax, 8
+        ret
+
+lx_evwrite:                     ; add to the count, and wake whoever waits for it
+        cmp rdx, 8
+        jb lx_einval
+        mov rcx, [rsi]
+        add [rax + F_POS], rcx
+        call lx_wake
+        mov eax, 8
+        ret
+
+lx_memfd:                       ; memfd_create(name, flags): memory to share
+        lea rax, [lx_mems]
+        mov ecx, LX_MEMS
+.f:     cmp dword [rax + MO_REFS], 0
+        je .got
+        add rax, MO_LEN
+        dec ecx
+        jnz .f
+        jmp lx_enfile
+.got:   mov dword [rax + MO_REFS], 1
+        mov qword [rax + MO_SIZE], 0
+        mov rdi, rax
+        mov eax, FT_MEM
+        call lx_fnew
+        test rax, rax
+        jz .full
+        mov [rax + F_A], rdi
+        and esi, 1              ; MFD_CLOEXEC
+        shl esi, 19
+        jmp lx_install
+.full:  mov dword [rdi + MO_REFS], 0
+        jmp lx_enfile
+
+lx_ftruncate:                   ; ftruncate(fd, size): shared memory gets its size
+        call lx_fd
+        test rax, rax
+        jz lx_ebadf
+        cmp dword [rax + F_TYPE], FT_MEM
+        jne .no
+        mov rcx, [rax + F_A]
+        mov rdx, MO_N << 21
+        cmp rsi, rdx
+        ja .big
+        mov [rcx + MO_SIZE], rsi
+        jmp lx_zero
+.big:   mov rax, -27            ; EFBIG
+        ret
+.no:    mov rax, -38            ; other files cannot change size this way yet
+        ret
+
+; lx_shmap: rax = an open memfd, rsi = whole pages, r9 = the offset. Map its pieces,
+; from a fresh 2 MiB boundary so other programs can map the same ones.
+lx_shmap:
+        test r9d, 0x1FFFFF
+        jnz lx_einval
+        mov r8, [rax + F_A]
+        call lx_owner           ; it changes rax rcx rdx
+        mov rax, [rcx + P_BRK]
+        add rax, 0x1FFFFF
+        and rax, -0x200000
+        lea rdx, [rsi + 0x1FFFFF]
+        and rdx, -0x200000
+        lea rdi, [rax + rdx]
+        mov r10, LX_STK
+        cmp rdi, r10
+        ja .nomem
+        shr rdx, 21
+        shr r9, 21
+        add rdx, r9
+        cmp rdx, MO_N
+        ja .nomem
+        mov [rcx + P_BRK], rdi
+        push rax                ; where it starts
+        mov rdi, rax
+        mov r11, rdx            ; past the last piece
+.p:     cmp r9, r11
+        jae .done
+        mov rax, [r8 + MO_PC + r9 * 8]
+        test rax, rax
+        jnz .have
+        call lx_chunk
+        test rax, rax
+        jz .full
+        mov [r8 + MO_PC + r9 * 8], rax
+.have:  push rax
+        call lx_pdfor
+        pop rdx
+        test rax, rax
+        jz .full
+        mov rcx, [rax]
+        test rcx, rcx
+        jz .set
+        shr rcx, 21             ; a private piece left above the break goes back
+        and ecx, 0x7FFFFFF
+        bts [lx_free], rcx
+.set:   or rdx, 0x83 | SHARED
+        mov [rax], rdx
+        invlpg [rdi]
+        inc dword [r8 + MO_REFS]
+        add rdi, 0x200000
+        inc r9
+        jmp .p
+.done:  pop rax
+        ret
+.full:  pop rax
+.nomem: mov rax, -12
+        ret
+
+; lx_shfind: rax = the page entry of a shared piece. rax = its MO_ entry, or 0.
+lx_shfind:
+        push rcx
+        push rdx
+        and rax, -0x200000
+        lea rdx, [lx_mems]
+.o:     xor ecx, ecx
+.p:     cmp [rdx + MO_PC + rcx * 8], rax
+        je .got
+        inc ecx
+        cmp ecx, MO_N
+        jb .p
+        add rdx, MO_LEN
+        lea rcx, [lx_mems + LX_MEMS * MO_LEN]
+        cmp rdx, rcx
+        jb .o
+        xor edx, edx
+.got:   mov rax, rdx
+        pop rdx
+        pop rcx
+        ret
+
+; lx_shput: rax = the page entry of a shared piece no longer mapped there. Changes rax.
+lx_shput:
+        call lx_shfind
+        test rax, rax
+        jz .r
+        call mo_unref
+.r:     ret
+
+; mo_unref: rax = a MO_ entry. One reference fewer; at none its pieces go back.
+mo_unref:
+        dec dword [rax + MO_REFS]
+        jnz .r
+        push rcx
+        push rdx
+        xor ecx, ecx
+.p:     mov rdx, [rax + MO_PC + rcx * 8]
+        test rdx, rdx
+        jz .n
+        mov qword [rax + MO_PC + rcx * 8], 0
+        shr rdx, 21
+        bts [lx_free], rdx
+.n:     inc ecx
+        cmp ecx, MO_N
+        jb .p
+        pop rdx
+        pop rcx
+.r:     ret
 
 lx_fread:                       ; a built-in file: rax = it, rsi = buf, rdx = n
         mov rcx, [rax + F_A]
@@ -4327,8 +4773,14 @@ lx_ready:
         lea rdx, [lx_ptab]
         jmp [rdx + rcx * 8]
 lx_ptab: dq .none, .tty, .both, .pr, .pw, .sock, .lsn, .ptm, .pts, .drm, .kbd, .both, .sig, .none
+        dq .ev, .both
 .none:  xor eax, eax
         ret
+.ev:    cmp qword [rax + F_POS], 0
+        mov eax, 4              ; POLLOUT, and POLLIN once the count is not 0
+        je .evr
+        mov eax, 5
+.evr:   ret
 .both:  mov eax, 5              ; POLLIN | POLLOUT
         ret
 .drm:   mov eax, 0x10           ; hung up: frame then never waits for a flip
@@ -4967,6 +5419,7 @@ lx_bare:
         LXF EXE, "/bin/stripconf", "programs/stripconf"
 %ifdef BARE
         LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)
+        LXF EXE, "/bin/share", "build/share"    ; a test of fd passing, memfd, eventfd
 %endif
 %ifdef DESK
         LXF EXE, "/bin/frame", "programs/frame"
@@ -5033,6 +5486,10 @@ lx_seed:        resq 1          ; getrandom's state
 lx_args_end:    resq 1
 lx_ib:          resq 1          ; where lx_load put a program's loader
 lx_pdfree:      resq 1          ; free page-directory pages, a list through their first word
+lx_passseq:     resd 1          ; the order fds were passed in
+                alignb 8
+lx_pass:        resb LX_PASS * PS_SIZE
+lx_mems:        resb LX_MEMS * MO_LEN
 lx_nextpid:     resd 1
 lx_kb_head:     resd 1
 lx_kb_tail:     resd 1

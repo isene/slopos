@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.13 (2026-12-05)
+
+- Programs can share memory: `memfd_create`, `ftruncate`, and `mmap`
+  with `MAP_SHARED`. `fork` keeps it shared.
+- `sendmsg` and `recvmsg` send open files through a socket
+  (`SCM_RIGHTS`); each arrives with the byte sent beside it.
+- `eventfd`: a count a program can wait on, with `read` or `poll`.
+  107 system calls.
+- 128 open files per program, up from 32, and 1024 in all, up from 256.
+- `test/share.asm`, in the bare image as `share`, checks them: WebKit's
+  helper programs talk this way.
+
 ## 0.0.12 (2026-12-05)
 
 - A program has 64 GiB of addresses in place of 1 GiB, and memory comes
