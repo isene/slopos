@@ -430,7 +430,11 @@ screen_put:
         je .bs
         cmp al, 32
         jb .ret                 ; other control bytes: nothing to draw
-        mov edi, [sc_col]
+        cmp al, 0xC0            ; UTF-8: a character's first byte takes one cell,
+        jae .one                ; drawn blank, and the bytes after it take none
+        cmp al, 0x80
+        jae .ret
+.one:   mov edi, [sc_col]
         cmp edi, [sc_cols]      ; the last column is full: wrap now, as terminals do
         jb .put
         push rax

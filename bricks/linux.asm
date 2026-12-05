@@ -44,8 +44,11 @@ P_CLOEX  equ P_FD + LX_FDS * 8  ; a byte per fd: close it on execve
 P_CWD    equ P_CLOEX + LX_FDS   ; 256 bytes: its folder
 P_NAME   equ P_CWD + 256        ; 16 bytes: its name, for messages
 P_FS     equ 616                ; dq: its FS base, where musl keeps thread-local data
+P_FUTEX  equ 624                ; dq: the futex word it waits on, 0 once woken
+P_CTID   equ 632                ; dq: its tid word, zeroed when the thread ends
 P_FX     equ 640                ; 512 bytes: its SSE registers while it waits
-P_SIZE   equ 1152
+P_TGID   equ 1152               ; dd: its program's pid; a thread has its own P_PID
+P_SIZE   equ 1168
 
 ; An open file
 F_TYPE   equ 0                  ; dd: one of the FT_ below, 0 for a free slot
@@ -558,7 +561,7 @@ lx_caught:
         pop rsi
         mov rdi, rbx
         mov esi, 11             ; as if killed by SIGSEGV
-        call lx_end
+        call lx_endgrp
         sti
         jmp lx_host
 
@@ -699,6 +702,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXCALL 53, lx_socketpair
         LXCALL 54, lx_zero      ; setsockopt
         LXCALL 55, lx_getsockopt
+        LXCALL 56, lx_clone
         LXCALL 57, lx_fork
         LXCALL 58, lx_fork      ; vfork
         LXCALL 59, lx_execve
@@ -733,15 +737,17 @@ lx_calls:                       ; the Linux system calls answered here
         LXCALL 157, lx_zero     ; prctl
         LXCALL 158, lx_archprctl
         LXCALL 201, lx_time
-        LXCALL 202, lx_zero     ; futex
+        LXCALL 186, lx_gettid
+        LXCALL 202, lx_futex
         LXCALL 213, lx_epcreate ; epoll_create
         LXCALL 217, lx_getdents
-        LXCALL 218, lx_getpid   ; set_tid_address
+        LXCALL 218, lx_gettid   ; set_tid_address
         LXCALL 228, lx_clock
         LXCALL 230, lx_clocksleep
-        LXCALL 231, lx_exit     ; exit_group
+        LXCALL 231, lx_exitgrp
         LXCALL 232, lx_epwait   ; epoll_wait
         LXCALL 233, lx_epctl
+        LXCALL 273, lx_zero     ; set_robust_list
         LXCALL 281, lx_epwait   ; epoll_pwait
         LXCALL 282, lx_signalfd
         LXCALL 288, lx_accept4
@@ -841,6 +847,19 @@ lx_grow:
 ; lx_wipe: rdi = a program. Hand all its memory back.
 lx_wipe:
         mov rsi, [rdi + P_PD]
+        lea rax, [lx_procs]     ; another thread still runs in it: it stays
+        lea rcx, [lx_procs + LX_PROCS * P_SIZE]
+.o:     cmp rax, rdi
+        je .on
+        mov edx, [rax + P_STATE]
+        dec edx
+        cmp edx, 1              ; RUN or SLEEP
+        ja .on
+        cmp [rax + P_PD], rsi
+        je .keep
+.on:    add rax, P_SIZE
+        cmp rax, rcx
+        jb .o
         lea r8, [lx_free]
         xor ecx, ecx
 .s:     mov rax, [rsi + rcx * 8]
@@ -856,7 +875,7 @@ lx_wipe:
         mov rax, cr3
         mov cr3, rax
         mov qword [rdi + P_BRK], 0
-        ret
+.keep:  ret
 
 lx_mmap:                        ; mmap(addr, n, prot, flags, fd, offset)
         test r10d, 0x10         ; MAP_FIXED: not here
@@ -916,21 +935,22 @@ lx_mmap:                        ; mmap(addr, n, prot, flags, fd, offset)
 
 ; lx_take: rsi = whole pages. rax = fresh zeroed memory for the current program.
 lx_take:
-        mov rcx, [lx_cur]
+        call lx_owner           ; threads share one break
         mov rax, [rcx + P_BRK]
         lea rdi, [rax + rsi]
         cmp rdi, LX_STK
         ja .no
+        push rcx
         push rax
         push rdi
         call lx_grow
         pop rdi
+        pop rdx
         pop rcx
         test rax, rax
         jz .no
-        mov rax, [lx_cur]
-        mov [rax + P_BRK], rdi
-        mov rax, rcx
+        mov [rcx + P_BRK], rdi
+        mov rax, rdx
         ret
 .no:    mov rax, -12            ; ENOMEM
         ret
@@ -938,11 +958,15 @@ lx_take:
 lx_munmap:                      ; munmap(addr, n): only the last piece handed out comes back
         lea rsi, [rsi + 0xFFF]
         and rsi, -0x1000
-        mov rcx, [lx_cur]
+        call lx_owner
         lea rax, [rdi + rsi]
         cmp rax, [rcx + P_BRK]
         jne lx_zero
-        mov [rcx + P_BRK], rdi
+        cmp rsp, rdi            ; a thread taking away its own stack as it ends: keep it
+        jb .give
+        cmp rsp, rax
+        jb lx_zero
+.give:  mov [rcx + P_BRK], rdi
         mov rcx, rsi            ; zeroed again, as the next mmap expects it
         xor eax, eax
         rep stosb
@@ -962,10 +986,10 @@ lx_newproc:
         xor eax, eax
         ret
 .got:   push rdi
-        mov rdx, rax
-        mov rcx, [rdx + P_PD]
-        push rcx
-        mov rdi, rdx
+        mov rdi, rax
+        call lx_ownpd           ; a thread's slot may point at another's memory
+        mov rdx, rdi
+        push rax
         mov ecx, P_FX / 8
         xor eax, eax
         rep stosq
@@ -977,14 +1001,40 @@ lx_newproc:
         mov eax, [lx_nextpid]
         mov [rdx + P_PID], eax
         mov [rdx + P_PGID], eax
+        mov [rdx + P_TGID], eax
         mov word [rdx + P_CWD], "/"
         mov rcx, [lx_cur]
         test rcx, rcx
         jz .top
-        mov eax, [rcx + P_PID]
+        mov eax, [rcx + P_TGID]
         mov [rdx + P_PPID], eax
 .top:   mov rax, rdx
         pop rdi
+        ret
+
+; lx_ownpd: rdi = a program slot. rax = the page directory that slot owns.
+lx_ownpd:
+        lea rcx, [lx_procs]
+        mov rax, rdi
+        sub rax, rcx
+        xor edx, edx
+        mov ecx, P_SIZE
+        div rcx
+        shl rax, 12
+        lea rcx, [lx_pds]
+        add rax, rcx
+        ret
+
+; lx_owner: rcx = the program that owns the current program's memory: itself,
+; or for a thread, the program that started it. Keeps rdi and rsi.
+lx_owner:
+        mov rcx, [lx_cur]
+        mov rax, [rcx + P_PD]
+        lea rdx, [lx_pds]
+        sub rax, rdx
+        shr rax, 12
+        imul rax, rax, P_SIZE
+        lea rcx, [lx_procs + rax]
         ret
 
 ; lx_proc: edi = a pid. rax = that program while it runs or waits, or 0.
@@ -1036,6 +1086,9 @@ lx_end: push rbx
         cmp rax, rcx
         jb .c
         mov dword [rbx + P_STATE], 0
+        mov eax, [rbx + P_TGID]
+        cmp eax, [rbx + P_PID]
+        jne .gone               ; a thread: nobody waits for it
         mov edi, [rbx + P_PPID]
         call lx_proc
         test rax, rax
@@ -1063,7 +1116,11 @@ lx_end: push rbx
         pop rbx
         ret
 
-lx_getpid:
+lx_getpid:                      ; the program's pid, the same in all its threads
+        mov rax, [lx_cur]
+        mov eax, [rax + P_TGID]
+        ret
+lx_gettid:
         mov rax, [lx_cur]
         mov eax, [rax + P_PID]
         ret
@@ -1143,6 +1200,171 @@ lx_fork:                        ; fork: a copy of the program, which gets 0
 .child: xor eax, eax
         ret
 
+lx_clone:                       ; clone(flags, stack, ptid, ctid, tls)
+        test edi, 0x100         ; CLONE_VM: it runs in this memory; else a copy, as fork
+        jz lx_fork
+        test rsi, rsi
+        jz lx_fork
+        push rbx
+        push r12
+        push r13
+        lea r12, [rsp + 32]     ; what lx_syscall saved: r10 r9 r8 rdx rsi rdi r11 rcx
+        call lx_newproc
+        test rax, rax
+        jz .full
+        mov rbx, rax
+        mov r13, [lx_cur]
+        mov rax, [r13 + P_PD]
+        mov [rbx + P_PD], rax
+        lea rsi, [r13 + P_FD]   ; its files: the same ones, shared
+        lea rdi, [rbx + P_FD]
+        mov ecx, LX_FDS
+.f:     lodsq
+        stosq
+        test rax, rax
+        jz .fn
+        inc dword [rax + F_REFS]
+.fn:    dec ecx
+        jnz .f
+        lea rsi, [r13 + P_CLOEX]        ; close-on-exec marks, folder, name, FS base
+        lea rdi, [rbx + P_CLOEX]
+        mov ecx, P_FUTEX - P_CLOEX
+        rep movsb
+        mov eax, [r13 + P_PGID]
+        mov [rbx + P_PGID], eax
+        mov eax, [r13 + P_FLAGS]
+        and eax, 1
+        mov [rbx + P_FLAGS], eax
+        mov edi, [r12 + 40]     ; the flags
+        test edi, 0x10000       ; CLONE_THREAD: one more thread of this program
+        jz .tls
+        mov eax, [r13 + P_TGID]
+        mov [rbx + P_TGID], eax
+        mov eax, [r13 + P_PPID]
+        mov [rbx + P_PPID], eax
+.tls:   test edi, 0x80000       ; CLONE_SETTLS
+        jz .ctid
+        mov rax, [r12 + 16]
+        mov [rbx + P_FS], rax
+.ctid:  test edi, 0x200000      ; CLONE_CHILD_CLEARTID
+        jz .ptid
+        mov rax, [r12]
+        mov [rbx + P_CTID], rax
+.ptid:  mov eax, [rbx + P_PID]
+        test edi, 0x100000      ; CLONE_PARENT_SETTID
+        jz .stack
+        mov rcx, [r12 + 24]
+        mov [rcx], eax
+.stack: mov rdi, [r12 + 32]     ; on its stack: this call's saved registers, below the
+        sub rdi, 200            ; 128 bytes lx_syscall skips, then a frame for lx_enter
+        lea rsi, [r12 - 8]
+        mov ecx, 9
+        rep movsq
+        sub rdi, 128
+        lea rax, [lx_fork.child]
+        mov [rdi + 48], rax
+        mov rax, [rsp + 16]     ; the program's rbx, r12 and r13, pushed above
+        mov [rdi + 40], rax
+        mov [rdi + 32], rbp
+        mov rax, [rsp + 8]
+        mov [rdi + 24], rax
+        mov rax, [rsp]
+        mov [rdi + 16], rax
+        mov [rdi + 8], r14
+        mov [rdi], r15
+        mov [rbx + P_RSP], rdi
+        fxsave [rbx + P_FX]
+        mov dword [rbx + P_STATE], RUN
+        mov eax, [rbx + P_PID]
+        jmp .r
+.full:  mov rax, -11            ; EAGAIN
+.r:     pop r13
+        pop r12
+        pop rbx
+        ret
+
+lx_futex:                       ; futex(addr, op, val, timeout): wait on a word, or wake
+        mov eax, esi
+        and eax, 0x7F           ; without FUTEX_PRIVATE_FLAG and FUTEX_CLOCK_REALTIME
+        cmp eax, 1              ; FUTEX_WAKE
+        je lx_fwake
+        cmp eax, 10             ; FUTEX_WAKE_BITSET
+        je lx_fwake
+        test eax, eax           ; FUTEX_WAIT: the timeout counts from now
+        je .wait
+        cmp eax, 9              ; FUTEX_WAIT_BITSET: the timeout is a clock time
+        jne .nosys
+.wait:  cmp [rdi], edx
+        jne lx_eagain
+        push rbx
+        push r12
+        xor ebx, ebx            ; rbx = when to give up (ms since boot), 0 for never
+        test r10, r10
+        jz .go
+        mov r12d, esi
+        mov rax, [r10 + 8]
+        xor edx, edx
+        mov ecx, 1000000
+        div rcx
+        imul rbx, [r10], 1000
+        add rbx, rax
+        test r12d, 0x7F
+        jnz .abs
+        add rbx, [lx_now]
+        jmp .lim
+.abs:   test r12d, 256          ; FUTEX_CLOCK_REALTIME: a time since 1970
+        jz .lim
+        imul rax, [lx_epoch], 1000
+        sub rbx, rax
+.lim:   or rbx, 1               ; never 0, which means no limit
+.go:    mov rax, [lx_cur]
+        mov [rax + P_FUTEX], rdi
+.nap:   mov rax, rbx
+        call lx_nap
+        mov rax, [lx_cur]
+        cmp qword [rax + P_FUTEX], 0
+        je .woke
+        test rbx, rbx
+        jz .nap
+        cmp [lx_now], rbx
+        jb .nap
+        mov qword [rax + P_FUTEX], 0
+        mov rax, -110           ; ETIMEDOUT
+        jmp .out
+.woke:  xor eax, eax
+.out:   pop r12
+        pop rbx
+        ret
+.nosys: mov rax, -38
+        ret
+
+; lx_fwake: rdi = a futex word, edx = how many may wake. rax = how many did.
+lx_fwake:
+        mov r8, [lx_cur]
+        mov r8, [r8 + P_PD]
+        xor eax, eax
+        lea rcx, [lx_procs]
+        lea r9, [lx_procs + LX_PROCS * P_SIZE]
+.f:     cmp eax, edx
+        jae .d
+        cmp dword [rcx + P_STATE], 0
+        je .n
+        cmp [rcx + P_FUTEX], rdi
+        jne .n
+        cmp [rcx + P_PD], r8
+        jne .n
+        mov qword [rcx + P_FUTEX], 0
+        inc eax
+.n:     add rcx, P_SIZE
+        cmp rcx, r9
+        jb .f
+.d:     test eax, eax
+        jz .r
+        push rax
+        call lx_wake
+        pop rax
+.r:     ret
+
 ; lx_copy: rdi = a new program. Copy the current one into it. rax = its pid, or
 ; -ENOMEM.
 lx_copy:
@@ -1172,7 +1394,8 @@ lx_copy:
 .sn:    inc r13d
         cmp r13d, 512
         jb .s
-        mov rax, [r12 + P_BRK]
+        call lx_owner
+        mov rax, [rcx + P_BRK]
         mov [rbx + P_BRK], rax
         mov eax, [r12 + P_FLAGS]
         and eax, 1
@@ -1213,7 +1436,7 @@ lx_wait4:                       ; wait4(pid, status, options)
         mov r12, rsi
         mov r13d, edx
 .look:  mov rdx, [lx_cur]
-        mov edx, [rdx + P_PID]
+        mov edx, [rdx + P_TGID]
         lea rax, [lx_procs]
         lea rcx, [lx_procs + LX_PROCS * P_SIZE]
         xor r8d, r8d            ; r8 = it has children
@@ -1251,13 +1474,64 @@ lx_wait4:                       ; wait4(pid, status, options)
         pop rbx
         ret
 
-lx_exit:                        ; exit(code)
+lx_exit:                        ; exit(code): a thread ends alone, a program with its threads
+        movzx esi, dil
+        shl esi, 8
+        mov rax, [lx_cur]
+        mov ecx, [rax + P_TGID]
+        cmp ecx, [rax + P_PID]
+        je lx_die
+        mov rdi, [rax + P_CTID] ; its tid word goes to 0, and whoever waits on it wakes
+        test rdi, rdi
+        jz .end
+        mov dword [rdi], 0
+        push rsi
+        mov edx, -1
+        call lx_fwake
+        pop rsi
+.end:   lea rsp, [lx_kstack_top]
+        mov rdi, [lx_cur]
+        call lx_end
+        jmp lx_host
+lx_exitgrp:                     ; exit_group(code)
         movzx esi, dil
         shl esi, 8
 lx_die: lea rsp, [lx_kstack_top]        ; esi = how it ended; off its stack, which goes
         mov rdi, [lx_cur]
-        call lx_end
+        call lx_endgrp
         jmp lx_host
+
+; lx_endgrp: rdi = a program, esi = how it ended. Its other threads end, then it.
+lx_endgrp:
+        push rbx
+        push r12
+        push r13
+        mov rbx, rdi
+        mov r12d, esi
+        lea r13, [lx_procs]
+.k:     cmp r13, rbx
+        je .n
+        mov eax, [r13 + P_STATE]
+        dec eax
+        cmp eax, 1              ; RUN or SLEEP
+        ja .n
+        mov eax, [r13 + P_TGID]
+        cmp eax, [rbx + P_TGID]
+        jne .n
+        mov rdi, r13
+        mov esi, r12d
+        call lx_end
+.n:     add r13, P_SIZE
+        lea rax, [lx_procs + LX_PROCS * P_SIZE]
+        cmp r13, rax
+        jb .k
+        mov rdi, rbx
+        mov esi, r12d
+        call lx_end
+        pop r13
+        pop r12
+        pop rbx
+        ret
 
 lx_kill:                        ; kill(pid, signal): any signal but these ends it
         test esi, esi
@@ -1280,7 +1554,7 @@ lx_kill:                        ; kill(pid, signal): any signal but these ends i
         cmp rax, [lx_cur]
         je lx_die
         mov rdi, rax
-        call lx_end
+        call lx_endgrp
         xor eax, eax
         ret
 .srch:  mov rax, -3             ; ESRCH
@@ -1350,7 +1624,16 @@ lx_execve:                      ; execve(path, words, settings): replace the pro
         jb .cx
         mov rdi, rbx
         call lx_wipe
-        pop rsi
+        mov rdi, rbx            ; a child that shared its parent's memory: its own now
+        call lx_ownpd
+        cmp rax, [rbx + P_PD]
+        je .own
+        mov [rbx + P_PD], rax
+        mov eax, [rbx + P_PID]
+        mov [rbx + P_TGID], eax
+        mov rdi, rbx
+        call lx_use
+.own:   pop rsi
         call lx_load
         test rax, rax
         jz .nomem
@@ -4057,11 +4340,17 @@ lx_bare:
         LXALIAS "/bin/sh", lx_bare
         LXF EXE, "/bin/show", "programs/show"
         LXF EXE, "/bin/scribe", "programs/scribe"
+        LXF EXE, "/bin/pointer", "programs/pointer"
+        LXF EXE, "/bin/bareconf", "programs/bareconf"
+        LXF EXE, "/bin/glassconf", "programs/glassconf"
+        LXF EXE, "/bin/tileconf", "programs/tileconf"
+        LXF EXE, "/bin/stripconf", "programs/stripconf"
 %ifdef DESK
         LXF EXE, "/bin/frame", "programs/frame"
         LXF EXE, "/bin/tile", "programs/tile"
         LXF EXE, "/bin/tile-strip", "programs/tile-strip"
         LXF EXE, "/bin/glass", "programs/glass"
+        LXF EXE, "/bin/astro", "programs/astro"
 %endif
         LXF DIR, "/dev"
         LXDEV FT_NULL, "/dev/null"
@@ -4079,6 +4368,8 @@ lx_bare:
         LXF TXT, "/home/slop/.tilerc", "programs/tilerc"
         LXF TXT, "/home/slop/.striprc", "programs/striprc"
         LXF TXT, "/home/slop/.glassrc", "programs/glassrc"
+        LXF DIR, "/home/slop/.astro"
+        LXF TXT, "/home/slop/.astro/config.yml", "programs/astro.yml"
         LXF DIR, "/tmp"
         LXF DIR, "/tmp/.X11-unix"
         LXF DIR, "/usr"

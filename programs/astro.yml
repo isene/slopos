@@ -1,0 +1,15 @@
+location: Oslo
+tz_name: Europe/Oslo
+lat: 59.91
+lon: 10.75
+tz: 1.0
+cloud_limit: 40
+humidity_limit: 80.0
+temp_limit: -10.0
+wind_limit: 8.0
+bortle: 4.0
+show_planets: true
+show_events: true
+eyepiece_view: false
+wifi: {}
+places: []

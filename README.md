@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.5-blue)
+![Version](https://img.shields.io/badge/version-0.0.6-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -17,8 +17,9 @@ the screen, reads the keyboard and the serial port, and runs a small shell.
 The whole thing is one 12 KB file. Add the linux brick and it runs CHasm
 programs from the same files Linux runs, unchanged: bare, the CHasm shell,
 the whole CHasm desktop, with frame (the display server), tile (the
-window manager) and glass (the terminal), and scribe, the Fe2O3 editor
-written in Rust.
+window manager) and glass (the terminal), and Fe2O3 programs written in
+Rust: scribe (the editor), pointer (the file manager), astro and the
+CHasm configurators.
 
 It started as a question: can Claude Code write a working OS? The name is
 a joke on the "AI slop" fight. It does not try to save battery.
@@ -133,13 +134,13 @@ the file Linux runs.
 
 The brick loads bare at its usual address (`0x400000`) and starts it.
 When bare makes a system call, the CPU jumps into the brick, which
-answers 93 of them: keys for `read`, `TEXT` for `write`, a terminal for
+answers 96 of them: keys for `read`, `TEXT` for `write`, a terminal for
 `ioctl`, and files for `open`, `stat` and `getdents64`. bare runs until it
 waits for a key; then the loop goes on with other messages.
 
 The files are built in, and they can only be read: `/bin/bare`,
-`/bin/show`, `/bin/scribe` and `/README.md`, plus the desktop's programs, settings and
-font with `make desk`. A write to a file goes nowhere. Type `show README.md` and
+`/bin/show`, the Fe2O3 programs and `/README.md`, plus the desktop's programs, settings
+and font with `make desk`. A write to a file goes nowhere. Type `show README.md` and
 [show](https://github.com/isene/show), the CHasm pager, pages through this
 file; `q` brings bare back.
 
@@ -178,7 +179,11 @@ changes the layout. The settings are in `programs/`: `tilerc`,
 ![scribe in glass on SlopOS](img/scribe.png)
 
 [scribe](https://github.com/isene/scribe), the Fe2O3 editor, runs in
-glass or straight in bare: type `scribe README.md`. Fe2O3 programs are
+glass or straight in bare: type `scribe README.md`. So do
+[pointer](https://github.com/isene/pointer), the file manager, and the
+configurators bareconf, glassconf, tileconf and stripconf (`W` saves
+nowhere, since the files can only be read). On the desktop, astro shows
+the sky planner, with no weather, since SlopOS has no network. Fe2O3 programs are
 Rust, so the brick runs them as static musl builds, made with
 
 ```
@@ -188,8 +193,10 @@ RUSTFLAGS="-C relocation-model=static -C target-feature=+crt-static" \
 
 Rust needs a few calls the CHasm programs never make: `arch_prctl` (where
 each program keeps its thread-local data), `epoll` (to wait for keys),
-`getrandom`, and `/dev/tty` meaning the program's own terminal. Programs
-that start threads (`clone`) do not run yet.
+`getrandom`, `/dev/tty` meaning the program's own terminal, and threads
+(`clone` and `futex`). A program whose crates build C code, such as
+astro, also needs `CC_x86_64_unknown_linux_musl=clang`. tock does not run
+yet: it needs files it can write and read back.
 
 ## On a real PC
 

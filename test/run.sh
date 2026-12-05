@@ -143,6 +143,18 @@ printf ':q!\r' >&3
 for _ in $(seq 100); do [ "$(lines | grep -oF '[?1049l' | wc -l)" -gt "$n" ] && break; sleep 0.1; done
 type_line "show /nope2"
 has "show: cannot open file: /nope2" && ok ":q! quits scribe and bare runs on" || bad ":q! quits scribe and bare runs on"
+type_line pointer
+has "pointer v0." && ok "pointer, the Fe2O3 file manager, starts its threads and draws" \
+    || bad "pointer, the Fe2O3 file manager, starts its threads and draws"
+top=$(ink "$T/i.ppm" 000000 13)
+[ "$top" -gt 200 ] && ok "a UTF-8 character takes one cell, so pointer's top line stays ($top pixels)" \
+    || bad "a UTF-8 character takes one cell, so pointer's top line stays ($top pixels)"
+printf q >&3
+type_line bareconf
+has "W:save" && ok "bareconf opens" || bad "bareconf opens"
+printf q >&3
+type_line "show /nope3"
+has "show: cannot open file: /nope3" && ok "q quits pointer and bareconf" || bad "q quits pointer and bareconf"
 type_line "cd bin"
 printf 'show ../RE\t\r' >&3
 has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" \
@@ -174,5 +186,12 @@ sleep 3
 md=$(ink "$T/h.ppm" 5fd7ff -30)
 [ "$md" -gt 20 ] && ok "scribe in glass fits its status bar to glass's width ($md pixels of ft:md)" \
     || bad "scribe in glass fits its status bar to glass's width ($md pixels of ft:md)"
+keys esc shift-semicolon q shift-1 ret
+sleep 2
+keys a s t r o ret
+sleep 4
+bar=$(ink "$T/j.ppm" 005f87 -30)
+[ "$bar" -gt 5000 ] && ok "astro, the Fe2O3 sky planner, draws in glass ($bar pixels of its bar)" \
+    || bad "astro, the Fe2O3 sky planner, draws in glass ($bar pixels of its bar)"
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; tail -c 800 "$T/serial"; }
 exit $fails

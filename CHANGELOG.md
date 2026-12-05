@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.6 (2026-12-05)
+
+- More Fe2O3 programs run: pointer (the file manager), the configurators
+  bareconf, glassconf, tileconf and stripconf, and astro on the desktop.
+- Threads: `clone` starts a thread in its program's memory, `futex` lets
+  threads wait for each other, and `exit_group` ends them all. musl's
+  `posix_spawn` (a `clone` that shares memory until `execve`) works too.
+  96 system calls in all.
+- The screen brick gives each UTF-8 character one cell. Before, each of
+  its bytes took one, so a line of box drawing ran off the edge and
+  scrolled the screen.
+- The image may now be 32 MiB.
+
 ## 0.0.5 (2026-12-05)
 
 - Fe2O3 runs: scribe, the Rust editor, opens files, takes keys and quits,
