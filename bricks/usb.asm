@@ -3,9 +3,9 @@
 ; mouse plugged into the computer itself, asks each for the short reports of the "boot
 ; protocol", and turns them into the SCAN, KEY and MOUSE messages the PS/2 brick sends.
 ; It also sets up one USB disk (a stick), which the linux brick keeps its files on. Its
-; writes run in the background: each one's interrupt starts the next.
-; Not yet: hubs, and devices plugged in after boot.
-US_SLOTS equ 8                  ; devices at most
+; writes run in the background: each one's interrupt starts the next. Devices may sit
+; behind USB 2 hubs, and a USB 3 hub's USB 2 half. Not yet: devices plugged in after boot.
+US_SLOTS equ 16                 ; devices at most, hubs among them
 US_PIPES equ 8                  ; keyboards and mice at most (one device may be both)
 US_RINGS equ 1 + US_SLOTS + US_PIPES + 2        ; commands, each device's control, each
 US_SOUT  equ US_RINGS - 2       ; pipe, and the disk's two ways: out
@@ -247,25 +247,30 @@ us_port:
         jnz .rst
         ret
 .done:  mov dword [rdi], 0x200 | 1 << 21        ; clear "reset done"
-        mov ecx, 10000          ; the device gets 10 ms to recover
-.wait:  in al, 0x80
-        dec ecx
-        jnz .wait
+        mov ecx, 10             ; the device gets 10 ms to recover
+        call us_ms
         mov eax, [rdi]
         test eax, 2
         jz .ret
 .on:    shr eax, 10
         and eax, 15             ; 1 full, 2 low, 3 high, 4 super speed
+        lea edx, [r14 + 1]
+        shl edx, 24             ; on this root port, behind no hub
         jmp us_dev
 .ret:   ret
 
-; us_dev: give the device on port r14d + 1 (speed eax) an address, read what it is, and
-; keep its keyboards and mice as pipes.
+; us_dev: give the device of speed eax an address, read what it is, and keep its
+; keyboards and mice as pipes, its disk, or, for a hub, the devices behind it. rdx says
+; where it is: the hub port at each tier below the root (bits 0-19), the root port
+; (24-31), and the high speed hub that splits its low and full speed packets, and that
+; hub's port (32-47).
 us_dev: push rbx
         push r12
         push r13
+        push r14
         push r15
         mov r12d, eax
+        mov r14, rdx
         xor eax, eax
         mov ecx, 9 << 10        ; Enable Slot
         call us_cmd
@@ -277,17 +282,9 @@ us_dev: push rbx
         ja .out
         call us_ictx0
         mov dword [us_ictx + 4], 3      ; the slot and endpoint 0
-        movzx ecx, byte [us_csz]
-        mov edx, 1
-        shl edx, cl
-        lea rsi, [us_ictx + rdx]
-        mov eax, r12d
-        shl eax, 20
-        or eax, 1 << 27         ; one endpoint
-        mov [rsi], eax
-        lea eax, [r14 + 1]
-        shl eax, 16
-        mov [rsi + 4], eax      ; its port
+        mov eax, 1 << 27        ; one endpoint
+        xor ecx, ecx
+        call us_slot
         add rsi, rdx            ; endpoint 0
         mov eax, 8              ; its packets: 8 bytes at low and full speed, 64 at high,
         cmp r12d, 3             ; 512 at super speed
@@ -317,6 +314,8 @@ us_dev: push rbx
         mov edx, 8
         call us_ctl
         jne .out
+        mov al, [us_dbuf + 4]
+        mov [us_dcls], al       ; its kind: 9 for a hub
         cmp r12d, 4
         jae .cfg                ; super speed: the packet size we gave is the one
         call us_ictx0
@@ -429,6 +428,8 @@ us_dev: push rbx
 .skip:  add esi, eax
         jmp .desc
 .parsed:
+        cmp byte [us_dcls], 9
+        je .hub
         cmp byte [us_sslot], 0
         jne .nd
         cmp byte [us_sout], 0
@@ -509,19 +510,10 @@ us_dev: push rbx
         mov edi, US_SIN
         call us_ep
 .sl:    mov [us_ictx + 4], r8d
-        movzx ecx, byte [us_csz]
-        mov eax, 1
-        shl eax, cl
-        lea rsi, [us_ictx + rax]
         mov eax, r9d
         shl eax, 27
-        mov edx, r12d
-        shl edx, 20
-        or eax, edx
-        mov [rsi], eax
-        lea eax, [r14 + 1]
-        shl eax, 16
-        mov [rsi + 4], eax
+        xor ecx, ecx
+        call us_slot
         mov ecx, 12 << 10       ; Configure Endpoint
         call us_ictxcmd
         jne .drop
@@ -534,9 +526,170 @@ us_dev: push rbx
         jne .out
         mov byte [us_sslot], 0
 .out:   pop r15
+        pop r14
         pop r13
         pop r12
         pop rbx
+        ret
+.hub:   cmp r12d, 4             ; a USB 3 hub: not yet (its USB 2 half is a hub of its own)
+        jae .out
+        movzx eax, r11b
+        shl eax, 16
+        or eax, 0x0900          ; SET_CONFIGURATION
+        xor edx, edx
+        call us_ctl
+        jne .out
+        mov rax, 0x00080000290006A0     ; GET_DESCRIPTOR: the hub's own
+        mov edx, 8
+        call us_ctl
+        jne .out
+        movzx r13d, byte [us_dbuf + 2]  ; its ports
+        mov eax, 15             ; a route has room for port 15 at most
+        cmp r13d, eax
+        cmova r13d, eax
+        call us_ictx0           ; tell the controller it is a hub, with so many ports
+        mov dword [us_ictx + 4], 1      ; the slot alone
+        mov eax, 1 << 27 | 1 << 26      ; one endpoint, a hub
+        mov ecx, r13d
+        shl ecx, 24
+        call us_slot
+        movzx eax, word [us_dbuf + 3]
+        and eax, 3 << 5         ; how long its splitter thinks
+        shl eax, 11
+        or [rsi + 8], eax
+        mov ecx, 12 << 10       ; Configure Endpoint
+        call us_ictxcmd
+        jne .out
+        lea rsi, [us_thub + 1]
+        movzx edx, byte [us_thub]
+        call print
+        mov ebx, 1
+.hpw:   mov rax, rbx            ; switch each port on
+        shl rax, 32
+        or rax, 8 << 16 | 0x0323        ; SET_FEATURE: power
+        xor edx, edx
+        call us_ctl
+        inc ebx
+        cmp ebx, r13d
+        jbe .hpw
+        movzx ecx, byte [us_dbuf + 5]   ; the hub said how long power takes, in 2 ms,
+        lea ecx, [rcx * 2 + 100]        ; and a device gets 100 ms to settle
+        call us_ms
+        mov ebx, 1
+.hport: call .hst
+        test al, 1              ; something plugged in
+        jz .hnext
+        mov rax, rbx
+        shl rax, 32
+        or rax, 4 << 16 | 0x0323        ; SET_FEATURE: reset
+        xor edx, edx
+        call us_ctl
+        jne .hnext
+        push 50                 ; half a second, at most
+.hrw:   mov ecx, 10
+        call us_ms
+        call .hst
+        test eax, 1 << 20       ; the reset is done
+        jnz .hrd
+        dec qword [rsp]
+        jnz .hrw
+.hrd:   pop rcx
+        test eax, 1 << 20
+        jz .hnext
+        mov rax, rbx
+        shl rax, 32
+        or rax, 20 << 16 | 0x0123       ; CLEAR_FEATURE: "reset done"
+        xor edx, edx
+        call us_ctl
+        mov ecx, 10             ; the device gets 10 ms to recover
+        call us_ms
+        call .hst
+        test al, 2              ; on
+        jz .hnext
+        mov r8d, 1              ; its speed, as the controller counts: full,
+        test eax, 1 << 9
+        jz .hnl
+        mov r8d, 2              ; low,
+.hnl:   test eax, 1 << 10
+        jz .hnh
+        mov r8d, 3              ; or high
+.hnh:   mov eax, r14d
+        and eax, 0xFFFFF        ; the hub's route
+        xor ecx, ecx
+        test eax, eax
+        jz .ht0
+        bsr ecx, eax
+        shr ecx, 2
+        inc ecx
+        shl ecx, 2              ; where the next tier's port goes
+        cmp ecx, 20
+        jae .hnext              ; five tiers at most
+.ht0:   mov edx, ebx
+        shl edx, cl
+        or eax, edx             ; the device's route
+        mov edx, r14d
+        and edx, 0xFF000000     ; the same root port
+        or eax, edx
+        mov rdx, r14
+        shr rdx, 32             ; the splitter the hub itself goes through,
+        cmp r12d, 3
+        jne .htt
+        cmp r8d, 3
+        jae .htt
+        mov edx, ebx            ; or this hub, if it is a high speed one and the
+        shl edx, 8              ; device is not
+        or edx, r15d
+.htt:   shl rdx, 32
+        or rdx, rax
+        mov eax, r8d
+        call us_dev
+.hnext: inc ebx
+        cmp ebx, r13d
+        jbe .hport
+        jmp .out
+.hst:   mov rax, rbx            ; the state of hub port ebx: eax = what it is, and
+        shl rax, 32             ; what changed << 16
+        bts rax, 50             ; 4 bytes back,
+        or rax, 0xA3            ; GET_STATUS
+        mov edx, 4
+        call us_ctl
+        jne .hs0
+        mov eax, [us_dbuf]
+        ret
+.hs0:   xor eax, eax
+        ret
+
+; us_slot: the input context's slot part for the device us_dev sets up: eax and ecx are
+; what its words 0 and 1 add (the endpoints, a hub's ports). r12d is its speed, r14 where
+; it is. rsi = the slot's part, edx = a part's size.
+us_slot:
+        mov esi, ecx
+        movzx ecx, byte [us_csz]
+        mov edx, 1
+        shl edx, cl
+        mov ecx, r12d
+        shl ecx, 20
+        or eax, ecx
+        mov ecx, r14d
+        and ecx, 0xFFFFF        ; its route
+        or eax, ecx
+        mov [us_ictx + rdx], eax
+        mov eax, r14d
+        shr eax, 24
+        shl eax, 16             ; its root port
+        or eax, esi
+        mov [us_ictx + rdx + 4], eax
+        mov rax, r14
+        shr rax, 32             ; the hub that splits for it, and that hub's port
+        mov [us_ictx + rdx + 8], eax
+        lea rsi, [us_ictx + rdx]
+        ret
+
+; us_ms: wait about ecx ms (1 or more): port 0x80 takes about a microsecond to answer.
+us_ms:  imul ecx, ecx, 1000
+.w:     in al, 0x80
+        dec ecx
+        jnz .w
         ret
 
 ; us_ep: put endpoint edx (as the controller counts) in the input context: eax, ecx and
@@ -1177,6 +1330,7 @@ us_wev: cmp byte [us_wbusy], 0
 us_tkbd:   db 15, "usb: keyboard", 13, 10
 us_tmouse: db 12, "usb: mouse", 13, 10
 us_tdisk:  db 11, "usb: disk", 13, 10
+us_thub:   db 10, "usb: hub", 13, 10
 us_hidmod: db 0x1D, 0x2A, 0x38, 0xDB, 0x9D, 0x36, 0xB8, 0xDC   ; Ctrl, Shift, Alt, Win,
                                 ; left then right
 us_hid: db 0, 0, 0, 0                                           ; USB key numbers 0 to 0x65
@@ -1245,4 +1399,5 @@ us_sout:        resb 1          ; its endpoints (as the controller counts): out,
 us_sin:         resb 1          ; in
 us_sslot:       resb 1          ; its slot, 0 for none
 us_wbusy:       resb 1          ; 1 while a background write runs
+us_dcls:        resb 1          ; the kind of device just read: 9 for a hub
 section .text

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.28 (2026-12-05)
+
+- USB hubs. A keyboard, mouse or stick plugged into a USB 2 hub works,
+  also behind a hub on a hub, up to five deep. The usb brick switches
+  each hub port on, resets the device there and gives it an address with
+  its path through the hubs. A USB 3 hub's USB 3 half is skipped, so a
+  USB 3 stick in a USB 3 hub is not found yet.
+- Each hub adds about 0.1 s to the boot, the time its devices get to
+  wake up. Nothing changes once SlopOS runs.
+- `make test` puts the stick and a keyboard behind a hub, and a mouse
+  behind a second hub on that one.
+
 ## 0.0.27 (2026-12-05)
 
 - A USB stick saves in the background. The usb brick sends each write

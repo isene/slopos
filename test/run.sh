@@ -317,12 +317,19 @@ type_line "dash -c 'i=0; while [ \$i -lt 3000 ]; do printf \"%01000d\\\\n\" \$i;
 type_line exit
 has "[bare has ended]"
 sleep 2
-USB="$STICK" boot "$T/bare.efi"
+# the second time the stick sits behind a USB hub with a keyboard, and a mouse sits behind a
+# second hub on that hub
+HUB="-machine kernel-irqchip=split -drive if=none,id=stick,format=raw,file=$T/stick.img -device qemu-xhci,id=xhci
+ -device usb-hub,bus=xhci.0,port=1 -device usb-kbd,bus=xhci.0,port=1.1 -device usb-storage,bus=xhci.0,port=1.2,drive=stick
+ -device usb-hub,bus=xhci.0,port=1.3 -device usb-mouse,bus=xhci.0,port=1.3.2"
+USB="$HUB" boot "$T/bare.efi"
 has "slop@"
-type_line "show /usb.txt"
-has "usb: disk" && has "/usb.txt  L1-2/2" \
-    && ok "files kept on a USB stick's second partition are there after a restart" \
-    || bad "files kept on a USB stick's second partition are there after a restart"
+sleep 1
+keys s h o w spc slash u s b dot t x t ret
+has "usb: hub" && has "usb: disk" && has "/usb.txt  L1-2/2" \
+    && ok "behind a USB hub the stick has the files after a restart, and the hub's keyboard types" \
+    || bad "behind a USB hub the stick has the files after a restart, and the hub's keyboard types"
+has "usb: mouse" && ok "a mouse behind a hub on that hub is found" || bad "a mouse behind a hub on that hub is found"
 printf q >&3
 type_line "show /big"
 has "/big  L1-" && has "/3001" \
