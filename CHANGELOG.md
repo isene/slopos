@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.27 (2026-12-05)
+
+- A USB stick saves in the background. The usb brick sends each write
+  command out whole and goes back to work; the stick's interrupt sends
+  the next, and a new `SAVED` message tells the linux brick a piece is
+  written. During a 40 MB save in QEMU a typed key waited 102 to 114 ms
+  in 0.0.26; now at most 1 ms.
+- `make test` writes a 3 MB file, more than one 2 MiB piece, on the stick
+  and finds it whole after a restart.
+
 ## 0.0.26 (2026-12-05)
 
 - Files kept on a USB stick. The usb brick sets up one USB stick and

@@ -13,3 +13,4 @@ SCAN    equ 9   ; n = a raw scan code from the PS/2 keyboard (set 1)
 DISPLAY equ 10  ; n = 1: a program draws the whole screen; n = 0: it gave it back
 MOUSE   equ 11  ; the PS/2 mouse: n = buttons held (1 left, 2 right, 4 middle),
                 ; a = steps right, b = steps down, c = wheel steps up
+SAVED   equ 12  ; the USB disk wrote what the linux brick gave it: n = 0 if it went well

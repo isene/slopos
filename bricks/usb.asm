@@ -2,7 +2,8 @@
 ; about 2012 (it runs USB 1, 2 and 3 devices alike). At boot it sets up each keyboard and
 ; mouse plugged into the computer itself, asks each for the short reports of the "boot
 ; protocol", and turns them into the SCAN, KEY and MOUSE messages the PS/2 brick sends.
-; It also sets up one USB disk (a stick), which the linux brick keeps its files on.
+; It also sets up one USB disk (a stick), which the linux brick keeps its files on. Its
+; writes run in the background: each one's interrupt starts the next.
 ; Not yet: hubs, and devices plugged in after boot.
 US_SLOTS equ 8                  ; devices at most
 US_PIPES equ 8                  ; keyboards and mice at most (one device may be both)
@@ -194,7 +195,7 @@ us_start:
         cmp [us_np], ebx
         jne .pipe
         cmp [us_sblk], ebx
-        jne us_out              ; a disk alone: it needs no interrupts
+        jne .line               ; a disk alone: its writes end with an interrupt
         mov dword [r13], 0      ; nothing at all: stop it again
         jmp us_out
 .pipe:  call us_ask
@@ -208,7 +209,7 @@ us_start:
         inc ebx
         cmp ebx, [us_np]
         jb .pipe
-        mov ecx, [us_line]      ; its line fires on an edge, as the network card's does
+.line:  mov ecx, [us_line]      ; its line fires on an edge, as the network card's does
         mov edx, 0x4D0
         cmp ecx, 8
         jb .e
@@ -746,12 +747,14 @@ us_w64: mov [rdi], eax
         mov [rdi + 4], eax
         ret
 
-; us_irq: the controller's line fired: read each report, pass it on, and ask for the next.
+; us_irq: the controller's line fired: read each report, pass it on, and ask for the next;
+; or take a background write's next step.
 us_irq: mov eax, [rdi + 4]
         cmp eax, [us_line]
         jne .ret
-        cmp dword [us_np], 0
-        je .ret
+        mov eax, [us_np]
+        or eax, [us_sblk]
+        jz .ret
         push rbx
         push r12
         mov rdi, [us_op]
@@ -772,10 +775,12 @@ us_irq: mov eax, [rdi + 4]
         mov eax, edx
         shr eax, 10
         and eax, 63
-        cmp eax, 32             ; a transfer: a report
+        cmp eax, 32             ; a transfer: a report, or the disk's
         jne .ev
         mov ecx, ebx
         call us_xfer
+        jc .ev
+        call us_wev
         jmp .ev
 .done:  test r12d, r12d
         jz .out
@@ -979,12 +984,7 @@ us_bot: push rbx
         push r13
         mov r12d, edx
         mov r13, rsi
-        mov dword [us_cbw], 0x43425355  ; "USBC"
-        inc dword [us_cbw + 4]  ; a new tag
-        mov [us_cbw + 8], edx
-        mov [us_cbw + 12], r8b
-        mov byte [us_cbw + 13], 0       ; its first unit
-        mov [us_cbw + 14], cl
+        call us_cbwh
         lea rax, [us_cbw]
         call phys
         mov edx, 31
@@ -1017,18 +1017,22 @@ us_bot: push rbx
         pop rbx
         ret
 
-; us_bulk: move edx bytes at rax (physical) one of the disk's ways, ring ebx. ZF set
-; when it went well.
+; us_cbwh: wrap the SCSI command at us_cbw + 15 (cl bytes long) for USB, with edx bytes
+; to come in (r8b = 0x80) or go out (0).
+us_cbwh:
+        mov dword [us_cbw], 0x43425355  ; "USBC"
+        inc dword [us_cbw + 4]  ; a new tag
+        mov [us_cbw + 8], edx
+        mov [us_cbw + 12], r8b
+        mov byte [us_cbw + 13], 0       ; its first unit
+        mov [us_cbw + 14], cl
+        ret
+
+; us_bulk: move edx bytes at rax (physical) one of the disk's ways, ring ebx, and wait.
+; ZF set when it went well.
 us_bulk:
         mov ecx, 1 << 10 | 1 << 5 | 1 << 2      ; normal, an event when done or short
-        call us_put
-        movzx eax, byte [us_sslot]
-        movzx ecx, byte [us_sout]
-        cmp ebx, US_SOUT
-        je .db
-        movzx ecx, byte [us_sin]
-.db:    mov rdi, [us_db]
-        mov [rdi + rax * 4], ecx
+        call us_bgo
         mov ecx, 32
         call us_wait
         cmp eax, 13
@@ -1036,60 +1040,139 @@ us_bulk:
         cmp eax, 1
 .ret:   ret
 
+; us_bgo: put edx bytes at rax (physical) on ring ebx, one of the disk's ways, as a
+; request of kind ecx, and ring the disk's doorbell for it.
+us_bgo: call us_put
+        movzx eax, byte [us_sslot]
+        movzx ecx, byte [us_sout]
+        cmp ebx, US_SOUT
+        je .db
+        movzx ecx, byte [us_sin]
+.db:    mov rdi, [us_db]
+        mov [rdi + rax * 4], ecx
+        ret
+
 ; us_rw: read (eax = 0) or write (1) ecx bytes from sector rdx of the USB disk, into or
-; out of memory at rsi (physical, 512-byte aligned). eax = 0 when it went well.
+; out of memory at rsi (physical, 512-byte aligned), and wait. eax = 0 when it went well.
 us_rw:  push rbx
-        push r12
-        push r13
-        push r14
-        push r15
         mov ebx, eax
-        mov r12, rdx
-        mov r13, rsi
-        mov r14d, ecx
-.chunk: test r14d, r14d
-        jz .ok
-        mov r15d, r13d          ; one request may not cross a 64 KiB line in memory
-        and r15d, 0xFFFF
-        neg r15d
-        add r15d, 0x10000
-        cmp r15d, r14d
-        cmova r15d, r14d
+        mov [us_wsec], rdx
+        mov [us_wmem], rsi
+        mov [us_wleft], ecx
+.chunk: xor eax, eax
+        cmp [us_wleft], eax
+        je .out
+        mov eax, ebx
+        call us_cdb
+        mov rsi, [us_wmem]
+        call us_bot
+        test eax, eax
+        jnz .out
+        call us_wadv
+        jmp .chunk
+.out:   pop rbx
+        ret
+
+; us_cdb: the SCSI command that reads (eax = 0) or writes (1) the next part of us_wleft
+; bytes at us_wmem, from sector us_wsec: as much as fits before the next 64 KiB line in
+; memory, which one request may not cross. edx = its bytes, ecx = the command's length,
+; r8b = its way, as us_bot wants them.
+us_cdb: mov edx, [us_wmem]
+        and edx, 0xFFFF
+        neg edx
+        add edx, 0x10000
+        cmp edx, [us_wleft]
+        cmova edx, [us_wleft]
+        mov [us_wlen], edx
         mov qword [us_cbw + 15], 0
         mov qword [us_cbw + 23], 0
-        mov al, 0x28            ; READ (10)
+        mov cl, 0x28            ; READ (10)
         mov r8d, 0x80
-        test ebx, ebx
+        test eax, eax
         jz .op
-        mov al, 0x2A            ; WRITE (10)
+        mov cl, 0x2A            ; WRITE (10)
         xor r8d, r8d
-.op:    mov [us_cbw + 15], al
-        mov eax, r12d
+.op:    mov [us_cbw + 15], cl
+        mov eax, [us_wsec]
         bswap eax
         mov [us_cbw + 17], eax
-        mov eax, r15d
+        mov eax, edx
         shr eax, 9
         xchg al, ah
         mov [us_cbw + 22], ax
         mov ecx, 10
-        mov edx, r15d
-        mov rsi, r13
-        call us_bot
-        test eax, eax
-        jnz .out
-        mov eax, r15d
-        add r13, rax
+        ret
+
+; us_wadv: step past the part just moved. ZF set when nothing is left.
+us_wadv:
+        mov eax, [us_wlen]
+        add [us_wmem], rax
         shr eax, 9
-        add r12, rax
-        sub r14d, r15d
-        jmp .chunk
-.ok:    xor eax, eax
-.out:   pop r15
-        pop r14
-        pop r13
-        pop r12
+        add [us_wsec], rax
+        mov eax, [us_wlen]
+        sub [us_wleft], eax
+        ret
+
+; us_wstart: write ecx bytes at rsi (physical, 512-byte aligned) to sector rdx of the
+; USB disk, in the background. Each command goes out whole (the command, its bytes, a
+; request for how it went), and only how it went brings an interrupt; then us_wev sends
+; the next. A SAVED message says when all is written.
+us_wstart:
+        mov [us_wsec], rdx
+        mov [us_wmem], rsi
+        mov [us_wleft], ecx
+        mov byte [us_wbusy], 1
+us_wcmd:
+        push rbx
+        mov eax, 1
+        call us_cdb
+        call us_cbwh
+        lea rax, [us_cbw]
+        call phys
+        mov edx, 31
+        mov ebx, US_SOUT
+        mov ecx, 1 << 10        ; normal, no event unless it fails
+        call us_bgo
+        mov rax, [us_wmem]
+        mov edx, [us_wlen]
+        mov ecx, 1 << 10
+        call us_bgo
+        lea rax, [us_csw]
+        call phys
+        mov edx, 13
+        mov ebx, US_SIN
+        mov ecx, 1 << 10 | 1 << 5 | 1 << 2      ; an event when done or short
+        call us_bgo
         pop rbx
         ret
+
+; us_wev: a transfer event no keyboard or mouse claimed: eax = its slot, edx = its
+; endpoint, ecx = how it went. If it is the background write's, send the next command,
+; or say SAVED.
+us_wev: cmp byte [us_wbusy], 0
+        je .ret
+        cmp al, [us_sslot]
+        jne .ret
+        cmp dl, [us_sin]        ; an event from the way out means it failed
+        jne .bad
+        shr ecx, 24
+        cmp ecx, 1
+        je .ok
+        cmp ecx, 13             ; short, which is fine
+        jne .bad
+.ok:    cmp dword [us_csw], 0x53425355  ; "USBS"
+        jne .bad
+        cmp byte [us_csw + 12], 0       ; 0: it worked
+        jne .bad
+        call us_wadv
+        jnz us_wcmd
+        xor esi, esi
+        jmp .say
+.bad:   mov esi, 1
+.say:   mov byte [us_wbusy], 0
+        mov edi, SAVED
+        jmp send
+.ret:   ret
 
 us_tkbd:   db 15, "usb: keyboard", 13, 10
 us_tmouse: db 12, "usb: mouse", 13, 10
@@ -1139,6 +1222,10 @@ us_prev:        resq US_PIPES   ; each keyboard's last report
 us_op:          resq 1          ; the operational registers, 0 if no controller
 us_rt:          resq 1          ; the first interrupter's registers
 us_db:          resq 1          ; the doorbells
+us_wsec:        resq 1          ; a disk request: the next sector,
+us_wmem:        resq 1          ; the memory for it (physical),
+us_wleft:       resd 1          ; the bytes left,
+us_wlen:        resd 1          ; and those the command under way moves
 us_line:        resd 1          ; its interrupt line
 us_evi:         resd 1          ; the next event to read
 us_np:          resd 1          ; pipes
@@ -1157,4 +1244,5 @@ us_smps:        resw 2          ; its two ways' largest packets: out, in
 us_sout:        resb 1          ; its endpoints (as the controller counts): out,
 us_sin:         resb 1          ; in
 us_sslot:       resb 1          ; its slot, 0 for none
+us_wbusy:       resb 1          ; 1 while a background write runs
 section .text

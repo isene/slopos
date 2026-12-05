@@ -313,6 +313,7 @@ STICK="-machine kernel-irqchip=split -drive if=none,id=stick,format=raw,file=$T/
 USB="$STICK" boot "$T/bare.efi"
 has "slop@"
 type_line "pwd > /usb.txt"
+type_line "dash -c 'i=0; while [ \$i -lt 3000 ]; do printf \"%01000d\\\\n\" \$i; i=\$((i+1)); done > /big'"
 type_line exit
 has "[bare has ended]"
 sleep 2
@@ -322,6 +323,11 @@ type_line "show /usb.txt"
 has "usb: disk" && has "/usb.txt  L1-2/2" \
     && ok "files kept on a USB stick's second partition are there after a restart" \
     || bad "files kept on a USB stick's second partition are there after a restart"
+printf q >&3
+type_line "show /big"
+has "/big  L1-" && has "/3001" \
+    && ok "a 3 MB file, which the stick writes in the background, is whole after a restart" \
+    || bad "a 3 MB file, which the stick writes in the background, is whole after a restart"
 printf q >&3
 
 exec 3>&- 4>&-

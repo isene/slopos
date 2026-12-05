@@ -201,13 +201,13 @@ TF_APP   equ 2                  ; the program has closed it
 TF_ACK   equ 4                  ; a segment found no free buffer: send again (net_kick)
 
 linux:  mov eax, [rdi]
-        cmp eax, MOUSE
+        cmp eax, SAVED
         ja .ret
         lea rcx, [lx_on]
         jmp [rcx + rax * 8]
 .ret:   ret
 lx_on:  dq lx_start, lx_key, linux.ret, linux.ret, lx_irq, linux.ret, lx_run
-        dq lx_size, lx_tick, lx_scan, linux.ret, lx_mouse
+        dq lx_size, lx_tick, lx_scan, linux.ret, lx_mouse, lx_saved
 
 lx_size:
         mov eax, [rdi + 4]
@@ -5643,7 +5643,8 @@ lx_getsockopt:                  ; getsockopt(fd, level, name, val, len): zeros, 
 ; many bytes of lx_ram are in use; lx_ram itself starts 2 MiB in. At start the brick reads it all back. Then once a second
 ; it writes each 2 MiB piece that changed: the CPU marks a piece's page entry dirty
 ; whenever anything writes to it, so the brick needs no list of what changed.
-; One request at a time, and the brick spins until the disk is done with it.
+; One request at a time. The brick waits for a virtio disk; a USB stick writes in the
+; background, so programs run on while it saves.
 
 ; lx_diskinit: find a disk that has the mark, and load the files it keeps.
 lx_diskinit:
@@ -5916,39 +5917,42 @@ lx_drw:
         mov eax, 1
         ret
 
-; lx_flush: write each piece of lx_ram that changed since the last time, then the
-; first sector if the bytes in use changed.
+; lx_flush: save what changed since the last time, unless the last save still runs.
 lx_flush:
+        cmp byte [lx_fbusy], 0
+        jne linux.ret
+        mov byte [lx_fbusy], 1
+        mov dword [lx_fp], 0
+; lx_fnext: write each piece of lx_ram that changed, from piece lx_fp on, then the
+; first sector if the bytes in use changed. A USB stick writes in the background: then
+; this returns at once, and the SAVED message brings it back here for the next one.
+lx_fnext:
         push rbx
         push r12
-        mov r12, [lx_ram_used]
+        mov ebx, [lx_fp]
+.p:     mov r12, [lx_ram_used]
         add r12, 8 + 0x1FFFFF
         shr r12, 21             ; the pieces in use
-        xor ebx, ebx
-.p:     cmp ebx, r12d
+        cmp ebx, r12d
         jae .head
         mov rax, [lx_rampd + rbx * 8]
+        inc ebx
         test al, 0x40           ; dirty: written to since its last save
-        jz .n
-        and qword [lx_rampd + rbx * 8], ~0x40
+        jz .p
+        and qword [lx_rampd + rbx * 8 - 8], ~0x40
         mov rdi, rbx
         shl rdi, 21
-        mov rcx, lx_ram
+        mov rcx, lx_ram - 0x200000
         invlpg [rdi + rcx]      ; so the next write marks it again
         mov rsi, 0x000FFFFFFFE00000
         and rsi, rax            ; where it is in memory
-        lea rdx, [rbx + 1]
-        shl rdx, 12
+        mov rdx, rbx
+        shl rdx, 12             ; piece i starts at sector (i + 1) * 4096
         mov ecx, 0x200000
-        mov eax, 1              ; write
-        call lx_drw
-        test eax, eax
-        jnz .r
-.n:     inc ebx
-        jmp .p
+        jmp .put
 .head:  mov rax, [lx_ram_used]
         cmp rax, [lx_dused]
-        je .r
+        je .end
         mov [lx_dused], rax
         mov [lx_dsec + 8], rax
         lea rax, [lx_dsec]
@@ -5956,10 +5960,29 @@ lx_flush:
         mov rsi, rax
         xor edx, edx
         mov ecx, 512
-        mov eax, 1
+.put:   mov [lx_fp], ebx
+        cmp byte [lx_dusb], 0
+        jne .usb
+        mov eax, 1              ; write, and wait
         call lx_drw
+        test eax, eax
+        jz .p
+        jmp .end                ; it failed: the disk is off
+.usb:   add rdx, [lx_dbase]
+        call us_wstart
+        jmp .r
+.end:   mov byte [lx_fbusy], 0
 .r:     pop r12
         pop rbx
+        ret
+
+; lx_saved: the USB stick wrote a piece: on to the next, or, if it failed, off with it.
+lx_saved:
+        cmp dword [rdi + 4], 0
+        je lx_fnext
+        mov byte [lx_dusb], 0
+        mov qword [lx_dnext], 0
+        mov byte [lx_fbusy], 0
         ret
 
 ; lx_dtidy: after a load, drop the places files left behind (removed, renamed, or
@@ -8819,6 +8842,8 @@ lx_dio:         resd 1          ; the disk's I/O ports, 0 for no disk
 lx_dhdr:        resq 2          ; a request: read or write, then the first sector
 lx_dst:         resb 1          ; how it went: 0 for well
 lx_dusb:        resb 1          ; 1 when the disk is a USB one
+lx_fbusy:       resb 1          ; 1 while a save runs
+lx_fp:          resd 1          ; the next piece it looks at
                 alignb 512      ; so a USB transfer of it stays inside 64 KiB
 lx_dsec:        resb 512        ; the first sector of the files' place
 lx_vqn:         resd 2          ; and their sizes
