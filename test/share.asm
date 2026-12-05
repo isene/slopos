@@ -6,7 +6,8 @@
 ; thread that spins must let another run, and a SOCK_SEQPACKET socket must keep each
 ; packet apart. sysinfo must tell the memory,
 ; /proc/self/maps must open, a timerfd must fire once, and pwrite must leave the
-; file position alone.
+; file position alone. Last it deletes /bin/bigmem and moves /bin/stripconf to /tmp,
+; so the test can check that both stay gone after a restart.
 ; Build: nasm -f elf64 share.asm -o share.o && ld share.o -o share
 SIZE    equ 4 << 20
 
@@ -281,6 +282,19 @@ _start:
         syscall
         cmp dword [status], 0
         jne fail
+        mov r15b, 'u'
+        mov eax, 87                     ; unlink
+        lea rdi, [bigmem]
+        syscall
+        test rax, rax
+        jnz fail
+        mov r15b, 'n'
+        mov eax, 82                     ; rename
+        lea rdi, [strip]
+        lea rsi, [stript]
+        syscall
+        test rax, rax
+        jnz fail
         lea rsi, [ok]
         mov edx, ok_len
         xor ebx, ebx
@@ -388,6 +402,9 @@ section .data
 name:   db "share", 0
 maps:   db "/proc/self/maps", 0
 pwname: db "pw.tmp", 0
+bigmem: db "/bin/bigmem", 0
+strip:  db "/bin/stripconf", 0
+stript: db "/tmp/stripconf", 0
 one:    dq 1
 xbyte:  db "x"
 pkt:    db "abcde"
@@ -403,7 +420,7 @@ smsg:   dq 0, 0, siov, 1, scm, 24, 0
 rmsg:   dq 0, 0, riov, 1, cbuf, 32, 0
 pfd:    dd 0
         dw 1, 0                         ; POLLIN
-ok:     db "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd and eventfd work", 10
+ok:     db "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd, eventfd, unlink and rename work", 10
 ok_len  equ $ - ok
 no:     db "share: failed at ?", 10
 no_len  equ $ - no

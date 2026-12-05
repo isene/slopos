@@ -33,6 +33,7 @@ LX_ARGS  equ 8192               ; room for the words and settings execve passes 
 DIR      equ 0x41ED             ; file modes: a folder, a program, a text, a device
 EXE      equ 0x81ED
 TXT      equ 0x81A4
+TOMB     equ 1                  ; in lx_ram, a nameless entry: a built-in file that went
 DEV      equ 0x21B6
 RUN      equ 1                  ; a program's states (0: the slot is free)
 SLEEP    equ 2
@@ -3116,7 +3117,47 @@ lx_unlink:                      ; unlink(path): the name goes; open files keep t
         cmp dword [rax + 16], DIR
         je lx_eisdir
         mov byte [rax + 24], 0
+        lea rsi, [lx_pbuf]
+        call lx_tomb
         jmp lx_zero
+
+; lx_tomb: the file named at rsi went. If a built-in file had that name, an entry in
+; lx_ram keeps it, nameless so nothing finds it, and the built-in stays gone after a
+; restart (lx_dtidy). A built-in that lost its name kept all but the first '/'.
+lx_tomb:
+        push rsi
+        lea rdx, [lx_files]
+.b:     mov rax, lx_ram
+        cmp rdx, rax
+        je .r                   ; no built-in had it
+        mov rsi, [rsp]
+        inc rsi
+        lea rdi, [rdx + 25]
+.c:     mov al, [rsi]
+        cmp al, [rdi]
+        jne .n
+        inc rsi
+        inc rdi
+        test al, al
+        jnz .c
+        mov dword [lx_nent + 16], TOMB
+        mov rsi, [rsp]
+        lea rdi, [lx_nent + 24]
+.p:     lodsb
+        stosb
+        test al, al
+        jnz .p
+        lea rcx, [lx_nent]
+        xor edx, edx
+        call lx_move
+        test rax, rax
+        jz .r                   ; no room: it comes back at a restart
+        mov byte [rax + 24], 0
+        jmp .r
+.n:     add rdx, [rdx]
+        jmp .b
+.r:     pop rsi
+        ret
 
 lx_rename:                      ; rename(old, new): files only
         push rsi
@@ -3142,7 +3183,11 @@ lx_rename:                      ; rename(old, new): files only
         test rax, rax
         jz lx_enospc
         mov rcx, rax
-.name:  lea rsi, [lx_pbuf]
+.name:  push rcx
+        lea rsi, [rcx + 24]     ; the old name went
+        call lx_tomb
+        pop rcx
+        lea rsi, [lx_pbuf]
         lea rdi, [rcx + 24]
 .c:     lodsb
         stosb
@@ -5642,7 +5687,7 @@ lx_dtidy:
         jrcxz .end
         lea rdx, [rsi + rcx]
         cmp byte [rsi + 24], 0
-        je .drop
+        je .gone
         cmp dword [rsi + 24], '/tmp'
         jne .keep
         cmp byte [rsi + 28], '/'
@@ -5654,6 +5699,8 @@ lx_dtidy:
 .same:  mov rsi, rdx
         mov rdi, rdx
         jmp .e
+.gone:  cmp dword [rsi + 16], TOMB      ; a built-in that went stays gone
+        je .keep
 .drop:  mov rsi, rdx
         jmp .e
 .end:   cmp rsi, rdi
@@ -5673,8 +5720,8 @@ lx_dtidy:
 .b:     mov rax, lx_ram
         cmp rbx, rax
         je .fn
-        lea rdi, [rbx + 24]
-        lea rcx, [rsi + 24]
+        lea rdi, [rbx + 25]     ; past the '/', which a nameless one lacks
+        lea rcx, [rsi + 25]
 .c:     mov al, [rdi]
         cmp al, [rcx]
         jne .bn
@@ -8164,7 +8211,7 @@ lx_bare:
         LXF EXE, "/bin/stripconf", "programs/stripconf"
 %ifdef BARE
         LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)
-        LXF EXE, "/bin/share", "build/share"    ; a test of fd passing, memfd, eventfd
+        LXF EXE, "/bin/share", "build/share"    ; a test of fd passing, memfd, eventfd, unlink
         LXF EXE, "/bin/net", "build/net"        ; a test of TCP (test/net.asm)
 %endif
 %ifdef DESK

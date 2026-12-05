@@ -217,7 +217,7 @@ has "bigmem: 8 GiB set aside, 2 GiB used and given back" \
     && ok "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused" \
     || bad "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused"
 type_line "share"
-has "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd and eventfd work" \
+has "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd, eventfd, unlink and rename work" \
     && ok "vfork waits, threads share fds, a spinning thread lets others run, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket" \
     || bad "vfork waits, threads share fds, a spinning thread lets others run, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket"
 type_line "net"
@@ -260,6 +260,11 @@ has "/README.md  L1-2/2" && printf q >&3 && type_line "show /tmp/gone" \
     && has "show: cannot open file: /tmp/gone" \
     && ok "a changed built-in file stays changed after a restart, and /tmp starts empty" \
     || bad "a changed built-in file stays changed after a restart, and /tmp starts empty"
+type_line "show /bin/bigmem"
+has "show: cannot open file: /bin/bigmem" && type_line "show /bin/stripconf" \
+    && has "show: cannot open file: /bin/stripconf" \
+    && ok "a built-in file that was deleted or moved stays gone after a restart" \
+    || bad "a built-in file that was deleted or moved stays gone after a restart"
 
 exec 3>&- 4>&-
 boot "$T/desk.efi" 2048

@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.21-blue)
+![Version](https://img.shields.io/badge/version-0.0.22-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -148,7 +148,8 @@ The files are built in: `/bin/bare`, `/bin/show`, the Fe2O3 programs and
 Programs can make, change, rename and delete files too. Those live in
 memory, which they get 2 MiB at a time as they grow, up to 1 GiB. About a
 second after a change they are on the disk `disk.img`, so they are
-back at the next start, and a changed built-in file stays changed. Files
+back at the next start. A built-in file that was changed stays changed,
+and one that was deleted or renamed stays gone. Files
 under `/tmp` go at each start. Type `show README.md` and
 [show](https://github.com/isene/show), the CHasm pager, pages through this
 file; `q` brings bare back.
@@ -292,8 +293,7 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 
 ## What it cannot do yet
 
-No USB or sound, and no disk but QEMU's own (virtio). A built-in file
-that a program deletes comes back at the next start. Terminals
+No USB or sound, and no disk but QEMU's own (virtio). Terminals
 have no line mode. No power saving beyond
 halting the CPU between interrupts.
 

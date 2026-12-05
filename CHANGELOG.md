@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.22 (2026-12-05)
+
+- A built-in file that a program deletes or renames stays gone after a
+  restart. The linux brick saves a nameless entry with its name (280
+  bytes) and hides the built-in again at start; before, it came back.
+- `test/share.asm` deletes `/bin/bigmem` and moves `/bin/stripconf`
+  to `/tmp`, and `make test` checks that both are gone after a restart.
+
 ## 0.0.21 (2026-12-05)
 
 - Programs can wait for others to connect over TCP: `listen` on a bound
