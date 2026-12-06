@@ -40,7 +40,7 @@ is the same map to click through, with the plan to split the linux brick.
    loop that never ends, a card that never answers), says so on the console, and tells
    the others with `FAULT`; the linux brick lists why in `/proc/bricks`. A brick marked
    `RESTART` in `bricks.inc` gets its memory zeroed and START again, three times
-   at most; the disk, keyboard, usb and sound bricks are, and after a disk restart the linux
+   at most; the disk, keyboard, usb, sound and net bricks are, and after a disk restart the linux
    brick saves every file again. It
    refuses a send or an interrupt line that a brick's manifest does not name, and
    says so.
@@ -66,12 +66,12 @@ table). The base hands it only the types it hears.
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 10,421 | Linux programs (below) |
-| net | 294 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
+| linux | 10,435 | Linux programs (below) |
+| net | 310 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 15,666 lines of assembly. The linux brick is
+The base and the bricks come to 15,696 lines of assembly. The linux brick is
 67% of them.
 
 ### A key press, step by step

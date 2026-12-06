@@ -7374,6 +7374,10 @@ lx_fault:
         cmp dword [rdi + 8], sound_id
         je lx_sdfault
 %endif
+%ifdef net_id
+        cmp dword [rdi + 8], net_id
+        je lx_ntfault
+%endif
         mov ecx, [lx_ddrive]
         test ecx, ecx
         jz linux.ret
@@ -7851,6 +7855,16 @@ lx_sent:
         jmp net_arpout
 .on:    cmp byte [lx_txwait], 0
         jne net_kick
+        ret
+
+; lx_ntfault: the net brick broke, and the frames lent to it went with it. Started
+; again, its SENT gives them all back and sends what waited. Out for good, a new socket
+; is refused.
+lx_ntfault:
+        mov dword [lx_txfree], 0
+        cmp dword [rdi + 24], 0
+        jne linux.ret
+        mov byte [lx_neton], 0
         ret
 
 ; net_kick: buffers out are free again: send what waited for one.

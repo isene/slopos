@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.65 (2026-12-06)
+
+- The net brick is started again when it breaks. The linux brick forgets
+  the frames the old one had, and the new one's SENT gives them all back
+  and sends what waited, so new connections work.
+- A FRAME from before the restart no longer goes back to the card, which
+  has that buffer already; given twice, two frames would share it.
+- Broken a fourth time, the net brick stays out and a new socket is
+  refused.
+- New checks: the net brick breaks on Ctrl-O in the test image, and TCP
+  out, UDP and a connection coming in all work again; broken four times,
+  `net` fails at its socket. Both fail on 0.0.64.
+
 ## 0.0.64 (2026-12-06)
 
 - The sound brick is started again when it breaks, as the disk, keyboard

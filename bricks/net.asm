@@ -9,10 +9,22 @@ NT_QUEUE equ 3 * 4096           ; a queue: its descriptors, buffers to take, tho
 NT_BUF   equ 2048               ; a frame in: the virtio header, then the frame
 
 ; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+%ifdef TEST
+net_hears equ bit(START) | bit(IRQ) | bit(FRAME) | bit(WIRE) | bit(KEY)
+%else
 net_hears equ bit(START) | bit(IRQ) | bit(FRAME) | bit(WIRE)
+%endif
 net_sends equ bit(FRAME) | bit(SENT)
 net_lines equ IRQ_PCI
 net:    mov eax, [rdi]
+%ifdef TEST
+        cmp eax, KEY            ; test/run.sh breaks this brick with Ctrl-O
+        jne .real
+        cmp dword [rdi + 4], 0x0F
+        jne .real
+        ud2
+.real:
+%endif
         cmp eax, IRQ
         je nt_irq
         cmp eax, FRAME
@@ -66,7 +78,11 @@ nt_irq: mov eax, [rdi + 4]
 .r:     ret
 
 ; nt_frame: its own FRAME, back after every brick before it: the buffer is free again.
+; With none lent, the FRAME is from before the brick was started again, and the card
+; has that buffer already.
 nt_frame:
+        cmp dword [nt_lent], 0
+        je nt_back.r
         mov eax, [rdi + 16]
         dec dword [nt_lent]
         ; on into nt_back

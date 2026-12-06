@@ -397,6 +397,21 @@ seen_re "brick sound broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
     && type_line "tone 0" && has "tone: failed at o" \
     && ok "with the sound brick out for good, /dev/dsp says so at once" \
     || bad "with the sound brick out for good, /dev/dsp says so at once"
+printf '\017\025' >&3            # the test image's net brick breaks on Ctrl-O; Ctrl-U
+                                 # takes it out of bare's line
+l=
+seen_re "brick net broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+    && type_line "net" && count "net: 256 KiB went to cat and came back in order" 2 \
+    && count "net: two UDP datagrams went out at once and came back" 2 && count "net: listening on port 7" 2 \
+    && l=$(exec 5<>/dev/tcp/127.0.0.1/$HP && printf 'hi again\n' >&5 && read -t 5 -r x <&5 && echo "$x")
+[ "$l" = "echo: hi again" ] \
+    && ok "a net brick that breaks is started again: TCP and UDP go out, and a connection comes in" \
+    || bad "a net brick that breaks is started again: TCP and UDP go out, and a connection comes in ($l)"
+printf '\017\017\017\025' >&3    # broken four times: it stays out
+seen_re "brick net broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
+    && type_line "net" && has "net: failed at s" \
+    && ok "with the net brick out for good, a new socket is refused" \
+    || bad "with the net brick out for good, a new socket is refused"
 type_line "pwd > /tmp/gone"
 type_line "pwd > /README.md"
 type_line "dash -c 'sync && echo SY\"\"NCED'"     # no wait after it: the restart below needs sync

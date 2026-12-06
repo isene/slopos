@@ -16,7 +16,8 @@ BRICK quiet             ; cards no brick drives go to sleep
 BRICK disk, RESTART     ; QEMU's virtio disk, for the files programs make; started again if it breaks
 BRICK sound, RESTART    ; an AC97 card, for /dev/dsp; started again if it breaks
 BRICK linux             ; make bare / make desk: runs Linux programs in place of shell
-BRICK net               ; QEMU's virtio network card; after linux, which reads its frames
+BRICK net, RESTART      ; QEMU's virtio network card; after linux, which reads its frames;
+                        ; started again if it breaks
 %else
 BRICK shell
 %endif
