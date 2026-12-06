@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.41-blue)
+![Version](https://img.shields.io/badge/version-0.0.42-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -282,6 +282,15 @@ each program keeps its thread-local data), `epoll` (to wait for keys),
 `getrandom`, `/dev/tty` meaning the program's own terminal, and threads
 (`clone` and `futex`). A program whose crates build C code, such as
 astro, also needs `CC_x86_64_unknown_linux_musl=clang`.
+
+[gluon](https://github.com/isene/gluon), the Fe2O3 app for mail,
+calendar, tasks and Claude, runs on the desk with its Home dressed as an
+LCARS panel. It is 19 MB and a static glibc build, so it is not in this
+repo: `make gluon` builds it from a gluon checkout beside this one, and
+the desk takes it from then on (Gluon in the launcher, or `/bin/gluon`).
+
+Its mail store is SQLite, which needs `ftruncate` and `F_GETLK`. Claude
+Code does not run on SlopOS, so the Claude pane says it could not start.
 
 ## Running programs with shared libraries
 

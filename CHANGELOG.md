@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.42 (2026-12-06)
+
+- gluon, the Fe2O3 app for mail, calendar, tasks and Claude, runs on
+  the desk, with Home dressed as an LCARS panel. `make gluon` builds it
+  from a gluon checkout beside this one; it is a static glibc build, so
+  it stays in `build/`. Open it from the launcher or type `/bin/gluon`.
+- Fix: `ftruncate` on a file answered ENOSYS, and `F_GETLK` never said
+  "no lock". SQLite needs both for its journal, so kastrup, inside
+  gluon, could not open its store.
+- glow v0.1.54 picks the kitty protocol in glass with no ImageMagick
+  installed; before, gluon's LCARS look stayed off on SlopOS.
+- `~/.tasks/todo.hl` starts with a short task list.
+- New checks: `churn` cuts and grows a file with `ftruncate` and asks
+  `F_GETLK`; the desk opens gluon, when it is built, and counts the
+  LCARS arms.
+
 ## 0.0.41 (2026-12-06)
 
 - The desk starts with bolt-greet, the CHasm login screen (bolt's

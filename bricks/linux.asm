@@ -3574,7 +3574,11 @@ lx_fcntl:                       ; fcntl(fd, cmd, arg)
         jz .dupfd
         cmp esi, 1030           ; F_DUPFD_CLOEXEC
         je .dupfd
-        jmp lx_zero
+        cmp esi, 5              ; F_GETLK
+        jne lx_zero             ; F_SETLK and the rest: every lock is granted
+        UPTR rdx, lx_efault
+        mov word [rdx], 2       ; F_UNLCK: nobody holds one (SQLite asks before
+        jmp lx_zero             ; it shares memory between its connections)
 .getfd: movzx eax, byte [rcx + P_CLOEX + rdi]
         ret
 .setfd: and edx, 1
@@ -4958,10 +4962,12 @@ lx_memfd:                       ; memfd_create(name, flags): memory to share
 .full:  mov dword [rdi + MO_REFS], 0
         jmp lx_enfile
 
-lx_ftruncate:                   ; ftruncate(fd, size): shared memory gets its size
+lx_ftruncate:                   ; ftruncate(fd, size): a file or shared memory gets its size
         call lx_fd
         test rax, rax
         jz lx_ebadf
+        cmp dword [rax + F_TYPE], FT_FILE
+        je .file
         cmp dword [rax + F_TYPE], FT_MEM
         jne .no
         mov rcx, [rax + F_A]
@@ -4972,8 +4978,35 @@ lx_ftruncate:                   ; ftruncate(fd, size): shared memory gets its si
         jmp lx_zero
 .big:   mov rax, -27            ; EFBIG
         ret
-.no:    mov rax, -38            ; other files cannot change size this way yet
+.no:    mov rax, -22            ; EINVAL: a pipe, a socket, a terminal
         ret
+; A file: a write of no bytes at the larger of its size and the new one grows it with
+; zeros, or moves a built-in file to memory; then it takes the new size. Bytes past a
+; smaller size stay in its room, and a later write past the end zeroes them.
+.file:  test rsi, rsi
+        js lx_einval
+        push rsi
+        push qword [rax + F_POS]
+        push qword [rax + F_FLAGS]
+        push rax
+        and dword [rax + F_FLAGS], ~0x400       ; not O_APPEND: the write goes there
+        mov rcx, [rax + F_A]
+        mov rdx, [rcx + 8]
+        cmp rsi, rdx
+        cmova rdx, rsi
+        mov [rax + F_POS], rdx
+        xor edx, edx
+        call lx_fwrite
+        pop rcx
+        pop qword [rcx + F_FLAGS]
+        pop qword [rcx + F_POS]
+        pop rsi
+        test rax, rax
+        js .r                   ; ENOSPC, EISDIR
+        mov rcx, [rcx + F_A]    ; where it is now
+        mov [rcx + 8], rsi
+        xor eax, eax
+.r:     ret
 
 ; lx_shmap: rax = an open memfd, rsi = whole pages, r9 = the offset. Map its pieces,
 ; from a fresh 2 MiB boundary so other programs can map the same ones.
@@ -9633,6 +9666,9 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXF EXE, "/bin/bits-moonphase", "programs/bits-moonphase"
         LXF EXE, "/bin/bits-cpu", "programs/bits-cpu"
         LXF EXE, "/bin/bits-mem", "programs/bits-mem"
+%ifdef GLUON
+        LXF EXE, "/bin/gluon", "build/gluon"    ; mail, calendar and tasks: make gluon
+%endif
 %endif
         LXF DIR, "/dev"
         LXDEV FT_NULL, "/dev/null"
@@ -9676,6 +9712,12 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXF TXT, "/home/slop/.launchrc", "programs/launchrc"
         LXF DIR, "/home/slop/.astro"
         LXF TXT, "/home/slop/.astro/config.yml", "programs/astro.yml"
+%ifdef GLUON
+        LXF DIR, "/home/slop/.gluon"
+        LXF TXT, "/home/slop/.gluon/bridge"     ; empty: gluon's Home dressed as LCARS
+%endif
+        LXF DIR, "/home/slop/.tasks"
+        LXF TXT, "/home/slop/.tasks/todo.hl", "programs/todo.hl"
         LXF DIR, "/tmp/.X11-unix"
         LXF DIR, "/usr"
         LXF DIR, "/usr/local"

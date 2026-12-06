@@ -2,7 +2,7 @@
 
 A map of SlopOS: its parts, how a key press travels through them, how it
 compares with Linux and BSD, and where each file lives. It is kept up to
-date with each release (this is 0.0.41). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
+date with each release (this is 0.0.42). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
 is the same map to click through, with the plan to split the linux brick.
 
 ## The picture
@@ -55,11 +55,11 @@ the table).
 | disk | 199 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 141 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 261 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 9,809 | Linux programs (below) |
+| linux | 9,851 | Linux programs (below) |
 | net | 290 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 8 | breaks on purpose, so `make test` can watch the base unplug it |
 
-The base and the bricks come to 14,146 lines of assembly. The linux brick is
+The base and the bricks come to 14,188 lines of assembly. The linux brick is
 69% of them.
 
 ### A key press, step by step
@@ -110,18 +110,18 @@ and ends.
 | Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1847 |
 | Time | the clocks, `nanosleep` | 3199 |
 | Open files | the table of open files each program has | 3290 |
-| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 3605 |
-| Reading and writing | `read` and `write` for each kind of file | 4422 |
-| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4800 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 5644 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 6031 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 6375 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 6852 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 7151 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 7272 |
-| Waiting on many files | `poll` and `epoll` | 8546 |
-| Device settings | `ioctl` for terminals, the screen and input | 8875 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 9122 |
+| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 3609 |
+| Reading and writing | `read` and `write` for each kind of file | 4426 |
+| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4804 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 5677 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 6064 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 6408 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 6885 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 7184 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 7305 |
+| Waiting on many files | `poll` and `epoll` | 8579 |
+| Device settings | `ioctl` for terminals, the screen and input | 8908 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 9155 |
 
 ## Memory
 
@@ -163,7 +163,7 @@ To a program, SlopOS looks like Linux. Inside, it is neither Linux nor BSD.
 |---|---|---|---|
 | Shape | one big kernel, with loadable modules | one big kernel, with modules | a small base and bricks that talk by messages |
 | Walls | programs in user mode, kernel apart | the same | programs in user mode; the base and the bricks share the most trusted mode |
-| System calls | over 400 of its own | its own, plus Linux's through its Linux layer | 130 of Linux's, same numbers |
+| System calls | over 400 of its own | its own, plus Linux's through its Linux layer | 133 of Linux's, same numbers |
 | Programs it runs | Linux programs | FreeBSD programs, and Linux ones | Linux programs, unchanged |
 | Files | many file systems under one tree | the same | one list of paths: built-in, from the boot disk, and made by programs |
 | `/dev`, `/proc` | real, from the kernel | `/dev` real, `/proc` optional | a few entries, made up by the linux brick |

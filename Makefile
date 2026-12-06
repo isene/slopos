@@ -3,6 +3,7 @@
 # make bare: the same, running bare (the CHasm shell) in place of the shell
 # make desk: the CHasm desktop (frame, tile, glass) in a QEMU window
 # make web: the desktop with WebKit's MiniBrowser too (web.list; QEMU gets 3 GiB)
+# make gluon: build gluon from a checkout beside this one; the desk takes it from then on
 OVMF ?= /usr/share/OVMF
 MEM = 256
 # a network card, TCP and UDP out through QEMU (NET="-net none" for none)
@@ -80,8 +81,8 @@ bare: slopos-bare.efi build/vars.fd build/files $(DISK)
 	cp build/files build/bare/files
 	$(QEMU) -nographic
 
-slopos-desk.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md build/aplay build/greet-session build/greet-auth
-	nasm -f bin -dDESK slopos.asm -o $@
+slopos-desk.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md build/aplay build/greet-session build/greet-auth $(wildcard build/gluon)
+	nasm -f bin -dDESK $(if $(wildcard build/gluon),-dGLUON) slopos.asm -o $@
 	@$(FITS)
 
 desk: ESP = build/desk
@@ -91,6 +92,14 @@ desk: slopos-desk.efi build/vars.fd build/files $(DISK)
 	cp slopos-desk.efi build/desk/EFI/BOOT/BOOTX64.EFI
 	cp build/files build/desk/files
 	$(QEMU) -serial stdio
+
+# gluon is a static glibc build, so it stays in build/ and never goes in the repo
+GLUON_SRC ?= ../gluon
+gluon:
+	cd $(GLUON_SRC) && CARGO_TARGET_DIR=$(CURDIR)/build/gluon-target \
+	    RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$$HOME=/build" \
+	    cargo build --release --target x86_64-unknown-linux-gnu
+	objcopy --strip-all build/gluon-target/x86_64-unknown-linux-gnu/release/gluon build/gluon
 
 build/webfiles: files.list web.list tools/mkfiles
 	mkdir -p build
@@ -109,4 +118,4 @@ web: slopos-desk.efi build/vars.fd build/webfiles $(DISK)
 clean:
 	rm -rf slopos.efi slopos-bare.efi slopos-desk.efi build
 
-.PHONY: test run window bare desk web clean userland
+.PHONY: test run window bare desk web clean userland gluon

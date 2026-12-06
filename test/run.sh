@@ -9,7 +9,8 @@ OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
 nasm -f bin -dBARE slopos.asm -o "$T/bare.efi" || exit 1
-nasm -f bin -dDESK slopos.asm -o "$T/desk.efi" || exit 1
+GLUON=; [ -s build/gluon ] && GLUON=-dGLUON  # make gluon puts it in the desk
+nasm -f bin -dDESK $GLUON slopos.asm -o "$T/desk.efi" || exit 1
 Q=
 trap 'kill $Q 2>/dev/null; rm -rf "$T"' EXIT
 # boot IMAGE [MiB]: start QEMU on it, with its serial port on fd 3 and its monitor on fd 4
@@ -271,9 +272,9 @@ has "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd
     && ok "vfork waits, threads share fds, a spinning thread lets others run, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket" \
     || bad "vfork waits, threads share fds, a spinning thread lets others run, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket"
 type_line "churn"
-has "churn: 300 files of 4 MiB came and went, and a write past the end left zeros" \
-    && ok "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), and a write past the end leaves zeros" \
-    || bad "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), and a write past the end leaves zeros"
+has "churn: 300 files of 4 MiB came and went, a write past the end left zeros, ftruncate cut and grew a file, and F_GETLK found no lock" \
+    && ok "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), a write past the end leaves zeros, ftruncate sizes a file, F_GETLK finds no lock" \
+    || bad "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), a write past the end leaves zeros, ftruncate sizes a file, F_GETLK finds no lock"
 type_line "sig"
 has "sig: a handler ran and kept every register, a blocked signal waited, poll ended with EINTR, /proc lists this program, kill reached a group, and a closed terminal hung up its program" \
     && ok "a signal handler keeps every register, a blocked signal waits, a signal ends poll, kill reaches a group, and a closed terminal hangs up" \
@@ -479,6 +480,22 @@ bar=$(ink "$T/k.ppm" 262626 -30)
     || bad "tock, the Fe2O3 calendar, makes its files and draws ($bar pixels of its bar)"
 keys q
 sleep 1
+if [ -n "$GLUON" ]; then
+    keys slash b i n slash g l u o n ret
+    sleep 8
+    keys spc                            # past kastrup's welcome: no mail source yet
+    for _ in $(seq 20); do
+        lc=$(ink "$T/g1.ppm" ff9900 -778)       # the LCARS arms
+        [ "$lc" -gt 50000 ] && break
+        sleep 1
+    done
+    keys shift-q
+    sleep 2
+    lc2=$(ink "$T/g2.ppm" ff9900 -778)
+    [ "$lc" -gt 50000 ] && [ "$lc2" -lt 1000 ] \
+        && ok "gluon opens its SQLite store and shows Home as LCARS, and Q ends it ($lc -> $lc2 orange pixels)" \
+        || bad "gluon opens its SQLite store and shows Home as LCARS, and Q ends it ($lc -> $lc2 orange pixels)"
+fi
 keys z e n i t y spc minus minus i n f o ret
 for _ in $(seq 30); do
     gtk=$(ink "$T/m.ppm" fafafb -30)
