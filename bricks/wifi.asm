@@ -5,8 +5,9 @@
 ; until the firmware is alive, gives it the radio's settings (the PNVM), sets it up,
 ; reads the card's address and scans every channel once, naming each network it hears
 ; (about 4 s). If /etc/wifi names one (a line "name=..."), it joins the best one by that
-; name, up to the network's first key message: the password step comes later. Then it
-; stops the firmware and puts the card to sleep (D3hot). With no firmware on the boot
+; name. With a line "password=..." it does WPA2's four key messages (wpa.asm has the
+; sums) and gives the firmware the keys. Then it stops the firmware and puts the card to
+; sleep (D3hot), as it does after an error or 20 s without the end. With no firmware on the boot
 ; disk the card sleeps at once. With no card, a TICK is one compare.
 WF_IO    equ 0xFFFF818000000000 ; where the card's registers show (PML4 slot 259)
 WF_RBN   equ 256                ; entries in each ring of buffers in
@@ -18,7 +19,7 @@ WF_SCRN  equ 1724               ; the scratch page the firmware boots from: its 
 WF_DRAM  equ 124                ; and where the parts' addresses start in it: umac, lmac,
 WF_WAIT  equ 2000               ; then paging, 64 each. TICKs to wait for the firmware
 WF_CMDS  equ 16                 ; commands kept, 2 KiB each
-WF_ROWS  equ 22                 ; steps in wf_talk
+WF_ROWS  equ 24                 ; steps in wf_talk
 WF_JOIN  equ 16                 ; the state once the scan has ended
 WF_END   equ WF_ROWS + 3        ; the state after the last step
 WF_NETS  equ 64                 ; networks the scan remembers
@@ -62,6 +63,15 @@ wifi:   mov eax, [rdi]
 
 ; wf_start: find the card; with firmware, wake it and start that, else let it sleep.
 wf_start:
+%ifdef TEST
+        call wpa_test           ; test builds check the WPA2 sums first
+        lea rsi, [wf_sumok]
+        jnc .sum
+        lea rsi, [wf_sumbad]
+.sum:   lea rdi, [wf_line]
+        call wf_txt
+        call wf_say
+%endif
         push rbx
         push r12
         xor ebx, ebx            ; the slot on bus 0
@@ -184,16 +194,40 @@ wf_find:
         ret
 
 ; wf_conf: read /etc/wifi, if the boot disk has it: a line "name=..." names the network
-; to join (at most 32 bytes).
+; to join (at most 32 bytes), and a line "password=..." gives its password (8 to 63
+; bytes). The PMK comes from the two now (6 ms), and only the PMK is kept.
 wf_conf:
         lea r8, [wf_wifin]
         mov r9d, wf_wifin_n
         call wf_find
         jc .r
         lea r8, [rsi + rcx]     ; its end
-.line:  lea rax, [rsi + 5]
+        xor r10d, r10d          ; where the password starts; 0: none
+.line:  lea rax, [rsi + 9]
         cmp rax, r8
-        ja .r
+        ja .name
+        mov rax, 'password'
+        cmp [rsi], rax
+        jne .name
+        cmp byte [rsi + 8], '='
+        jne .name
+        add rsi, 9
+        mov r10, rsi
+.pw:    cmp rsi, r8
+        jae .pe
+        mov al, [rsi]
+        cmp al, 10
+        je .pe
+        cmp al, 13
+        je .pe
+        inc rsi
+        jmp .pw
+.pe:    mov r11, rsi
+        sub r11, r10            ; its length
+        jmp .skip
+.name:  lea rax, [rsi + 5]
+        cmp rax, r8
+        ja .pmk
         cmp dword [rsi], 'name'
         jne .skip
         cmp byte [rsi + 4], '='
@@ -215,11 +249,25 @@ wf_conf:
         jmp .n
 .nd:    mov [wf_ssidn], ecx
 .skip:  cmp rsi, r8             ; on to the next line
-        jae .r
+        jae .pmk
         lodsb
         cmp al, 10
         jne .skip
         jmp .line
+.pmk:   test r10, r10           ; a name and a password of 8 to 63 bytes: the PMK
+        jz .r
+        lea eax, [r11 - 8]
+        cmp eax, 63 - 8
+        ja .r
+        mov r8d, [wf_ssidn]
+        test r8d, r8d
+        jz .r
+        mov rsi, r10
+        mov ecx, r11d
+        lea rdx, [wf_ssid]
+        lea rdi, [wf_pmk]
+        call wpa_pmk
+        mov byte [wf_pmkok], 1
 .r:     ret
 
 ; wf_load: copy each part of the firmware that runs (a SEC_RT entry) into wf_fw, on
@@ -650,7 +698,7 @@ wf_tick:
         mov eax, [wf_lerr]
         lea rsi, [wf_lerrs]
         call wf_errs
-.done:  mov byte [wf_state], 0
+        jmp .sleep              ; the card sleeps after an error too
 .out:   pop r12
         ret
 .sleep: or dword [r12 + WF_GP], 1 << 31 ; the firmware works: stop it, and the card
@@ -1365,7 +1413,19 @@ wf_found:
         lea rsi, [wf_wpax]
 .sec:   call wf_txt
         call wf_say
-        lea rdi, [wf_phyx]              ; PHY context 0 on its channel, 20 MHz wide
+        cmp byte [wf_aprsn], 0
+        je .go                          ; open: no keys
+        lea rsi, [wf_cant]
+        cmp byte [wf_apakm], 2
+        jne .stop
+        lea rsi, [wf_nopw]
+        cmp byte [wf_pmkok], 0
+        jne .go
+.stop:  mov byte [wf_state], WF_END
+        lea rdi, [wf_line]
+        call wf_txt
+        jmp wf_say
+.go:    lea rdi, [wf_phyx]              ; PHY context 0 on its channel, 20 MHz wide
         mov dword [rdi + 4], 1
         movzx eax, byte [wf_apch]
         mov [rdi + 8], eax
@@ -1467,9 +1527,19 @@ wf_assoc:
         jmp wf_tx
 
 ; wf_assoced: the network took this card: say so, with the station number it gave, and
-; tell the firmware (MAC_CONFIG_CMD: joined, that number, group frames only).
+; tell the firmware (MAC_CONFIG_CMD: joined, that number, group frames only). An open
+; network ends here; with WPA2, make our nonce for the key messages.
 wf_assoced:
-        lea rsi, [wf_joined]
+        cmp byte [wf_aprsn], 0
+        je .say
+        lea rdi, [wf_snon]              ; 32 bytes from the CPU's random numbers
+        mov ecx, 4
+.rnd:   rdrand rax
+        jnc .rnd                        ; none ready yet
+        stosq
+        dec ecx
+        jnz .rnd
+.say:   lea rsi, [wf_joined]
         lea rdi, [wf_line]
         call wf_txt
         mov eax, [wf_aid]
@@ -1487,15 +1557,233 @@ wf_assoced:
         mov ecx, 52
         lea rsi, [wf_maca]
         mov r9d, 12
-        jmp wf_send
+        cmp byte [wf_aprsn], 0
+        jne .send
+        mov byte [wf_state], WF_END
+.send:  jmp wf_send
 
-; wf_key: the network sent its first key message: as far as this brick goes for now.
-wf_key: lea rsi, [wf_key1]
+; wf_eapol: a key message from the network (EAPOL-Key) at rsi, up to rdi. Message 1
+; brings its nonce: work out the PTK from it and ours, and answer with message 2.
+; Message 3 brings the group key: check its MIC, unwrap the key with the KEK, answer
+; with message 4, and give the firmware the pair's key (SEC_KEY_CMD); the next rows
+; give it the group's. Anything else is left alone.
+wf_eapol:
+        dec byte [wf_state]             ; this row waits for message 3
+        lea rax, [rsi + 99]
+        cmp rax, rdi
+        ja .r
+        movzx ecx, word [rsi + 2]       ; the length it gives, big endian,
+        xchg cl, ch
+        add ecx, 4
+        lea rax, [rsi + rcx]
+        cmp rax, rdi
+        ja .r
+        movzx edx, word [rsi + 97]      ; and its key data's
+        xchg dl, dh
+        add edx, 99
+        cmp edx, ecx
+        ja .r
+        cmp byte [rsi + 1], 3           ; a key
+        jne .r
+        mov rax, [rsi + 9]              ; its counter, which the answer repeats
+        movzx edx, word [rsi + 5]       ; its key info
+        xchg dl, dh
+        test edx, 0x0100                ; a MIC: message 3
+        jnz .m3
+        mov [wf_rc], rax
+        add rsi, 17                     ; message 1: keep its nonce
+        lea rdi, [wf_anon]
+        mov ecx, 32
+        cld
+        rep movsb
+        lea rsi, [wf_bssid]
+        lea rdx, [wf_mac]
+        lea r8, [wf_anon]
+        lea r9, [wf_snon]
+        call wpa_pke
+        lea rsi, [wf_pmk]
+        lea rdi, [wf_ptk]
+        call wpa_ptk
+        lea rsi, [wf_ptk]               ; the KCK signs from here on
+        mov ecx, 16
+        lea rdi, [wf_kck]
+        call wpa_hkey
+        lea rdi, [wf_rsnx]              ; message 2 carries the RSN element the join sent
+        lea rsi, [wf_rsn]
+        mov ecx, wf_rsn_n
+        rep movsb
+        mov eax, [wf_apgc]
+        mov [wf_rsnx + 4], eax
+        mov eax, 0x010A                 ; a MIC, the pair's key, HMAC-SHA1 and AES
+        lea rsi, [wf_rsnx]
+        mov ecx, wf_rsn_n
+        lea rdx, [wf_snon]
+        jmp wf_eapo
+.m3:    mov r9, rax
+        and edx, 0x1040                 ; it puts keys in, and its key data is wrapped
+        cmp edx, 0x1040
+        jne .r
+        mov rax, [rsi + 81]             ; its MIC, with 0s in its place for the check
+        mov [wf_mic], rax
+        mov rax, [rsi + 89]
+        mov [wf_mic + 8], rax
+        xor eax, eax
+        mov [rsi + 81], rax
+        mov [rsi + 89], rax
+        push rsi
+        push r9
+        lea rdi, [wf_kck]
+        lea rdx, [wf_dig]
+        call wpa_hmac
+        pop r9
+        pop rsi
+        mov rax, [wf_dig]
+        cmp rax, [wf_mic]
+        jne .badmic
+        mov rax, [wf_dig + 8]
+        cmp rax, [wf_mic + 8]
+        jne .badmic
+        mov [wf_rc], r9
+        movzx ecx, word [rsi + 97]      ; unwrap the key data with the KEK
+        xchg cl, ch
+        cmp ecx, 24
+        jb .badkey
+        cmp ecx, 256 + 8
+        ja .badkey
+        test ecx, 7
+        jnz .badkey
+        push rcx
+        add rsi, 99
+        lea rdx, [wf_ptk + 16]
+        lea rdi, [wf_kd]
+        call wpa_unwrap
+        pop rcx
+        jc .badkey
+        lea rsi, [wf_kd]                ; find the group key: dd, its length, 00 0f ac 01
+        lea r8, [rsi + rcx - 8]
+.kde:   lea rax, [rsi + 2]
+        cmp rax, r8
+        ja .badkey
+        movzx ecx, byte [rsi + 1]
+        lea rdx, [rax + rcx]
+        cmp rdx, r8
+        ja .badkey
+        cmp byte [rsi], 0xDD
+        jne .next
+        cmp ecx, 6 + 16
+        jb .next
+        cmp dword [rsi + 2], 0x01AC0F00
+        je .gtk
+.next:  mov rsi, rdx
+        jmp .kde
+.gtk:   lea rdi, [wf_gtkx]              ; SEC_KEY_CMD for the group's key: add it,
+        mov dword [rdi], 1              ; for station 0, its number, CCMP to many
+        mov dword [rdi + 4], 1
+        movzx eax, byte [rsi + 6]
+        and eax, 3
+        mov [rdi + 8], eax
+        mov dword [rdi + 12], 0x42
+        add rsi, 8
+        add rdi, 16
+        mov ecx, 16
+        rep movsb
+        lea rdi, [wf_ptkx]              ; and for the pair's: number 0, CCMP, the TK
+        mov dword [rdi], 1
+        mov dword [rdi + 4], 1
+        mov dword [rdi + 12], 2
+        lea rsi, [wf_ptk + 32]
+        add rdi, 16
+        mov ecx, 16
+        rep movsb
+        mov eax, 0x030A                 ; message 4: a MIC, secure, the pair's key
+        xor ecx, ecx
+        xor edx, edx
+        call wf_eapo
+        inc byte [wf_state]             ; on to the next row
+        mov edx, 0x0518
+        mov ecx, 80
+        lea rsi, [wf_ptkx]
+        xor r9d, r9d
+        jmp wf_send
+.badmic:
+        lea rsi, [wf_badmic]
+        jmp .bad
+.badkey:
+        lea rsi, [wf_badkey]
+.bad:   mov byte [wf_state], WF_END
         lea rdi, [wf_line]
         call wf_txt
-        call wf_say
-        mov byte [wf_state], WF_END
-        ret
+        jmp wf_say
+.r:     ret
+
+; wf_eapo: send a key message to the network: key info eax, the nonce at rdx (0: none),
+; the key data at rsi (ecx bytes), the network's counter, and the MIC the KCK gives.
+wf_eapo:
+        push rbx
+        push rsi
+        push rcx
+        push rdx
+        mov ebx, eax
+        mov eax, 0x0108                 ; data, to the network
+        lea rdi, [wf_frm]
+        call wf_hdr
+        mov rax, 0x8E8800000003AAAA     ; LLC and SNAP, then EAPOL
+        stosq
+        push rdi                        ; the key message starts here
+        xor eax, eax
+        mov ecx, 99
+        cld
+        rep stosb
+        mov rdi, [rsp]
+        mov word [rdi], 0x0301          ; EAPOL version 1, a key
+        mov byte [rdi + 4], 2           ; RSN's kind
+        mov eax, ebx
+        xchg al, ah
+        mov [rdi + 5], ax               ; the key info, big endian
+        mov rax, [wf_rc]
+        mov [rdi + 9], rax
+        mov rsi, [rsp + 8]
+        test rsi, rsi
+        jz .data
+        add rdi, 17
+        mov ecx, 32
+        rep movsb
+        mov rdi, [rsp]
+.data:  mov rsi, [rsp + 24]
+        mov ecx, [rsp + 16]
+        mov eax, ecx
+        xchg al, ah
+        mov [rdi + 97], ax
+        lea eax, [rcx + 95]             ; the length after the first 4 bytes
+        xchg al, ah
+        mov [rdi + 2], ax
+        add rdi, 99
+        rep movsb
+        mov rbx, rdi                    ; the frame's end
+        mov rsi, [rsp]
+        mov rcx, rdi
+        sub rcx, rsi
+        lea rdi, [wf_kck]
+        lea rdx, [wf_dig]
+        call wpa_hmac                   ; the MIC: its HMAC's first 16 bytes
+        mov rdi, [rsp]
+        mov rax, [wf_dig]
+        mov [rdi + 81], rax
+        mov rax, [wf_dig + 8]
+        mov [rdi + 89], rax
+        add rsp, 32
+        lea rsi, [wf_frm]
+        mov rcx, rbx
+        sub rcx, rsi
+        pop rbx
+        jmp wf_tx
+
+; wf_keyed: the firmware took both keys: the card is on the network.
+wf_keyed:
+        lea rsi, [wf_keys]
+        lea rdi, [wf_line]
+        call wf_txt
+        jmp wf_say
 
 ; wf_ap: a frame heard while joining, at rdi (ecx bytes; rsi = the packet). Answers from
 ; the network to this card become events for wf_event: 0xF0B0 it said yes to the hello,
@@ -1540,6 +1828,8 @@ wf_ap:  mov eax, [rdi + 4]              ; to this card?
         jne .r
         cmp dword [rdi + rdx + 4], 0x8E880000   ; then EAPOL
         jne .r
+        lea rsi, [rdi + rdx + 8]        ; the key message,
+        add rdi, rcx                    ; up to the frame's end
         mov eax, 0xF088
         jmp wf_event
 .auth:  cmp ecx, 30
@@ -1567,7 +1857,10 @@ wf_ap:  mov eax, [rdi + 4]              ; to this card?
         jb .r
         movzx eax, word [rdi + 24]      ; why
         lea rsi, [wf_away]
-        jmp wf_fail
+        cmp eax, 15                     ; the key messages timed out
+        jne .why
+        lea rsi, [wf_badpw]
+.why:   jmp wf_fail
 .r:     ret
 
 ; wf_sent: how a frame on the ring for frames out went (TX_CMD's answer, its status at
@@ -1758,8 +2051,12 @@ wf_talk:        dw 0x0CFE, 0x0203, 4, 0 ; PNVM taken: INIT_EXTENDED_CFG
                 dq wf_assoc
                 dw 0xF010, 0, 0, 0      ; it took us: tell the firmware
                 dq wf_assoced
-                dw 0xF088, 0, 0, 0      ; its first key message
-                dq wf_key
+                dw 0xF088, 0, 0, 0      ; key messages 1 and 3 (wf_eapol stays on
+                dq wf_eapol             ; this row until message 3)
+                dw 0x0518, 0x0518, 80, 0        ; the pair's key taken: the group's
+                dq wf_gtkx
+                dw 0x0518, 0, 0, 0      ; both taken
+                dq wf_keyed
 %macro WF_LINK 2                ; LINK_CONFIG_CMD changing link 0: what changes, on or off
                 dd 2, 0, 0, 0   ; change link 0, on MAC 0, PHY context 0
                 times 8 db 0    ; its address
@@ -1837,7 +2134,17 @@ wf_refused:     db "wifi: the network said no; status ", 0
 wf_away:        db "wifi: the network sent this card away; reason ", 0
 wf_unsent:      db "wifi: a frame to the network did not go out; status ", 0
 wf_joined:      db "wifi: joined, as station ", 0
-wf_key1:        db "wifi: the network sent its first key message; the password step comes next", 0
+wf_badpw:       db "wifi: the network sent this card away, as the key messages did not match: "
+                db "is the password right? Reason ", 0
+wf_nopw:        db "wifi: /etc/wifi gives no password for it (a line password=..., 8 to 63 bytes)", 0
+wf_cant:        db "wifi: this brick joins open and WPA2 networks only", 0
+wf_badmic:      db "wifi: the network's third key message failed its check (MIC)", 0
+wf_badkey:      db "wifi: the group key in the network's third key message did not unwrap", 0
+wf_keys:        db "wifi: connected; the card has the WPA2 keys", 0
+%ifdef TEST
+wf_sumok:       db "wifi: the WPA2 sums are right", 0
+wf_sumbad:      db "wifi: the WPA2 sums are WRONG", 0
+%endif
 wf_digits:      db "0123456789abcdef"
 wf_ivars:       db 0x10, 0x11, 0x13, 0x15, 0x20, 0x21, 0x22, 0x23, 0x25, 0x26, 0x27, 0x28
                 db 0x3A, 0x3B, 0x3D, 0x3E
@@ -1861,6 +2168,7 @@ wf_roms:        db ", rom ", 0
 wf_datas:       db ", data ", 0
 wf_uerrs:       db "wifi: umac error table:", 0
 wf_lerrs:       db "wifi: lmac error table:", 0
+%include "bricks/wpa.asm"
 
 section .bss
                 alignb 4096
@@ -1907,6 +2215,19 @@ wf_txq:         resd 1                  ; the ring for frames out: its number,
 wf_txw:         resd 1                  ; its next entry
 wf_seq:         resd 1                  ; the next frame's sequence number, times 16
 wf_aid:         resd 1                  ; the station number the network gave
+wf_pmk:         resb 40                 ; the PMK, from the password and the name
+wf_pmkok:       resb 1                  ; 1: /etc/wifi gave a password
+wf_snon:        resb 32                 ; our nonce for the key messages,
+wf_anon:        resb 32                 ; the network's,
+wf_rc:          resq 1                  ; and its counter, as it sent it
+wf_ptk:         resb 60                 ; the PTK: KCK, KEK and TK, 16 bytes each
+wf_kck:         resb 40                 ; an HMAC set up for the KCK
+wf_dig:         resb 20                 ; a MIC, worked out,
+wf_mic:         resb 16                 ; and as the network sent it
+wf_rsnx:        resb 24                 ; the RSN element message 2 carries
+wf_kd:          resb 256                ; message 3's key data, unwrapped
+wf_ptkx:        resb 80                 ; SEC_KEY_CMD for the pair's key,
+wf_gtkx:        resb 80                 ; and for the group's
                 alignb 64       ; the firmware reads the list below itself
 wf_pnvd:        resq 64         ; where the PNVM's pieces are, as the firmware reads them
 wf_phyc:        resd 7          ; the PHY command: setting, calibration words, 4 filters

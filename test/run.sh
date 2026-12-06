@@ -39,6 +39,12 @@ fails=0
 ok()   { echo "PASS $1"; }
 bad()  { echo "FAIL $1"; fails=$((fails + 1)); command cp "$T/serial" "/tmp/slopos-fail-$fails.log"; }
 lines() { tr -d '\r' < "$T/serial"; }
+# WPA2's four key messages, on this machine: test/wifikeys.py plays the network against
+# the wifi brick's own code (no card needed; it uses Python's cryptography)
+nasm -f elf64 -I. test/wifikeys.asm -o "$T/wk.o" && ld "$T/wk.o" -o "$T/wk" \
+    && python3 test/wifikeys.py "$T/wk" | grep -qx "60 of 60 runs right" \
+    && ok "the wifi brick does WPA2's four key messages with a network Python plays" \
+    || bad "the wifi brick does WPA2's four key messages with a network Python plays"
 # seen TEXT: wait up to 20 s for a whole serial line that reads TEXT
 seen() {
     for _ in $(seq 200); do
@@ -203,6 +209,9 @@ has "quiet: 00:02.0 1234:1111 shows the screen: awake" && has " 1234:1111 has no
     && has " 8086:10d3 asleep (D3hot)" && has " 1b36:0010 asleep (D3hot)" \
     && ok "quiet puts the cards no brick drives to sleep (a network card, an NVMe disk) and keeps the screen's" \
     || bad "quiet puts the cards no brick drives to sleep (a network card, an NVMe disk) and keeps the screen's"
+has "wifi: the WPA2 sums are right" \
+    && ok "the wifi brick's WPA2 sums match known answers (PMK, PTK, HMAC, AES key unwrap)" \
+    || bad "the wifi brick's WPA2 sums match known answers (PMK, PTK, HMAC, AES key unwrap)"
 has "quiet: firmware BOCHS  is not the laptop quiet knows" \
     && ok "the NVIDIA power-off reads the firmware's DSDT and leaves other machines alone" \
     || bad "the NVIDIA power-off reads the firmware's DSDT and leaves other machines alone"

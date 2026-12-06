@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.103 (2026-12-07)
+
+- The wifi brick does WPA2: with a line `password=...` in
+  `/etc/wifi` it works out the PMK at start, answers the network's
+  four key messages and gives the card the pair's key and the
+  group's. A wrong password shows as the network sending the card
+  away. The sums (SHA-1, HMAC, PBKDF2, the PTK, AES key unwrap) live
+  in `bricks/wpa.asm` and check themselves in test builds.
+- `make test` plays a network in Python against the brick's own key
+  code (test/wifikeys), 40 good runs and 20 broken ones.
+- The card now sleeps after a firmware error or the 20 s limit too;
+  before, it stayed awake.
+
 ## 0.0.102 (2026-12-07)
 
 - The wifi brick joins a network: a line `name=...` in `/etc/wifi`
