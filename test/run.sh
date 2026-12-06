@@ -324,6 +324,10 @@ type_line "dash -c 'echo hello | base64 | sed s/^/BE/; echo aGk= | base64 -d | s
 seen "BEaGVsbG8K" && seen "BDhi" \
     && ok "base64 turns text into base64 and back" \
     || bad "base64 turns text into base64 and back"
+type_line "dash -c 'echo hello | md5sum | sed s/^/MD/; echo hello > /tmp/m; md5sum /tmp/m > /tmp/m.sum; md5sum -c /tmp/m.sum | sed s/^/MC/'"
+seen "MDb1946ac92492d2347c6235b4d2611184  -" && seen "MC/tmp/m: OK" \
+    && ok "md5sum sums what comes in, and -c checks a file against its sum" \
+    || bad "md5sum sums what comes in, and -c checks a file against its sum"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \

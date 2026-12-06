@@ -10270,6 +10270,7 @@ lx_uname_f:
         LXF EXE, "/bin/awk", "programs/awk"
         LXF EXE, "/bin/tar", "programs/tar"
         LXF EXE, "/bin/base64", "programs/base64"
+        LXF EXE, "/bin/md5sum", "programs/md5sum"
         LXF EXE, "/bin/whoami", "programs/whoami"
 %ifdef BARE
         LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)

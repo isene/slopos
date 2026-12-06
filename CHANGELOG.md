@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.76 (2026-12-06)
+
+- New tool in Simpler: `md5sum`, with -c, and - or no name for what
+  comes in. It gives the same sums as GNU's; 1 MB takes 0.03 s.
+- New check: md5sum sums what comes in, and -c checks a file.
+
 ## 0.0.75 (2026-12-06)
 
 - The screen brick is started again when it breaks. START clears the

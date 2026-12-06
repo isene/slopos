@@ -1,0 +1,172 @@
+// md5sum: the MD5 of each file named (or of what comes in, with no name or -), as 32 hex
+// digits, two spaces and the name, the same as Linux's md5sum. -c reads such lines from a
+// file and says OK or FAILED for each file named in them. MD5 finds a file that changed by
+// accident; use sha256sum against someone who changes it on purpose.
+reads args, "/", "./", "/dev/stdin"
+uses "opts"
+
+// The 64 round numbers: the first 32 bits of |sin(i + 1)|.
+rounds() : List[Int] {
+  [3614090360, 3905402710, 606105819, 3250441966, 4118548399, 1200080426, 2821735955, 4249261313,
+   1770035416, 2336552879, 4294925233, 2304563134, 1804603682, 4254626195, 2792965006, 1236535329,
+   4129170786, 3225465664, 643717713, 3921069994, 3593408605, 38016083, 3634488961, 3889429448,
+   568446438, 3275163606, 4107603335, 1163531501, 2850285829, 4243563512, 1735328473, 2368359562,
+   4294588738, 2272392833, 1839030562, 4259657740, 2763975236, 1272893353, 4139469664, 3200236656,
+   681279174, 3936430074, 3572445317, 76029189, 3654602809, 3873151461, 530742520, 3299628645,
+   4096336452, 1126891415, 2878612391, 4237533241, 1700485571, 2399980690, 4293915773, 2240044497,
+   1873313359, 4264355552, 2734768916, 1309151649, 4149444226, 3174756917, 718787259, 3951481745]
+}
+
+// How far each step turns its word, four to a quarter of the steps.
+turns() : List[Int] {
+  [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21]
+}
+
+mask() : Int {
+  4294967295
+}
+
+rotl(x : Int, n : Int) : Int {
+  x.shl(n).bitOr(x.shr(32 - n)).bitAnd(mask())
+}
+
+example rotl(2147483648, 1) == 1
+
+// Byte i of the message with its padding: the bytes, then 128, then zeros, then the
+// length in bits in the last 8 bytes, lowest byte first, to whole 64-byte blocks.
+padded(data : List[Int], total : Int, i : Int) : Int {
+  n = data.length
+  if i < n {
+    return data.at(i)
+  }
+  if i == n {
+    return 128
+  }
+  if i >= total - 8 {
+    return (n * 8).shr(8 * (i - (total - 8))).bitAnd(255)
+  }
+  0
+}
+
+// The 8 hex digits of a word's bytes, lowest byte first.
+hex_le(n : Int) : Str {
+  digits = "0123456789abcdef"
+  out = ""
+  for i in 0..4 {
+    b = n.shr(8 * i).bitAnd(255)
+    out = out + digits.at(b.shr(4)) + digits.at(b.bitAnd(15))
+  }
+  out
+}
+
+md5(data : List[Int]) : Str {
+  k = rounds()
+  s = turns()
+  m = mask()
+  hs = [1732584193, 4023233417, 2562383102, 271733878]
+  total = ((data.length + 8) / 64 + 1) * 64
+  at = 0
+  while at < total {
+    w : List[Int] = []
+    for t in 0..16 {
+      p = at + t * 4
+      w.push(padded(data, total, p).bitOr(padded(data, total, p + 1).shl(8)).bitOr(padded(data, total, p + 2).shl(16)).bitOr(padded(data, total, p + 3).shl(24)))
+    }
+    a = hs.at(0)
+    b = hs.at(1)
+    c = hs.at(2)
+    d = hs.at(3)
+    for i in 0..64 {
+      f = 0
+      g = 0
+      if i < 16 {
+        f = b.bitAnd(c).bitOr(b.bitXor(m).bitAnd(d))
+        g = i
+      } else if i < 32 {
+        f = d.bitAnd(b).bitOr(d.bitXor(m).bitAnd(c))
+        g = (5 * i + 1) % 16
+      } else if i < 48 {
+        f = b.bitXor(c).bitXor(d)
+        g = (3 * i + 5) % 16
+      } else {
+        f = c.bitXor(b.bitOr(d.bitXor(m)))
+        g = (7 * i) % 16
+      }
+      f = (f + a + k.at(i) + w.at(g)).bitAnd(m)
+      a = d
+      d = c
+      c = b
+      b = (b + rotl(f, s.at(i / 16 * 4 + i % 4))).bitAnd(m)
+    }
+    hs.set(0, (hs.at(0) + a).bitAnd(m))
+    hs.set(1, (hs.at(1) + b).bitAnd(m))
+    hs.set(2, (hs.at(2) + c).bitAnd(m))
+    hs.set(3, (hs.at(3) + d).bitAnd(m))
+    at = at + 64
+  }
+  hex_le(hs.at(0)) + hex_le(hs.at(1)) + hex_le(hs.at(2)) + hex_le(hs.at(3))
+}
+
+example md5("".bytes) == "d41d8cd98f00b204e9800998ecf8427e"
+example md5("abc".bytes) == "900150983cd24fb0d6963f7d28e17f72"
+
+// The MD5 of a file, "-" being what comes in.
+sum_of(files : Files, f : Str) : Str !IO {
+  path = f
+  if f == "-" {
+    path = "/dev/stdin"
+  } else if !files.exists(f) {
+    fail("md5sum: no such file: " + f)
+  }
+  b = files.readBytes(path)
+  data : List[Int] = []
+  for i in 0..b.length {
+    data.push(b.at(i))
+  }
+  md5(data)
+}
+
+main(sys) {
+  o = opts.parse(sys.args, "c|check", "")
+  if o.bad != "" {
+    fail("usage: md5sum [-c] [file ...]")
+  }
+  names = o.rest
+  if names.length == 0 {
+    names = ["-"]
+  }
+  if !opts.has(o, "c") {
+    for f in names {
+      sys.screen.print(sum_of(sys.files, f) + "  " + f)
+    }
+    return
+  }
+  bad = 0
+  for list in names {
+    text = ""
+    if list == "-" {
+      text = sys.stdin
+    } else {
+      if !sys.files.exists(list) {
+        fail("md5sum: no such file: " + list)
+      }
+      text = sys.files.read(list)
+    }
+    for line in text.split("\n") {
+      if line.length < 35 || line.slice(32, 34) != "  " {
+        continue
+      }
+      name = line.slice(34)
+      if sys.files.exists(name) && sum_of(sys.files, name) == line.slice(0, 32).lower {
+        sys.screen.print(name + ": OK")
+      } else {
+        sys.screen.print(name + ": FAILED")
+        bad = bad + 1
+      }
+    }
+  }
+  if bad > 0 {
+    sys.screen.error("md5sum: WARNING: " + bad.toStr + " computed checksum did NOT match")
+    exit(1)
+  }
+}
