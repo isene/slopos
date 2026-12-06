@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.82 (2026-12-06)
+
+- Fixed: open with O_CREAT and O_EXCL opened a file that was already
+  there, where Linux says EEXIST. Lock files and safe temporary files
+  need that answer: two programs could both think they made the file.
+- New tool in asm: `mktemp`, with -d, -p DIR, -t and -q. The X's become
+  random letters, and O_EXCL makes sure the file is new.
+- New test program test/excl.asm, and a check: O_EXCL refuses a file
+  that is there (it fails without the fix), and mktemp makes new files
+  and folders.
+
 ## 0.0.81 (2026-12-06)
 
 - New tool in asm: `timeout`. It runs a command and stops it with

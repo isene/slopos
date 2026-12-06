@@ -3987,6 +3987,10 @@ lx_open:                        ; open(path, flags)
         pop rsi
         test rax, rax
         jz .none
+        mov ecx, esi            ; O_CREAT with O_EXCL: the file must not be there yet
+        and ecx, 0xC0
+        cmp ecx, 0xC0
+        je .exist
         cmp dword [rax + 16], DEV
         je .dev
         test esi, 3             ; for writing
@@ -4032,6 +4036,7 @@ lx_open:                        ; open(path, flags)
         cmp byte [lx_pbuf + 10], 0
         jne lx_enoent
         jmp lx_ptsopen
+.exist: mov rax, -17            ; EEXIST
 .r:     ret
 .dev:   mov eax, [rax + 8]      ; what the device is
         cmp al, FT_DUP          ; /dev/stdin, stdout, stderr: a copy of fd 0, 1 or 2
@@ -10312,6 +10317,7 @@ lx_uname_f:
         LXF EXE, "/bin/xargs", "build/xargs"
         LXF EXE, "/bin/dd", "build/dd"
         LXF EXE, "/bin/timeout", "build/timeout"
+        LXF EXE, "/bin/mktemp", "build/mktemp"
         LXF EXE, "/bin/cmp", "programs/cmp"
         LXF EXE, "/bin/diff", "programs/diff"
         LXF EXE, "/bin/du", "programs/du"
@@ -10350,6 +10356,7 @@ lx_uname_f:
         LXF EXE, "/bin/sig", "build/sig"        ; a test of signal handlers
         LXF EXE, "/bin/orphan", "build/orphan"  ; a test of a vfork child whose parent dies
         LXF EXE, "/bin/poll", "build/poll"      ; a test of poll on a /proc file
+        LXF EXE, "/bin/excl", "build/excl"      ; a test of open with O_EXCL
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"

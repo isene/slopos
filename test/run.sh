@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/files build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/files build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -352,6 +352,11 @@ type_line "dash -c 'timeout 1 sleep 9; echo TO\$?; timeout 5 false; echo TF\$?; 
 seen "TO124" && seen "TF1" && seen "TN127" \
     && ok "timeout stops a command that runs too long, and passes on the status of one that ends" \
     || bad "timeout stops a command that runs too long, and passes on the status of one that ends"
+type_line "excl"
+type_line "dash -c 'f=\$(mktemp); [ -f \$f ] && echo MT\"\"OK; d=\$(mktemp -d); [ -d \$d ] && echo MD\"\"OK; mktemp /tmp/a.XXX | cut -c1-7 | sed s/^/MA/'"
+seen "EXCL 0 E" && seen "MTOK" && seen "MDOK" && seen "MA/tmp/a." \
+    && ok "open with O_EXCL refuses a file that is there, and mktemp makes new files and folders" \
+    || bad "open with O_EXCL refuses a file that is there, and mktemp makes new files and folders"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \

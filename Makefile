@@ -62,18 +62,18 @@ build/files: files.list tools/mkfiles
 	tools/mkfiles files.list build/files.asm
 	nasm -f bin build/files.asm -o $@
 
-build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll: build/%: test/%.asm
+build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl: build/%: test/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $@.o -o $@
 
 # the tools in /bin written in asm, where Simpler has no call for the job
-ASMTOOLS = build/aplay build/mkdir build/kill build/sync build/reboot build/poweroff build/uname build/env build/clear build/yes build/xargs build/df build/dd build/timeout
+ASMTOOLS = build/aplay build/mkdir build/kill build/sync build/reboot build/poweroff build/uname build/env build/clear build/yes build/xargs build/df build/dd build/timeout build/mktemp
 
 $(ASMTOOLS) build/greet-session build/greet-auth: build/%: userland/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $@.o -o $@
 
-slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll $(ASMTOOLS)
+slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl $(ASMTOOLS)
 	nasm -f bin -dBARE slopos.asm -o $@
 	@$(FITS)
 
