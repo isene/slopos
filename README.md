@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.97-blue)
+![Version](https://img.shields.io/badge/version-0.0.98-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -399,6 +399,13 @@ partition. It wipes the stick, so check the name with `lsblk` first. Switch
 off Secure Boot and boot from the stick. It needs a CPU with 1 GiB pages
 (Intel since 2010, AMD since 2007), and a PS/2 keyboard, which is what most
 laptop keyboards are inside, or a USB one plugged in before it boots. It has not been tried on real hardware yet.
+
+To bring your own settings along, run `make homefiles` as yourself first, then
+`sudo tools/mkstick --home /dev/sdX`. It copies your `~/.tilerc`, `~/.framerc`,
+`~/.glassrc` with its fonts, `~/.barerc` and `~/.pointer` to `/home/slop`. tile
+keeps SlopOS's start lines, and your home folder's name becomes `/home/slop` in
+them. `make homefiles CLAUDE=1` adds Claude Code, bash and your Claude login,
+in plain text on the stick, so keep such a stick to yourself.
 
 ## How it boots
 

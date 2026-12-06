@@ -62,6 +62,20 @@ build/files: files.list tools/mkfiles
 	tools/mkfiles files.list build/files.asm
 	nasm -f bin build/files.asm -o $@
 
+# test/run.sh boots with these: build/files and the files of test/files.list
+build/testfiles: files.list test/files.list test/hosts tools/mkfiles
+	mkdir -p build
+	cat files.list test/files.list > build/test.list
+	tools/mkfiles build/test.list build/testfiles.asm
+	nasm -f bin build/testfiles.asm -o $@
+
+# your own settings for a stick only you use; CLAUDE=1 adds Claude Code and your login
+homefiles: files.list tools/mkfiles tools/mkhome
+	tools/mkhome $(if $(CLAUDE),--claude)
+	cat files.list build/home.list > build/homeall.list
+	tools/mkfiles build/homeall.list build/homefiles.asm
+	umask 077; nasm -f bin build/homefiles.asm -o build/homefiles
+
 build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm: build/%: test/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $(LDTEST) $@.o -o $@
@@ -123,4 +137,4 @@ web: slopos-desk.efi build/vars.fd build/webfiles $(DISK)
 clean:
 	rm -rf slopos.efi slopos-bare.efi slopos-desk.efi build
 
-.PHONY: test run window bare desk web clean userland gluon
+.PHONY: test run window bare desk web clean userland gluon homefiles

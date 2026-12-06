@@ -1,0 +1,2 @@
+# test/run.sh boots with build/files plus these: each takes the place of a built-in file
+test/hosts => /etc/hosts

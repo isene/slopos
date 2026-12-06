@@ -2,17 +2,19 @@
 # mkfiles LIST OUT: copy each file LIST names (one path on this Linux a line, # starts
 # a note), and the shared libraries ldd says it needs, into build/host. Then write OUT,
 # the NASM source of \files: a folder entry for each folder, an entry for each file.
+# A line "FILE => NAME" gives the file another name in SlopOS; a file in \files takes
+# the place of a built-in one with the same name.
 set -eu
-declare -A files dirs
+declare -A files dirs           # files[name in SlopOS] = the file on this Linux
 add() {
     [[ ${files[$1]+x} ]] && return
-    files[$1]=1
+    files[$1]=${2:-$1}
     local d=${1%/*}
     while [[ $d ]]; do dirs[$d]=1; d=${d%/*}; done
 }
-while read -r p _; do
+while read -r p a b _; do
     [[ $p && $p != \#* ]] || continue
-    add "$p"
+    if [[ $a == "=>" ]]; then add "$b" "$p"; else add "$p"; fi
     while read -r a b c _; do
         if [[ $b == "=>" && $c == /* ]]; then add "$c"
         elif [[ $a == /* ]]; then add "$a"; fi
@@ -42,13 +44,14 @@ EOF
     while read -r d; do
         echo "        LXF DIR, \"$d\", \"\""
     done < <(printf '%s\n' "${!dirs[@]}" | sort)
-    while read -r p; do
-        h=build/host$p
+    while read -r n; do
+        p=${files[$n]}
+        h=build/host$n
         mkdir -p "${h%/*}"
         cp -L "$p" "$h"
         m=TXT
         [[ -x $p ]] && m=EXE
-        echo "        LXF $m, \"$p\", \"$h\""
+        echo "        LXF $m, \"$n\", \"$h\""
     done < <(printf '%s\n' "${!files[@]}" | sort)
     echo "        dq 0, 0, 0, 0           ; the end: the brick points it at the files made later"
 } > "$2"

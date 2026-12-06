@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/files build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -19,7 +19,7 @@ boot() {
     rm -rf "$T/esp" "$T"/s.* "$T"/m.* "$T/serial"
     mkdir -p "$T/esp/EFI/BOOT"
     cp "$1" "$T/esp/EFI/BOOT/BOOTX64.EFI"
-    cp build/files "$T/esp/files"
+    cp build/testfiles "$T/esp/files"
     cp $OVMF/OVMF_VARS_4M.fd "$T/vars.fd"
     mkfifo "$T/s.in" "$T/s.out" "$T/m.in" "$T/m.out"
     # An IDE disk made one boot in three stall in the firmware; virtio does not.
@@ -293,7 +293,7 @@ has "sh is sh" && seen_re "[1-9][0-9]* \(cat\) R [1-9][0-9]* .*" \
     && ok "/bin/sh is dash, and /proc/self/stat names the program that reads it" \
     || bad "/bin/sh is dash, and /proc/self/stat names the program that reads it"
 type_line "bigmem"
-has "bigmem: 8 GiB set aside, 2 GiB used and given back, madvise emptied memory, getrusage answered, and a program that ate memory stopped at half" \
+has "bigmem: 8 GiB set aside, 2 GiB used and given back, madvise emptied memory and kept the program's file, getrusage answered, and a program that ate memory stopped at half" \
     && ok "a program linked at 0x200000 sets aside 8 GiB on a 256 MiB machine, hands memory back and empties it with madvise, and one that eats memory ends at half" \
     || bad "a program linked at 0x200000 sets aside 8 GiB on a 256 MiB machine, hands memory back and empties it with madvise, and one that eats memory ends at half"
 type_line "wall"
@@ -370,12 +370,12 @@ seen "TO124" && seen "TF1" && seen "TN127" \
     && ok "timeout stops a command that runs too long, and passes on the status of one that ends" \
     || bad "timeout stops a command that runs too long, and passes on the status of one that ends"
 type_line "excl"
-seen "EXCL 0 E"; e=$?           # before the next line, whose keys the terminal would echo
+seen "EXCL 0 E L"; e=$?           # before the next line, whose keys the terminal would echo
                                 # into excl's line while excl starts
 type_line "dash -c 'f=\$(mktemp); [ -f \$f ] && echo MT\"\"OK; d=\$(mktemp -d); [ -d \$d ] && echo MD\"\"OK; mktemp /tmp/a.XXX | cut -c1-7 | sed s/^/MA/'"
 [ $e = 0 ] && seen "MTOK" && seen "MDOK" && seen "MA/tmp/a." \
-    && ok "open with O_EXCL refuses a file that is there, and mktemp makes new files and folders" \
-    || bad "open with O_EXCL refuses a file that is there, and mktemp makes new files and folders"
+    && ok "open with O_EXCL refuses a file that is there, readlink names an open file, and mktemp makes new files and folders" \
+    || bad "open with O_EXCL refuses a file that is there, readlink names an open file, and mktemp makes new files and folders"
 type_line "dash -c 'cd /tmp; mkdir -p rp/a; realpath rp/a/../a/./ | sed s/^/RP/; realpath -e /tmp/nope || echo RE\"\"OK; readlink -f rp//a/../a | sed s/^/RL/'"
 seen "RP/tmp/rp/a" && seen "REOK" && seen "RL/tmp/rp/a" \
     && ok "realpath and readlink -f give a whole path without . and .." \
@@ -485,6 +485,9 @@ s=$SECONDS
 has "::1             localhost" && [ $((SECONDS - s)) -lt 4 ] \
     && ok "glibc looks up a name at once (getent), with no wait for nscd" \
     || bad "glibc looks up a name at once (getent), with no wait for nscd"
+type_line "getent hosts host"   # test/hosts, from the boot disk
+has "10.0.2.2        host" && ok "a file on the boot disk takes the place of a built-in one (/etc/hosts)" \
+    || bad "a file on the boot disk takes the place of a built-in one (/etc/hosts)"
 type_line "dash"                # the console in line mode: dash reads whole lines
 sleep 1                         # keys typed before dash starts reach it raw, as on Linux
 printf 'echo hxx\177\177i there\r' >&3

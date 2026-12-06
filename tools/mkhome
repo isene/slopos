@@ -1,0 +1,87 @@
+#!/bin/bash
+# mkhome [--claude]: your own settings, for a SlopOS stick only you use. Copies them from
+# this Linux into build/home, with your home folder renamed /home/slop (SlopOS's home),
+# and writes build/home.list for mkfiles. Run it as yourself: make homefiles [CLAUDE=1].
+# tile keeps SlopOS's start lines; tile, frame and glass keep the SlopOS settings you
+# have no line for. --claude adds Claude Code, bash and your login to it, in plain text
+# on the stick. build/ is never committed.
+set -eu
+umask 077
+cd "$(dirname "$0")/.."
+o=$PWD/build/home
+L=build/home.list
+rm -rf "$o"
+mkdir -p "$o"
+: > "$L"
+
+put() {     # put FILE NAME: FILE, with your home folder made /home/slop, is ~/NAME there
+    [[ -f $1 ]] || return 0
+    local s
+    s=$(< "$1")
+    mkdir -p "$(dirname "$o/$2")"
+    printf '%s\n' "${s//"$HOME"//home/slop}" > "$o/$2"
+    [[ -x $1 ]] && chmod +x "$o/$2"
+    echo "$o/$2 => /home/slop/$2" >> "$L"
+    return 0
+}
+
+key() {     # the setting a line sets: "bind Mod4+q", or "font_size" for "font_size = 18"
+    local a b
+    read -r a b _ <<< "$1"
+    k=
+    if [[ $a == bind ]]; then k="bind $b"
+    elif [[ $a != \#* && $1 == *=* ]]; then k=${1%%=*}; k=${k%"${k##*[! ]}"}; fi
+}
+
+merge() {   # merge MINE THEIRS: my lines, then the settings in THEIRS I have no line for
+    local l
+    declare -A have=()
+    while IFS= read -r l; do key "$l"; [[ $k ]] && have[$k]=1; done < "$1"
+    cat "$1"
+    while IFS= read -r l; do
+        key "$l"
+        [[ $k && ! ${have[$k]+x} ]] && printf '%s\n' "$l"
+    done < "$2"
+    return 0
+}
+
+t=$o/tmp
+if [[ -f ~/.tilerc ]]; then       # your binds and colours; programs in ~/bin found on PATH
+    while IFS= read -r l; do
+        [[ $l == exec* ]] || printf '%s\n' "${l//"$HOME/bin/"/}"
+    done < ~/.tilerc > "$t"
+    { echo "# made by tools/mkhome: SlopOS's start lines, then your ~/.tilerc"
+      while IFS= read -r l; do [[ $l == exec* ]] && printf '%s\n' "$l"; done < programs/tilerc
+      merge "$t" programs/tilerc; } > "$t.rc"
+    put "$t.rc" .tilerc
+fi
+[[ -f ~/.framerc ]] && { merge ~/.framerc programs/framerc > "$t"; put "$t" .framerc; }
+if [[ -f ~/.glassrc ]]; then      # your fonts come along
+    merge ~/.glassrc programs/glassrc > "$t"
+    put "$t" .glassrc
+    while IFS= read -r l; do
+        [[ $l == font_path*=* ]] || continue
+        f=${l#*=}
+        read -r f _ <<< "$f"
+        for g in "$f" "${f%.ttf}"-*.ttf; do [[ -f $g ]] && echo "$g" >> "$L"; done
+    done < ~/.glassrc
+fi
+put ~/.barerc .barerc
+for f in ~/.pointer/{conf.json,state.json,lastdir,plugins/*}; do put "$f" "${f#"$HOME"/}"; done
+
+if [[ ${1:-} == --claude ]]; then
+    c=$(readlink -f ~/.local/bin/claude) || true      # where Claude's installer puts it
+    [[ -f $c ]] || { echo "mkhome: no ~/.local/bin/claude"; exit 1; }
+    echo "$c => /usr/bin/claude" >> "$L"
+    echo /bin/bash >> "$L"          # Claude Code runs its commands in bash or zsh
+    put ~/.claude/.credentials.json .claude/.credentials.json
+    put ~/.claude/CLAUDE.md .claude/CLAUDE.md
+    python3 -c 'import json, sys
+c = json.load(open(sys.argv[1]))     # your account and theme, none of your projects
+print(json.dumps({"hasCompletedOnboarding": True,
+                  **{k: c[k] for k in ("theme", "userID", "oauthAccount") if k in c}}))' \
+        ~/.claude.json > "$t"
+    put "$t" .claude.json
+fi
+rm -f "$t" "$t.rc"
+echo "mkhome: $(wc -l < "$L") files in $L"

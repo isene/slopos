@@ -2,7 +2,8 @@
 ; the test machine has, and writes to both ends. Then 64 times over it touches 32 MiB
 ; and hands it back, 2 GiB in all, which fits only if handed-back memory is reused.
 ; After madvise(MADV_DONTNEED) memory must read as zero, in part of a 2 MiB piece and in
-; a whole one, and getrusage must answer. Last, a child eats memory, a byte down a pipe
+; a whole one, a page of the program's own file must come back as it was, as on Linux,
+; and getrusage must answer. Last, a child eats memory, a byte down a pipe
 ; for each 2 MiB, until SIGKILL ends it at its share: half the machine. It is linked at
 ; 0x200000, as Bun links Claude Code.
 ; Build: nasm -f elf64 bigmem.asm -o bigmem.o && ld -Ttext-segment=0x200000 bigmem.o -o bigmem
@@ -63,6 +64,11 @@ _start:
         jne kept
         cmp byte [r14], 0x55            ; and nothing past what it was given
         jne kept
+        lea rdi, [file]                 ; a page of the program's own file
+        mov esi, 4096
+        call empty
+        cmp byte [file + 100], 0x5A
+        jne lost
         mov rdi, rbx
         mov esi, 6 << 20
         mov eax, 11                     ; munmap
@@ -178,6 +184,10 @@ kept:   lea rsi, [still]
         mov edx, still_len
         mov ebx, 1
         jmp say
+lost:   lea rsi, [nofile]
+        mov edx, nofile_len
+        mov ebx, 1
+        jmp say
 usage:  lea rsi, [nousage]
         mov edx, nousage_len
         mov ebx, 1
@@ -193,7 +203,7 @@ say:    mov edi, 1
         syscall
 
 section .rodata
-ok:     db "bigmem: 8 GiB set aside, 2 GiB used and given back, madvise emptied memory, getrusage answered, and a program that ate memory stopped at half", 10
+ok:     db "bigmem: 8 GiB set aside, 2 GiB used and given back, madvise emptied memory and kept the program's file, getrusage answered, and a program that ate memory stopped at half", 10
 ok_len  equ $ - ok
 no:     db "bigmem: no room", 10
 no_len  equ $ - no
@@ -203,6 +213,11 @@ still:  db "bigmem: memory kept what it had after madvise(MADV_DONTNEED)", 10
 still_len equ $ - still
 nousage: db "bigmem: getrusage did not answer", 10
 nousage_len equ $ - nousage
+nofile: db "bigmem: madvise emptied the program's own file", 10
+nofile_len equ $ - nofile
+
+section .data align=4096
+file:   times 4096 db 0x5A
 
 section .bss
 fds:    resd 2

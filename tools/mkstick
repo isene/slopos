@@ -1,31 +1,34 @@
 #!/bin/bash
-# mkstick DEVICE: turn a USB stick of 2 GB or more into one that boots the SlopOS
-# desktop on a real PC and keeps the files programs make. It wipes the stick.
-# Partition 1 (256 MiB, FAT32) holds SlopOS and \files; partition 2, the rest,
+# mkstick [--home] DEVICE: turn a USB stick of 2 GB or more into one that boots the
+# SlopOS desktop on a real PC and keeps the files programs make. It wipes the stick.
+# Partition 1 (768 MiB, FAT32) holds SlopOS and \files; partition 2, the rest,
 # starts with the mark SLOPDISK and keeps the files. Run as root after
-# make slopos-desk.efi build/files.
+# make slopos-desk.efi build/files. --home takes build/homefiles instead (make
+# homefiles): your own settings, for a stick only you use.
 set -eu
 cd "$(dirname "$0")/.."
-d=${1:?usage: sudo tools/mkstick /dev/sdX}
+f=build/files
+[[ ${1:-} == --home ]] && { f=build/homefiles; shift; }
+d=${1:?usage: sudo tools/mkstick [--home] /dev/sdX}
 n=${d##*/}
 [[ -b $d && -e /sys/block/$n ]] || { echo "mkstick: $d is not a whole disk"; exit 1; }
 [[ $(< "/sys/block/$n/removable") == 1 ]] || { echo "mkstick: $d is not removable"; exit 1; }
 ! grep -q "^$d" /proc/mounts || { echo "mkstick: $d is mounted"; exit 1; }
-(( $(< "/sys/block/$n/size") >= (1 + 256 + 1027) * 2048 )) || { echo "mkstick: $d is too small"; exit 1; }
-[[ -f slopos-desk.efi && -f build/files ]] || { echo "mkstick: first make slopos-desk.efi build/files"; exit 1; }
+(( $(< "/sys/block/$n/size") >= (1 + 768 + 1027) * 2048 )) || { echo "mkstick: $d is too small"; exit 1; }
+[[ -f slopos-desk.efi && -f $f ]] || { echo "mkstick: first make slopos-desk.efi $f"; exit 1; }
 lsblk -o NAME,SIZE,MODEL "$d"
 read -rp "Wipe $d? Type $n to go on: " a
 [[ $a == "$n" ]] || exit 1
 p=$d
 [[ $d == *[0-9] ]] && p=${d}p        # /dev/mmcblk0 has /dev/mmcblk0p1
-printf 'label: dos\nstart=2048, size=256MiB, type=ef\ntype=da\n' | sfdisk -q "$d"
+printf 'label: dos\nstart=2048, size=768MiB, type=ef\ntype=da\n' | sfdisk -q "$d"
 udevadm settle
 mkfs.fat -F 32 -s 1 -n SLOPOS "${p}1" > /dev/null
 m=$(mktemp -d)
 mount "${p}1" "$m"
 mkdir -p "$m/EFI/BOOT"
 cp slopos-desk.efi "$m/EFI/BOOT/BOOTX64.EFI"
-cp build/files "$m/files"
+cp "$f" "$m/files"
 umount "$m"
 rmdir "$m"
 { printf SLOPDISK; head -c 504 /dev/zero; } | dd of="${p}2" bs=512 count=1 conv=fsync status=none

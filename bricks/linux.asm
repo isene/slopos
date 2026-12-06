@@ -82,7 +82,9 @@ P_ALARM  equ P_ST + 8           ; dq: when its SIGALRM comes (ms since boot), 0 
 P_AINT   equ P_ALARM + 8        ; dq: and every how many ms after that, 0 for once
 P_SIGO   equ P_AINT + 8         ; dq: in rt_sigsuspend, the mask its handler's return
                                 ; brings back, with bit 8 (SIGKILL) set; 0 otherwise
-P_SIZE   equ (P_SIGO + 8 + 63) / 64 * 64
+P_IMG    equ P_SIGO + 8         ; dq: where its program's own file (and ld.so) ends in
+                                ; memory; madvise keeps what is below it
+P_SIZE   equ (P_IMG + 8 + 63) / 64 * 64
 ; A signal's frame on a program's stack, as Linux lays it out (rt_sigframe): the
 ; restorer's address, the ucontext (its registers at +40, its mask at +296), a siginfo
 SF_UC    equ 8
@@ -469,19 +471,25 @@ lx_start:
         sub rax, rdx
         mov [rdx], rax
         mov rdx, PHYS           ; a folder the image has too is taken out, so a
-        add rdx, [files_at]     ; listing shows it once
-.fd:    mov rax, lx_ram
+        add rdx, [files_at]     ; listing shows it once; a file the image has too
+.fd:    mov rax, lx_ram         ; takes the place of the image's one
         cmp rdx, rax
         je .nof
-        cmp dword [rdx + 16], DIR
-        jne .fn
+        cmp byte [rdx + 24], 0
+        je .fn                  ; gone already
         push rdx
         lea rdi, [rdx + 24]
         call lx_find
         pop rdx
         cmp rax, rdx
         je .fn
-        mov byte [rdx + 24], 0
+        test rax, rax
+        jz .fn
+        cmp dword [rdx + 16], DIR
+        je .fdir
+        mov byte [rax + 24], 0  ; the image's file loses its name, as rm leaves it
+        jmp .fn
+.fdir:  mov byte [rdx + 24], 0
 .fn:    add rdx, [rdx]
         jmp .fd
 .nof:   lea rdi, [lx_dashp]     ; /bin/sh is dash when the boot disk brings it, so
@@ -1760,6 +1768,12 @@ lx_madvise:
         mov rax, LX_TOP
         cmp r11, rax
         ja lx_einval
+        push rdi
+        call lx_owner           ; it changes rax rcx rdx
+        pop rdi
+        mov rax, [rcx + P_IMG]  ; the program's own file stays: Linux reads it back
+        cmp rdi, rax            ; from the file, and Bun keeps Claude Code's code
+        cmovb rdi, rax          ; there and gives it back this way
         cld
 .p:     cmp rdi, r11
         jae lx_zero
@@ -1890,6 +1904,7 @@ lx_wipe:
         mov rax, cr3
         mov cr3, rax
         mov qword [rdi + P_BRK], 0
+        mov qword [rdi + P_IMG], 0
 .keep:  ret
 
 lx_mmap:                        ; mmap(addr, n, prot, flags, fd, offset)
@@ -2859,6 +2874,8 @@ lx_copy:
         call lx_owner
         mov rax, [rcx + P_BRK]
         mov [rbx + P_BRK], rax
+        mov rax, [rcx + P_IMG]
+        mov [rbx + P_IMG], rax
         mov eax, [r12 + P_FLAGS]
         and eax, 1
         mov [rbx + P_FLAGS], eax
@@ -3442,6 +3459,7 @@ lx_load:
         and r9, -0x1000
         mov rcx, [lx_cur]
         mov [rcx + P_BRK], r9   ; mmap starts past the program
+        mov [rcx + P_IMG], r9
         mov r10, r14            ; copy each loadable piece into place
         call lx_place
         test r15, r15
@@ -5115,21 +5133,52 @@ lx_getdents:
         pop rbx
         ret
 
-lx_readlink:                    ; readlink(path, buf, size): the one link is
-        push rsi                ; /proc/self/exe, the program's own file. launch
-        push rdx                ; hands it to glass to open its window
-        call lx_find
-        pop rdx
+lx_readlink:                    ; readlink(path, buf, size): the links are
+        push rsi                ; /proc/self/exe, the program's own file (launch
+        push rdx                ; hands it to glass to open its window), and
+        call lx_find            ; /proc/self/fd/N, the name of the file open on fd N
+        pop rdx                 ; (Bun's realpath opens a file and asks this)
         pop rdi
         mov rax, "/proc/se"
         cmp [lx_pbuf], rax
         jne lx_einval
         mov rax, "elf/exe"      ; with its 0
         cmp [lx_pbuf + 7], rax
+        je .exe
+        cmp dword [lx_pbuf + 8], "lf/f"
         jne lx_einval
-        mov rsi, [lx_cur]
+        cmp word [lx_pbuf + 12], "d/"
+        jne lx_einval
+        cmp byte [lx_pbuf + 14], 0
+        je lx_einval
+        lea rsi, [lx_pbuf + 14]
+        xor eax, eax
+.dig:   movzx ecx, byte [rsi]
+        inc rsi
+        test ecx, ecx
+        jz .fd
+        sub ecx, '0'
+        cmp ecx, 9
+        ja lx_enoent
+        imul eax, eax, 10
+        add eax, ecx
+        cmp eax, LX_FDS
+        jae lx_enoent
+        jmp .dig
+.fd:    push rdi
+        mov edi, eax
+        call lx_fd
+        pop rdi
+        test rax, rax
+        jz lx_enoent
+        cmp dword [rax + F_TYPE], FT_FILE
+        jne lx_einval           ; a pipe or a terminal has no name here
+        mov rsi, [rax + F_A]
+        add rsi, 24
+        jmp .len
+.exe:   mov rsi, [lx_cur]
         add rsi, P_EXE
-        xor ecx, ecx
+.len:   xor ecx, ecx
 .n:     cmp byte [rsi + rcx], 0
         je .l
         inc ecx

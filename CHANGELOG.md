@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.98 (2026-12-06)
+
+- Your own settings on the stick: `make homefiles` copies your tile,
+  frame, glass, bare and pointer settings, and glass's fonts, and
+  `mkstick --home` puts them on the stick. tile keeps SlopOS's start
+  lines. `CLAUDE=1` adds Claude Code, bash and your Claude login.
+- A file from the boot disk now takes the place of a built-in file with
+  the same name; before, the built-in one hid it.
+- readlink of /proc/self/fd/N gives the name of the file open there.
+  Bun's realpath asks it, and Claude Code reads its settings that way.
+- mkstick makes the first partition 768 MiB, room for Claude Code.
+- madvise no longer empties a program's own file in memory. Linux reads
+  it back from the file, and Bun keeps Claude Code's code there; with
+  settings in place, Claude Code stopped at "Invalid character".
+
 ## 0.0.97 (2026-12-06)
 
 - Claude Code, a Bun program with shared libraries, now starts on
