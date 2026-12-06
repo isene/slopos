@@ -1,0 +1,4 @@
+// date: today's date and the time.
+main(sys) {
+  sys.screen.print(sys.clock.dateAs(sys.clock.now, "%a %d %b %Y %H:%M:%S"))
+}

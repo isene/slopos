@@ -1,0 +1,23 @@
+// ps: the programs running on SlopOS, from /proc/ps (pid, parent, state, name).
+reads "/proc/ps"
+
+row(line : Str) : Str {
+  w = line.split(" ")
+  if w.length < 4 {
+    return ""
+  }
+  w.at(0).padLeft(5) + w.at(1).padLeft(6) + " " + w.at(2) + " " + w.at(3)
+}
+
+example row("12 1 S bare") == "   12     1 S bare"
+example row("") == ""
+
+main(sys) {
+  sys.screen.print("  PID  PPID S NAME")
+  for line in sys.files.read("/proc/ps")?.split("\n") {
+    r = row(line)
+    if r != "" {
+      sys.screen.print(r)
+    }
+  }
+}

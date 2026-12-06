@@ -1,0 +1,27 @@
+// free: the machine's memory in MiB, from /proc/meminfo.
+reads "/proc/meminfo"
+
+kb(info : Str, name : Str) : Int {
+  n = 0
+  for line in info.split("\n") {
+    if line.startsWith(name + ":") {
+      w = line.slice(name.length + 1).trim.split(" ").at(0)
+      if w.isInt {
+        n = w.toInt
+      }
+    }
+  }
+  n
+}
+
+example kb("MemTotal: 2048 kB\nMemFree: 1024 kB\n", "MemFree") == 1024
+example kb("MemTotal: 2048 kB\n", "Swap") == 0
+
+main(sys) {
+  info = sys.files.read("/proc/meminfo")?
+  total = kb(info, "MemTotal") / 1024
+  free = kb(info, "MemFree") / 1024
+  avail = kb(info, "MemAvailable") / 1024
+  sys.screen.print("       total    used    free  available  (MiB)")
+  sys.screen.print("Mem:" + total.toStr.padLeft(9) + (total - avail).toStr.padLeft(8) + free.toStr.padLeft(8) + avail.toStr.padLeft(11))
+}

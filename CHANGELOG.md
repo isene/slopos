@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.36 (2026-12-06)
+
+- Sixteen tools in `/bin`, written in Simpler: ls, cat, echo, head, tail,
+  wc, grep, cp, mv, rm, touch, ps, free, uptime, date and sleep. Their
+  sources are in `userland/`, and `make userland` builds them into
+  `programs/`. They use the glibc that `\files` brings along for dash.
+- `/proc/ps` has a line per program: its pid, its parent's, R, S or Z,
+  and its name. ps reads it.
+- Two new checks: ps lists itself, and echo, cp and wc pass a file along.
+- The stack per thread moves to 0.0.37.
+
 ## 0.0.35 (2026-12-06)
 
 - Programs run in user mode (ring 3). They can no longer read or write

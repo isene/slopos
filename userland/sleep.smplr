@@ -1,0 +1,7 @@
+// sleep: wait that many seconds.
+main(sys) {
+  if sys.args.length != 1 || !sys.args.at(0).isInt {
+    fail("usage: sleep seconds")
+  }
+  sys.clock.sleep(sys.args.at(0).toInt * 1000)
+}

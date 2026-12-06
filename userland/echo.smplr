@@ -1,0 +1,5 @@
+// echo: the words named, with a space between them, on one line.
+
+main(sys) {
+  sys.screen.print(sys.args.join(" "))
+}

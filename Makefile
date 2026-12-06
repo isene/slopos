@@ -46,6 +46,10 @@ run: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd $(DISK)
 window: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd $(DISK)
 	$(QEMU) -serial stdio
 
+# the tools in /bin written in Simpler: rebuild programs/ from userland/ (needs simpler)
+userland:
+	for f in userland/*.smplr; do simpler build $$f -o programs/$$(basename $$f .smplr) || exit 1; done
+
 build/files: files.list tools/mkfiles
 	mkdir -p build
 	tools/mkfiles files.list build/files.asm
@@ -55,7 +59,7 @@ build/bigmem build/share build/net build/tone build/wall: build/%: test/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $@.o -o $@
 
-slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/bare programs/show README.md build/bigmem build/share build/net build/tone build/wall
+slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md build/bigmem build/share build/net build/tone build/wall
 	nasm -f bin -dBARE slopos.asm -o $@
 
 bare: ESP = build/bare
@@ -93,4 +97,4 @@ web: slopos-desk.efi build/vars.fd build/webfiles $(DISK)
 clean:
 	rm -rf slopos.efi slopos-bare.efi slopos-desk.efi build
 
-.PHONY: test run window bare desk web clean
+.PHONY: test run window bare desk web clean userland

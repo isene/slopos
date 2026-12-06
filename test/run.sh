@@ -245,6 +245,16 @@ type_line "wall"
 has "wall: the base's memory, the ports and the interrupt flag are out of reach" \
     && ok "programs run in ring 3: one that reads the base's memory, a port or cli is ended" \
     || bad "programs run in ring 3: one that reads the base's memory, a port or cli is ended"
+type_line "ps"
+has " R ps" \
+    && ok "ps, a tool in Simpler, lists the programs from /proc/ps" \
+    || bad "ps, a tool in Simpler, lists the programs from /proc/ps"
+type_line "echo slop tools > /tmp/t"
+type_line "cp /tmp/t /tmp/u"
+type_line "wc /tmp/u"
+has "      1       2      11 /tmp/u" \
+    && ok "the Simpler tools echo, cp and wc pass a file along" \
+    || bad "the Simpler tools echo, cp and wc pass a file along"
 type_line "share"
 has "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd, eventfd, line mode, unlink and rename work" \
     && ok "vfork waits, threads share fds, a spinning thread lets others run, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket" \

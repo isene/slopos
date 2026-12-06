@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.35-blue)
+![Version](https://img.shields.io/badge/version-0.0.36-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -174,6 +174,13 @@ and one that was deleted or renamed stays gone. Files
 under `/tmp` go at each start. Type `show README.md` and
 [show](https://github.com/isene/show), the CHasm pager, pages through this
 file; `q` brings bare back.
+
+The everyday tools are there too: `ls`, `cat`, `echo`, `head`, `tail`,
+`wc`, `grep`, `cp`, `mv`, `rm`, `touch`, `ps`, `free`, `uptime`, `date`
+and `sleep`. They are written in [Simpler](https://github.com/isene/simpler)
+(`userland/`) and use the glibc that `\files` brings along;
+`make userland` builds them again. `ps` reads `/proc/ps`, a line per
+program.
 
 ![show on SlopOS](img/show.png)
 

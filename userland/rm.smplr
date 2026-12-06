@@ -1,0 +1,15 @@
+// rm: delete each file named.
+reads args
+writes args
+
+main(sys) {
+  if sys.args.length == 0 {
+    fail("usage: rm file ...")
+  }
+  for f in sys.args {
+    if !sys.files.exists(f) {
+      fail("rm: no such file: " + f)
+    }
+    sys.files.delete(f)
+  }
+}

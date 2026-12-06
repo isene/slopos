@@ -1,0 +1,15 @@
+// cp: copy a file, byte for byte.
+reads args
+writes args
+
+main(sys) {
+  if sys.args.length != 2 {
+    fail("usage: cp from to")
+  }
+  b = sys.files.readBytes(sys.args.at(0))
+  out : List[Int] = []
+  for i in 0..b.length {
+    out.push(b.at(i))
+  }
+  sys.files.writeBytes(sys.args.at(1), out)
+}

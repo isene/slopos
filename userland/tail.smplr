@@ -1,0 +1,38 @@
+// tail: the last lines of each file named, or of what comes in (-n how many, 10).
+reads args
+uses "opts"
+
+last(text : Str, n : Int) : List[Str] {
+  lines = text.split("\n")
+  if text.endsWith("\n") {
+    lines.remove(lines.length - 1)
+  }
+  if lines.length > n {
+    lines = lines.slice(lines.length - n)
+  }
+  lines
+}
+
+example last("a\nb\nc\n", 2) == ["b", "c"]
+example last("a\n", 5) == ["a"]
+
+main(sys) {
+  o = opts.parse(sys.args, "", "n|lines")
+  if o.bad != "" || !opts.get(o, "n", "10").isInt {
+    fail("usage: tail [-n lines] [file ...]")
+  }
+  n = opts.get(o, "n", "10").toInt
+  if o.rest.length == 0 {
+    for l in last(sys.stdin, n) {
+      sys.screen.print(l)
+    }
+  }
+  for f in o.rest {
+    if o.rest.length > 1 {
+      sys.screen.print("==> " + f + " <==")
+    }
+    for l in last(sys.files.read(f)?, n) {
+      sys.screen.print(l)
+    }
+  }
+}

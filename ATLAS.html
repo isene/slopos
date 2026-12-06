@@ -260,7 +260,7 @@ marker#arrow-legacy path { fill: var(--ink-muted); }
         <circle class="dot" cx="24" cy="20" r="2.1"/>
       </svg></span>
       <div><div class="crumbs"></div>
-      <h1>SlopOS Atlas<small>bricks, messages and the linux brick, 0.0.35</small></h1></div>
+      <h1>SlopOS Atlas<small>bricks, messages and the linux brick, 0.0.36</small></h1></div>
     <nav id="tabs" aria-label="Views">
       <button data-view="system" aria-pressed="true">System map</button>
       <button data-view="linux" aria-pressed="false">Inside linux</button>
@@ -305,7 +305,7 @@ marker#arrow-legacy path { fill: var(--ink-muted); }
 // =====================================================================
 // ==== DATA BLOCK ====
 // atlas.py drops a system's own data in here. See DATA-FORMAT.md.
-// SlopOS 0.0.35, from the source: slopos.asm, bricks/*.asm, bricks.inc, types.inc.
+// SlopOS 0.0.36, from the source: slopos.asm, bricks/*.asm, bricks.inc, types.inc.
 const PART_BODIES = {};
 
 const T = (head, rows) => `<table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>` +
@@ -339,7 +339,7 @@ const SYSTEM = {
           ['sound', '141', 'the AC97 sound card', 'ROOM', 'SOUND, TICK'],
           ['net', '290', "QEMU's virtio network card, after linux", 'FRAME, SENT', 'IRQ, WIRE, its own FRAME'],
         ]) },
-    { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '8,698 lines · make bare, make desk',
+    { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '8,750 lines · make bare, make desk',
       title: 'linux brick', sub: '130 Linux system calls and files, no driver',
       body: `<p>Makes SlopOS look like Linux to a program. It is 67% of all SlopOS code.</p>
         <p>It acts on START, KEY, RESUME, SIZE, TICK, SCAN, MOUSE, DRIVE, DONE, ROOM, FRAME and SENT, and
@@ -410,34 +410,34 @@ const LINUX = {
         ['Open files', '2769', 'the table of open files each program has'],
         ['Built-in files', '3026', 'paths, open, stat, getdents64, files programs make'],
         ['Reading and writing', '3723', 'read and write for each kind of file'],
-        ['/proc', '4374', 'meminfo, stat, loadavg, uptime, written at each read'],
-        ['Device settings', '7903', 'ioctl for terminals, the screen and input'],
+        ['/proc', '4374', 'meminfo, stat, loadavg, uptime, ps, written at each read'],
+        ['Device settings', '7937', 'ioctl for terminals, the screen and input'],
       ]) },
-    { id: 'l-talk', kind: 'part', x: 1120, y: 310, w: 320, h: 96, kicker: '2,148 lines',
+    { id: 'l-talk', kind: 'part', x: 1120, y: 310, w: 320, h: 96, kicker: '2,182 lines',
       title: 'Between programs', sub: 'pipes, terminals, sockets, poll',
       body: T(['Part', 'Line', 'What it does'], [
         ['eventfd, memfd', '4064', 'counts to wait on, memory to share'],
-        ['Channels', '4689', '64 KiB rings of bytes under pipes, sockets and terminals'],
-        ['Terminals', '5079', '/dev/ptmx and /dev/pts/N'],
-        ['Line mode', '5219', 'Enter and Backspace before a program reads'],
-        ['Sockets', '5416', 'Unix sockets; TCP and UDP through the network part'],
-        ['Waiting', '7582', 'poll and epoll'],
+        ['Channels', '4723', '64 KiB rings of bytes under pipes, sockets and terminals'],
+        ['Terminals', '5113', '/dev/ptmx and /dev/pts/N'],
+        ['Line mode', '5253', 'Enter and Backspace before a program reads'],
+        ['Sockets', '5450', 'Unix sockets; TCP and UDP through the network part'],
+        ['Waiting', '7616', 'poll and epoll'],
       ]) },
-    { id: 'l-scr', kind: 'part', x: 40, y: 480, w: 320, h: 88, kicker: '284 lines · line 8140',
+    { id: 'l-scr', kind: 'part', x: 40, y: 480, w: 320, h: 88, kicker: '284 lines · line 8174',
       title: '/dev/dri/card0', sub: 'one mode; lends pictures to the screen brick',
       body: `<p>frame draws into a picture: memory in one block, shared with frame. When frame shows it,
         the brick lends it to the screen brick with <code>PICTURE</code>, and the pointer with
         <code>POINTER</code>.</p>` },
-    { id: 'l-snd', kind: 'part', x: 400, y: 480, w: 320, h: 88, kicker: '121 lines · line 6187',
+    { id: 'l-snd', kind: 'part', x: 400, y: 480, w: 320, h: 88, kicker: '121 lines · line 6221',
       title: 'Sound', sub: '/dev/dsp, played by the sound brick',
       body: `<p>16-bit stereo at 48 kHz. A full 4 KiB buffer is lent with <code>SOUND</code>;
         <code>ROOM</code> gives it back and wakes a writer that waits.</p>` },
-    { id: 'l-disk', kind: 'part', x: 760, y: 480, w: 320, h: 88, kicker: '294 lines · line 5893',
+    { id: 'l-disk', kind: 'part', x: 760, y: 480, w: 320, h: 88, kicker: '294 lines · line 5927',
       title: 'Saved files', sub: 'loads and saves them by DISK',
       body: `<p>At start it reads the saved files back; once a second it saves the pieces that changed. It
         asks with <code>DISK</code>, lending the piece, and goes on when <code>DONE</code> comes. Programs
         run on meanwhile.</p>` },
-    { id: 'l-net', kind: 'part', x: 1120, y: 480, w: 320, h: 88, kicker: '1,274 lines · line 6308',
+    { id: 'l-net', kind: 'part', x: 1120, y: 480, w: 320, h: 88, kicker: '1,274 lines · line 6342',
       title: 'The network', sub: 'ARP, IPv4, TCP, UDP over the net brick',
       body: T(['Part', 'Lines', 'What it does'], [
         ['frames', 'about 100', 'lx_frame, lx_sent, net_txbuf, net_send: FRAME in, WIRE out'],
@@ -467,7 +467,7 @@ const LEGO = {
       title: 'files brick', sub: 'paths, \\files, saved files',
       body: `<p>About 1,500 lines. Each <code>open</code> and <code>stat</code> becomes a message and an
         answer, and the program waits in between; a <code>read</code> needs none.</p>` },
-    { id: 'g-linux', kind: 'part', x: 480, y: 150, w: 520, h: 88, kicker: '8,698 lines, no driver left',
+    { id: 'g-linux', kind: 'part', x: 480, y: 150, w: 520, h: 88, kicker: '8,750 lines, no driver left',
       title: 'linux brick', sub: 'programs, memory, files, pipes, terminals, sockets',
       body: `<p>What stays is what makes it Linux to a program. It asks the drivers by message and
         never calls another brick.</p><p>About 7,000 lines once TCP/IP leaves too.</p>` },
@@ -586,7 +586,7 @@ const TRAPS = {
     { id: 't-4', title: 'A wall with one gap', sub: 'programs in ring 3', steps: [
       step('t-4-1', 'check', 'Programs are walled off', null, `<p>Since 0.0.35 they run in user mode: the base's memory, the ports and the interrupt flag are out of reach.</p>`),
       step('t-4-2', 'fix', 'Calls run on their stack', null, `<p>The linux brick runs a system call on the program's own stack, where another thread of the program could change what is saved.</p>`),
-      step('t-4-3', 'verify', 'A stack per thread next', null, `<p>0.0.36 gives each thread a stack of its own, and checks each address a call is given.</p>`),
+      step('t-4-3', 'verify', 'A stack per thread next', null, `<p>0.0.37 gives each thread a stack of its own, and checks each address a call is given.</p>`),
     ]},
   ]
 };

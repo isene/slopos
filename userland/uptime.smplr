@@ -1,0 +1,35 @@
+// uptime: the time, how long since the machine started, and how busy it has been.
+reads "/proc/uptime", "/proc/loadavg"
+
+since(secs : Int) : Str {
+  d = secs / 86400
+  h = secs % 86400 / 3600
+  m = secs % 3600 / 60
+  out = ""
+  if d > 0 {
+    out = d.toStr + " days, "
+  }
+  if h > 0 {
+    out = out + h.toStr + ":" + m.toStr.padLeft(2).replace(" ", "0")
+  } else {
+    out = out + m.toStr + " min"
+  }
+  out
+}
+
+example since(125) == "2 min"
+example since(90061) == "1 days, 1:01"
+
+main(sys) {
+  up = sys.files.read("/proc/uptime")?.split(" ").at(0).split(".").at(0)
+  load = sys.files.read("/proc/loadavg")?.split(" ")
+  secs = 0
+  if up.isInt {
+    secs = up.toInt
+  }
+  line = sys.clock.dateAs(sys.clock.now, "%H:%M:%S") + " up " + since(secs)
+  if load.length >= 3 {
+    line = line + ", load average: " + load.at(0) + ", " + load.at(1) + ", " + load.at(2)
+  }
+  sys.screen.print(line)
+}

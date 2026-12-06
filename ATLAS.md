@@ -2,7 +2,7 @@
 
 A map of SlopOS: its parts, how a key press travels through them, how it
 compares with Linux and BSD, and where each file lives. It is kept up to
-date with each release (this is 0.0.35). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
+date with each release (this is 0.0.36). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
 is the same map to click through, with the plan to split the linux brick.
 
 ## The picture
@@ -55,11 +55,11 @@ the table).
 | disk | 199 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 141 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 261 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 8,698 | Linux programs (below) |
+| linux | 8,750 | Linux programs (below) |
 | net | 290 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 8 | breaks on purpose, so `make test` can watch the base unplug it |
 
-The base and the bricks come to 13,035 lines of assembly. The linux brick is
+The base and the bricks come to 13,087 lines of assembly. The linux brick is
 67% of them.
 
 ### A key press, step by step
@@ -104,15 +104,15 @@ loop, and a busy program cannot keep the keyboard brick from hearing keys.
 | Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 3026 |
 | Reading and writing | `read` and `write` for each kind of file | 3723 |
 | eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4064 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 4689 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 5079 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 5416 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 5893 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 6187 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 6308 |
-| Waiting on many files | `poll` and `epoll` | 7582 |
-| Device settings | `ioctl` for terminals, the screen and input | 7903 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 8140 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 4723 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 5113 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 5450 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 5927 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 6221 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 6342 |
+| Waiting on many files | `poll` and `epoll` | 7616 |
+| Device settings | `ioctl` for terminals, the screen and input | 7937 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 8174 |
 
 ## Memory
 
@@ -142,7 +142,7 @@ memory. Three places bend that:
 - **A wall with one gap.** Programs run in user mode (ring 3), so they
   cannot reach the base's memory, a port or the interrupt flag. The linux
   brick still runs a system call on the program's own stack, where another
-  thread of the same program could change what is saved there. 0.0.36 gives
+  thread of the same program could change what is saved there. 0.0.37 gives
   each thread a stack of its own.
 
 ## How Linux-like, how BSD-like
@@ -179,6 +179,7 @@ slopos/
 ├── font.inc       the 8x13 font (tools/font.py writes it)
 ├── bricks/        one file per brick
 ├── programs/      Linux programs built into the image, and the desktop's settings
+├── userland/      the tools in /bin, written in Simpler (`make userland` rebuilds them)
 ├── files.list     Debian programs to bring along as \files (dash, zenity ...)
 ├── web.list       what `make web` adds (WebKit, Mesa)
 ├── tools/         mkfiles (builds \files), mkstick (a bootable USB stick), font.py
@@ -193,10 +194,11 @@ slopos/
 The paths follow Linux and Debian, so programs find what they expect.
 
 ```
-/bin          bare (also /bin/sh), show, scribe, pointer, the configurators;
+/bin          bare (also /bin/sh), show, scribe, pointer, the configurators,
+              the tools in Simpler (ls, cat, cp, mv, rm, ps, free, uptime ...);
               on the desktop also frame, tile, tile-strip, glass, tock, astro, bits-*
 /dev          null, urandom, random, tty, ptmx, pts/N, dsp, dri/card0, input/event0
-/proc         self/maps, meminfo, stat, loadavg, uptime
+/proc         self/maps, meminfo, stat, loadavg, uptime, ps
 /etc          hosts, nsswitch.conf, resolv.conf (and fonts/fonts.conf from \files)
 /home/slop    the user's home, with the desktop's rc files
 /tmp          emptied at each start
@@ -219,7 +221,7 @@ Files come from three places, searched in this order:
 |------|-----------|--------|-----:|
 | `make` | none | serial, screen, keyboard, usb, shell | 20 KB |
 | `make test` | `-dTEST` | the same, plus crash | |
-| `make bare` | `-dBARE` | serial, screen, keyboard, usb, timer, disk, sound, linux, net; bare and the Fe2O3 programs | 15 MB |
-| `make desk` | `-dDESK` | the same, plus the desktop's programs, settings and font | 30 MB |
+| `make bare` | `-dBARE` | serial, screen, keyboard, usb, timer, disk, sound, linux, net; bare, the Fe2O3 programs and the Simpler tools | 17 MB |
+| `make desk` | `-dDESK` | the same, plus the desktop's programs, settings and font | 32 MB |
 
 `make web` boots the desk image with a bigger `\files` that adds WebKit.

@@ -1,0 +1,14 @@
+// cat: each file named, one after the other, or what comes in when none is named.
+reads args
+
+main(sys) {
+  if sys.args.length == 0 {
+    sys.screen.part(sys.stdin)
+  }
+  for f in sys.args {
+    if !sys.files.exists(f) {
+      fail("cat: no such file: " + f)
+    }
+    sys.screen.part(sys.files.read(f)?)
+  }
+}

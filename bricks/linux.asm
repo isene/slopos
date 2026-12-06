@@ -4403,7 +4403,7 @@ lx_procread:
         pop r12
         pop rbx
         ret
-lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup
+lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup, lx_pps
 
 lx_pmem:                        ; /proc/meminfo, in kB (a piece is 2048 kB); no swap
         call lx_freepcs
@@ -4501,6 +4501,40 @@ lx_pup:                         ; /proc/uptime: seconds since boot, and seconds 
         mov al, 10
         stosb
         ret
+
+lx_pps:                         ; /proc/ps: a line per program (not per thread):
+        push rbx                ; its pid, its parent's, R, S or Z, and its name
+        lea rbx, [lx_procs]
+.p:     mov eax, [rbx + P_STATE]
+        test eax, eax
+        jz .n
+        mov eax, [rbx + P_PID]
+        cmp eax, [rbx + P_TGID]
+        jne .n
+        call lx_dec
+        mov al, ' '
+        stosb
+        mov eax, [rbx + P_PPID]
+        call lx_dec
+        mov al, ' '
+        stosb
+        mov eax, [rbx + P_STATE]
+        lea rcx, [lx_pst]
+        mov al, [rcx + rax]
+        stosb
+        mov al, ' '
+        stosb
+        lea rsi, [rbx + P_NAME]
+        call lx_cat
+        mov al, 10
+        stosb
+.n:     add rbx, P_SIZE
+        lea rax, [lx_procs + LX_PROCS * P_SIZE]
+        cmp rbx, rax
+        jb .p
+        pop rbx
+        ret
+lx_pst: db "?RSZ"
 
 lx_dec2:                        ; write eax hundredths at rdi as 1.23
         xor edx, edx
@@ -8530,6 +8564,23 @@ lx_bare:
         LXF EXE, "/bin/glassconf", "programs/glassconf"
         LXF EXE, "/bin/tileconf", "programs/tileconf"
         LXF EXE, "/bin/stripconf", "programs/stripconf"
+        ; the tools, in Simpler (userland/); they use the glibc in \files
+        LXF EXE, "/bin/cat", "programs/cat"
+        LXF EXE, "/bin/cp", "programs/cp"
+        LXF EXE, "/bin/date", "programs/date"
+        LXF EXE, "/bin/echo", "programs/echo"
+        LXF EXE, "/bin/free", "programs/free"
+        LXF EXE, "/bin/grep", "programs/grep"
+        LXF EXE, "/bin/head", "programs/head"
+        LXF EXE, "/bin/ls", "programs/ls"
+        LXF EXE, "/bin/mv", "programs/mv"
+        LXF EXE, "/bin/ps", "programs/ps"
+        LXF EXE, "/bin/rm", "programs/rm"
+        LXF EXE, "/bin/sleep", "programs/sleep"
+        LXF EXE, "/bin/tail", "programs/tail"
+        LXF EXE, "/bin/touch", "programs/touch"
+        LXF EXE, "/bin/uptime", "programs/uptime"
+        LXF EXE, "/bin/wc", "programs/wc"
 %ifdef BARE
         LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)
         LXF EXE, "/bin/share", "build/share"    ; a test of fd passing, memfd, eventfd, unlink
@@ -8563,6 +8614,7 @@ lx_bare:
         LXDEV FT_PROC + 1 * 256, "/proc/stat"
         LXDEV FT_PROC + 2 * 256, "/proc/loadavg"
         LXDEV FT_PROC + 3 * 256, "/proc/uptime"
+        LXDEV FT_PROC + 4 * 256, "/proc/ps"
         LXTXT "/etc/hosts", {"127.0.0.1 localhost", 10, "::1 localhost", 10}
         LXTXT "/etc/nsswitch.conf", {"hosts: files dns", 10}
         LXTXT "/etc/resolv.conf", {"nameserver 10.0.2.3", 10}   ; QEMU's name server
@@ -8653,7 +8705,7 @@ lx_chtcb:       resb LX_CHANS   ; a channel's TCP connection + 1, or 0
 lx_tcbs:        resb LX_TCBS * TC_SIZE
 lx_tcbrst:      resb TC_SIZE    ; for answering a stray segment with a reset
 lx_nextpid:     resd 1
-lx_ptxt:        resb 256        ; a /proc file as it is read
+lx_ptxt:        resb 8192       ; a /proc file as it is read (/proc/ps: 128 lines)
                 alignb 8
 lx_load3:       resq 3          ; the load averages, in 2048ths
 lx_lnext:       resq 1          ; when to work them out next (ms since boot)

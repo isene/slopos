@@ -1,0 +1,9 @@
+// mv: give a file a new name or place.
+writes args
+
+main(sys) {
+  if sys.args.length != 2 {
+    fail("usage: mv from to")
+  }
+  sys.files.rename(sys.args.at(0), sys.args.at(1))
+}

@@ -1,0 +1,67 @@
+// ls: the names in each folder named (this one when none), in columns. -a shows
+// the names that start with a dot, -1 one name a line.
+reads "/", "./", "../"
+uses "opts"
+
+columns(names : List[Str], width : Int) : List[Str] {
+  w = 1
+  for n in names {
+    if n.length + 2 > w {
+      w = n.length + 2
+    }
+  }
+  per = width / w
+  if per < 1 {
+    per = 1
+  }
+  rows = (names.length + per - 1) / per
+  out : List[Str] = []
+  for r in 0..rows {
+    line = ""
+    i = r
+    while i < names.length {
+      if i + rows < names.length {
+        line = line + names.at(i).padRight(w)
+      } else {
+        line = line + names.at(i)
+      }
+      i = i + rows
+    }
+    out.push(line)
+  }
+  out
+}
+
+example columns(["a", "bb", "c"], 80).length == 1
+example columns(["a", "bb", "c"], 4).length == 3
+
+main(sys) {
+  o = opts.parse(sys.args, "a|all 1", "")
+  if o.bad != "" {
+    fail("ls: " + o.bad)
+  }
+  dirs = o.rest
+  if dirs.length == 0 {
+    dirs = ["./"]
+  }
+  for d in dirs {
+    if dirs.length > 1 {
+      sys.screen.print(d + ":")
+    }
+    names : List[Str] = []
+    for n in sys.files.list(d) {
+      if opts.has(o, "a") || !n.startsWith(".") {
+        names.push(n)
+      }
+    }
+    if opts.has(o, "1") {
+      for n in names {
+        sys.screen.print(n)
+      }
+    } else {
+      for line in columns(names, 80) {
+        sys.screen.print(line)
+      }
+    }
+  }
+}

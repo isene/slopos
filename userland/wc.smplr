@@ -1,0 +1,44 @@
+// wc: lines, words and characters in each file named, or in what comes in.
+reads args
+
+count(text : Str) : List[Int] {
+  words = 0
+  inword = false
+  lines = 0
+  for i in 0..text.length {
+    c = text.at(i)
+    if c == "\n" {
+      lines = lines + 1
+    }
+    if c == " " || c == "\n" || c == "\t" || c == "\r" {
+      inword = false
+    } else if !inword {
+      inword = true
+      words = words + 1
+    }
+  }
+  [lines, words, text.length]
+}
+
+example count("a b\nc\n") == [2, 3, 6]
+
+show(n : List[Int], name : Str) : Str {
+  n.at(0).toStr.padLeft(7) + " " + n.at(1).toStr.padLeft(7) + " " + n.at(2).toStr.padLeft(7) + " " + name
+}
+
+main(sys) {
+  if sys.args.length == 0 {
+    sys.screen.print(show(count(sys.stdin), "").trim)
+  }
+  total = [0, 0, 0]
+  for f in sys.args {
+    n = count(sys.files.read(f)?)
+    sys.screen.print(show(n, f))
+    for i in 0..3 {
+      total.set(i, total.at(i) + n.at(i))
+    }
+  }
+  if sys.args.length > 1 {
+    sys.screen.print(show(total, "total"))
+  }
+}

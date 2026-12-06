@@ -1,0 +1,11 @@
+// touch: make each file named that is not there yet, empty.
+reads args
+writes args
+
+main(sys) {
+  for f in sys.args {
+    if !sys.files.exists(f) {
+      sys.files.write(f, "")
+    }
+  }
+}

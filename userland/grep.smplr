@@ -1,0 +1,61 @@
+// grep: the lines that match a pattern, in each file named or in what comes in.
+// -i ignores case, -v gives the lines that do not match, -n puts the line number first,
+// -c gives only how many lines matched.
+reads args
+uses "opts"
+
+main(sys) {
+  o = opts.parse(sys.args, "i v n c", "")
+  if o.bad != "" || o.rest.length == 0 {
+    fail("usage: grep [-ivnc] pattern [file ...]")
+  }
+  p = o.rest.at(0)
+  if opts.has(o, "i") {
+    p = "(?i)" + p
+  }
+  files = o.rest.slice(1)
+  texts : List[Str] = []
+  if files.length == 0 {
+    texts.push(sys.stdin)
+    files.push("")
+  } else {
+    for f in files {
+      texts.push(sys.files.read(f)?)
+    }
+  }
+  found = 0
+  for k in 0..files.length {
+    lines = texts.at(k).split("\n")
+    if texts.at(k).endsWith("\n") {
+      lines.remove(lines.length - 1)
+    }
+    hits = 0
+    for i in 0..lines.length {
+      l = lines.at(i)
+      if l.reTest(p) != opts.has(o, "v") {
+        hits = hits + 1
+        if !opts.has(o, "c") {
+          pre = ""
+          if files.length > 1 {
+            pre = files.at(k) + ":"
+          }
+          if opts.has(o, "n") {
+            pre = pre + (i + 1).toStr + ":"
+          }
+          sys.screen.print(pre + l)
+        }
+      }
+    }
+    if opts.has(o, "c") {
+      if files.length > 1 {
+        sys.screen.print(files.at(k) + ":" + hits.toStr)
+      } else {
+        sys.screen.print(hits.toStr)
+      }
+    }
+    found = found + hits
+  }
+  if found == 0 {
+    exit(1)
+  }
+}
