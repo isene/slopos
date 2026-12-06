@@ -5463,7 +5463,7 @@ lx_procread:
         pop rbx
         ret
 lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup, lx_pps, lx_ppcomm, lx_ppstat, lx_ppcmd
-        dq lx_ppstatus, lx_pmodes, lx_pbricks
+        dq lx_ppstatus, lx_pmodes, lx_pbricks, lx_plog
 
 ; /proc/N/comm, stat, status and cmdline, N a pid or self: written at each read from
 ; the program's slot. launch reads them to find its window and wait for it.
@@ -5933,7 +5933,7 @@ lx_out: push rbx
         mov rsi, rbx
         add rbx, rdx
         sub r12, rdx
-        call print
+        call print_out
         call lx_yield
         jmp .part
 .done:  pop r12
@@ -6627,7 +6627,7 @@ ld_echo:
         jmp lx_wake
 .con:   mov al, [rsi + rdx - 1]
         mov [lx_last], al
-        jmp print
+        jmp print_out
 
 ; ld_flush: line mode went off: what was typed of a line goes to the reader as it is.
 ; rbx = the line, r12 = its terminal (0: the console).
@@ -7430,6 +7430,26 @@ lx_pbricks:
         jb .b
         pop rbx
         ret
+
+; lx_plog: /proc/log: what the base and the bricks printed, the last KLOG bytes, oldest
+; first, without the CRs.
+lx_plog:
+        mov rcx, [klog_end]
+        xor edx, edx
+        cmp rcx, KLOG
+        jbe .b
+        lea rdx, [rcx - KLOG]
+.b:     cmp rdx, rcx
+        jae .r
+        mov eax, edx
+        and eax, KLOG - 1
+        mov al, [klog + rax]
+        inc rdx
+        cmp al, 13
+        je .b
+        stosb
+        jmp .b
+.r:     ret
 
 ; lx_dhead: the disk's first sector came. It has the mark, or a table of partitions to
 ; look through; else, or if it will not read, the next disk.
@@ -10117,6 +10137,7 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXF EXE, "/bin/touch", "programs/touch"
         LXF EXE, "/bin/uptime", "programs/uptime"
         LXF EXE, "/bin/top", "programs/top"
+        LXF EXE, "/bin/dmesg", "programs/dmesg"
         LXF EXE, "/bin/wc", "programs/wc"
         LXF EXE, "/bin/basename", "programs/basename"
         LXF EXE, "/bin/cut", "programs/cut"
@@ -10199,6 +10220,7 @@ lx_uname_f:
         LXDEV FT_PROC + 3 * 256, "/proc/uptime"
         LXDEV FT_PROC + 4 * 256, "/proc/ps"
         LXDEV FT_PROC + 10 * 256, "/proc/bricks"
+        LXDEV FT_PROC + 11 * 256, "/proc/log"
         LXF DIR, "/sys"                 ; the one screen, which astro sizes the wallpaper to
         LXF DIR, "/sys/class"
         LXF DIR, "/sys/class/drm"

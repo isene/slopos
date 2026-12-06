@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.59 (2026-12-06)
+
+- The base keeps a log of what it and the bricks print, the last 4 KiB:
+  the CPU's sleep, the cards put to sleep, USB devices found, a brick that
+  broke or came back. `/proc/log` has it and the new tool `dmesg` shows it.
+  On the desktop, where nobody sees the console, it is the one place
+  those lines go. What programs print is not kept.
+- New check: `dmesg` has the boot line about the CPU's sleep and none of
+  bare's prompts. It fails on 0.0.58.
+
 ## 0.0.58 (2026-12-06)
 
 - The USB brick is marked `RESTART` too. If it breaks, the base starts it

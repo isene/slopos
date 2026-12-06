@@ -13,6 +13,7 @@ USER_SEL equ 0x23               ; programs' data is 0x28, their code 0x30, both 
 Q_LEN   equ 4096                ; messages the queue can hold (a power of two)
 WD_TICKS equ 1000               ; a brick that runs this many 10 ms ticks at once has hung
 RESTART  equ 1                  ; in bricks.inc: start the brick again when it breaks (3 times)
+KLOG     equ 4096               ; bytes of the log of what the base and the bricks print
 MM_MAX  equ 65536               ; room for UEFI's memory map
 
 %include "types.inc"
@@ -396,8 +397,10 @@ post:   pushfq
         popfq
         ret
 
-; print: send rdx bytes from rsi as TEXT messages, 24 bytes each.
-print:  push rbx
+; print: send rdx bytes from rsi as TEXT messages, 24 bytes each, and keep them in the log.
+print:  call log_add
+print_out:                      ; the same for a program's output: shown, not kept
+        push rbx
         push r12
         mov rbx, rsi
         mov r12, rdx
@@ -416,6 +419,27 @@ print:  push rbx
         jmp .chunk
 .done:  pop r12
         pop rbx
+        ret
+
+; log_add: keep rdx bytes from rsi in the log, the last KLOG bytes the base and the bricks
+; printed, for the linux brick's /proc/log. Keeps rsi and rdx.
+log_add:
+        push rsi
+        push rdx
+        mov rdi, [klog_end]
+.b:     test rdx, rdx
+        jz .r
+        mov al, [rsi]
+        inc rsi
+        mov ecx, edi
+        and ecx, KLOG - 1
+        mov [klog + rcx], al
+        inc rdi
+        dec rdx
+        jmp .b
+.r:     mov [klog_end], rdi
+        pop rdx
+        pop rsi
         ret
 
 ; pci: eax = PCI setting ecx (a dword) of slot ebx on bus 0. dx = the data port.
@@ -919,6 +943,9 @@ refused:        resb 1          ; and 1 until the bus loop has said so
 rf_line:        resb 96         ; what refuse_say says
 unplugged:      resb NBRICKS    ; 1 for a brick that broke
 restarts:       resb NBRICKS    ; the times it was started again
+        alignb 8
+klog_end:       resq 1          ; the bytes ever put in the log
+klog:           resb KLOG       ; the last of them, at klog_end modulo KLOG
         alignb 8
 unplug_at:      resq NBRICKS    ; where it was when it broke
 unplug_why:     resd NBRICKS    ; the CPU fault, or 256 if it hung

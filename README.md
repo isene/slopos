@@ -194,7 +194,7 @@ file; `q` brings bare back.
 The everyday tools are there too: `ls`, `cat`, `echo`, `head`, `tail`,
 `wc`, `grep`, `sort`, `uniq`, `cut`, `tr`, `tee`, `seq`, `find`, `which`,
 `basename`, `dirname`, `cp`, `mv`, `rm`, `rmdir`, `touch`, `ps`, `top`,
-`free`, `uptime`, `date`, `sleep`, `diff`, `cmp`, `du`, `nl`, `rev`,
+`dmesg`, `free`, `uptime`, `date`, `sleep`, `diff`, `cmp`, `du`, `nl`, `rev`,
 `whoami`, `true` and `false`. They are written in
 [Simpler](https://github.com/isene/simpler) (`userland/`) and use the
 glibc that `\files` brings along; `make userland` builds them again.
@@ -252,6 +252,8 @@ The brick plays the parts of Linux they use:
 - `/proc/stat`, `/proc/meminfo`, `/proc/loadavg` and `/proc/uptime`,
   written afresh at each read, for the status bar's CPU and memory
   segments (`bits-cpu` and `bits-mem` from chasm-bits);
+- `/proc/log`, the last 4 KiB of what the base and the bricks printed,
+  but not what programs printed (`dmesg` shows it);
 - `/proc/bricks`, a line per brick with why the base unplugged it, if
   it did; the console says so too, as "brick disk broke: CPU fault 6 at
   0x…";

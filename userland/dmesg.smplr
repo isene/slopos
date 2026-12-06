@@ -1,0 +1,6 @@
+// dmesg: what the base and the bricks said since boot (the last 4 KiB), from /proc/log.
+reads "/proc/log"
+
+main(sys) {
+  sys.screen.part(sys.files.read("/proc/log")?)
+}

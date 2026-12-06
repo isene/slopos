@@ -283,6 +283,9 @@ type_line "wall"
 has "wall: the base's memory, the ports, the interrupt flag and a thread's saved registers are out of reach, also through system calls" \
     && ok "programs run in ring 3 (reading the base's memory, a port or cli ends them), and system calls on kernel stacks, with each address checked" \
     || bad "programs run in ring 3 (reading the base's memory, a port or cli ends them), and system calls on kernel stacks, with each address checked"
+type_line "dash -c 'echo DM \$(dmesg | grep -c \"idle: the CPU sleeps\") \$(dmesg | grep -c slop@)'"
+seen "DM 1 0" && ok "dmesg shows what the base and the bricks said, and no program's output" \
+    || bad "dmesg shows what the base and the bricks said, and no program's output"
 type_line "ps"
 seen_re " +[0-9]+ +[0-9]+ R +[1-9][0-9]* +[0-9]+:[0-9][0-9] ps" \
     && ok "ps, a tool in Simpler, lists the programs from /proc/ps, with the memory each holds" \
