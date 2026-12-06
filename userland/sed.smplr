@@ -1,0 +1,435 @@
+// sed: edits each line of the files named, or of what comes in, by a script, and prints
+// the lines. The script is commands split by ; or new lines, each after no address, one
+// (a line number, $ for the last line, /pattern/) or two (a,b: from a to b). Commands:
+// s/pattern/text/ (flags: g for every match, p to print a changed line, I to ignore case;
+// in text, & is the match and \1 its first group), y/abc/xyz/ swaps letters, p prints the
+// line, d deletes it, q prints it and stops, = prints its number, a text and i text add a
+// line after or before it, c text puts one in its place. A ! after the address picks the
+// other lines. -n prints only what p says. -E (or -r) takes
+// patterns as they are; without it \( \) \{ \} \+ \? \| work as in basic sed. -e adds to
+// the script. -i writes each file back in place of printing it.
+reads args
+writes args
+uses "opts"
+
+example "hello\nworld\n", "hallo\nworld\n", "s/e/a/"
+example "a b a\n", "x b x\n", "s/a/x/g"
+example "1\n2\n3\n4\n", "2\n3\n", "-n", "2,3p"
+example "foo bar\n", "bar foo\n", "-E", "s/(\\w+) (\\w+)/\\2 \\1/"
+example "a\nb\nc\n", "a\nc\n", "/b/d"
+example "a\nb\nc\n", "a\nb\n", "2q"
+example "ab\n", "[a]b\n", "s/\\(a\\)/[\\1]/"
+example "a\nb\nc\n", "c\n", "$!d"
+example "abc\n", "xyz\n", "y/abc/xyz/"
+example "a\nb\n", "a\nnew\nb\n", "1a new"
+example "a\nb\n", "new\nb\n", "1c\\\nnew"
+
+Addr = type { NoAddr Line(Int) Last Pat(Str) }
+
+// One command: where it acts (neg: on the other lines), what it does (kind: s y p d q =
+// a i c), and for s its pattern and text for every match (all) and for the first one
+// (one); for y the letters in allPat and allTo; for a, i and c the line in allTo. on:
+// inside its range a,b.
+Step = type {
+  a : Addr
+  b : Addr
+  neg : Bool
+  kind : Str
+  allPat : Str
+  allTo : Str
+  onePat : Str
+  oneTo : Str
+  every : Bool
+  show : Bool
+  on : Bool
+}
+
+// The script, and how far it has been read.
+Src = type { s : Str, i : Int }
+
+peek(p : Src) : Str {
+  if p.i < p.s.length {
+    return p.s.at(p.i)
+  }
+  ""
+}
+
+// Past spaces, and with ends too past ; and new lines.
+skip(p : Src, ends : Bool) {
+  c = peek(p)
+  while c == " " || c == "\t" || (ends && (c == ";" || c == "\n")) {
+    p.i = p.i + 1
+    c = peek(p)
+  }
+}
+
+// The text up to the next d with no backslash before it, and past that d. \d gives d.
+upto(p : Src, d : Str) : Str {
+  out = ""
+  while p.i < p.s.length && p.s.at(p.i) != d {
+    c = p.s.at(p.i)
+    if c == "\\" && p.i + 1 < p.s.length {
+      n = p.s.at(p.i + 1)
+      if n == d {
+        out = out + d
+      } else {
+        out = out + c + n
+      }
+      p.i = p.i + 2
+    } else {
+      out = out + c
+      p.i = p.i + 1
+    }
+  }
+  if p.i >= p.s.length {
+    fail("sed: a " + d + " is missing in the script")
+  }
+  p.i = p.i + 1
+  out
+}
+
+// A basic sed pattern as Simpler's patterns are written: \( \) \{ \} \+ \? \| lose
+// their backslash, and ( ) { } + ? | get one.
+basic(s : Str) : Str {
+  out = ""
+  i = 0
+  while i < s.length {
+    c = s.at(i)
+    if c == "\\" && i + 1 < s.length {
+      n = s.at(i + 1)
+      if "(){}+?|".contains(n) {
+        out = out + n
+      } else {
+        out = out + c + n
+      }
+      i = i + 2
+    } else {
+      if "(){}+?|".contains(c) {
+        out = out + "\\" + c
+      } else {
+        out = out + c
+      }
+      i = i + 1
+    }
+  }
+  out
+}
+
+example basic("a\\(b\\)+") == "a(b)\\+"
+
+pattern(s : Str, ere : Bool) : Str {
+  if ere {
+    return s
+  }
+  basic(s)
+}
+
+// sed's replacement text as reReplace takes it: & is group base, \k is group k + base
+// (base 2 when the pattern got the text before the match and the match as groups 1 and
+// 2), \n a new line, \t a tab.
+text_to(s : Str, base : Int) : Str {
+  out = ""
+  i = 0
+  while i < s.length {
+    c = s.at(i)
+    if c == "\\" && i + 1 < s.length {
+      n = s.at(i + 1)
+      if n.isInt {
+        out = out + "$" + (n.toInt + base).toStr
+      } else if n == "n" {
+        out = out + "\n"
+      } else if n == "t" {
+        out = out + "\t"
+      } else {
+        out = out + n
+      }
+      i = i + 2
+    } else if c == "&" {
+      out = out + "$" + base.toStr
+      i = i + 1
+    } else {
+      out = out + c
+      i = i + 1
+    }
+  }
+  out
+}
+
+example text_to("<&\\1>", 2) == "<$2$3>"
+
+addr(p : Src, ere : Bool) : Addr {
+  c = peek(p)
+  if c == "$" {
+    p.i = p.i + 1
+    return Last
+  }
+  if c == "/" {
+    p.i = p.i + 1
+    return Pat(pattern(upto(p, "/"), ere))
+  }
+  n = ""
+  while peek(p).length > 0 && peek(p).isInt {
+    n = n + peek(p)
+    p.i = p.i + 1
+  }
+  if n.length > 0 {
+    return Line(n.toInt)
+  }
+  NoAddr
+}
+
+parse(script : Str, ere : Bool) : List[Step] {
+  p = Src(s = script, i = 0)
+  steps : List[Step] = []
+  skip(p, true)
+  while p.i < p.s.length {
+    a = addr(p, ere)
+    b = NoAddr
+    if peek(p) == "," {
+      p.i = p.i + 1
+      b = addr(p, ere)
+    }
+    skip(p, false)
+    neg = false
+    if peek(p) == "!" {
+      neg = true
+      p.i = p.i + 1
+      skip(p, false)
+    }
+    k = peek(p)
+    p.i = p.i + 1
+    st = Step(a = a, b = b, neg = neg, kind = k, allPat = "", allTo = "", onePat = "", oneTo = "", every = false, show = false, on = false)
+    if k == "y" {
+      d = peek(p)
+      p.i = p.i + 1
+      st.allPat = upto(p, d)
+      st.allTo = upto(p, d)
+      if st.allPat.length != st.allTo.length {
+        fail("sed: y needs as many letters on each side")
+      }
+    } else if k == "a" || k == "i" || k == "c" {
+      st.allTo = line_text(p)
+    } else if k == "s" {
+      d = peek(p)
+      p.i = p.i + 1
+      pat = pattern(upto(p, d), ere)
+      to = upto(p, d)
+      flags = ""
+      c = peek(p)
+      while c == "g" || c == "p" || c == "I" || c == "i" {
+        if c == "g" {
+          st.every = true
+        } else if c == "p" {
+          st.show = true
+        } else {
+          flags = "(?i)"
+        }
+        p.i = p.i + 1
+        c = peek(p)
+      }
+      st.allPat = flags + pat
+      st.allTo = text_to(to, 0)
+      st.onePat = flags + "^(.*?)(" + pat + ")"
+      st.oneTo = "$1" + text_to(to, 2)
+    } else if k != "p" && k != "d" && k != "q" && k != "=" {
+      fail("sed: no such command: " + k)
+    }
+    steps.push(st)
+    skip(p, true)
+  }
+  steps
+}
+
+// The text of an a, i or c command: the rest of its line, after spaces and a \ with
+// its new line, as GNU sed takes both forms.
+line_text(p : Src) : Str {
+  skip(p, false)
+  if peek(p) == "\\" {
+    p.i = p.i + 1
+    if peek(p) == "\n" {
+      p.i = p.i + 1
+    }
+    skip(p, false)
+  }
+  out = ""
+  while p.i < p.s.length && p.s.at(p.i) != "\n" {
+    out = out + p.s.at(p.i)
+    p.i = p.i + 1
+  }
+  out
+}
+
+// line with each letter of from swapped for the one at its place in to.
+swap(line : Str, from : Str, to : Str) : Str {
+  out = ""
+  for i in 0..line.length {
+    c = line.at(i)
+    k = from.find(c)
+    if k >= 0 {
+      out = out + to.at(k)
+    } else {
+      out = out + c
+    }
+  }
+  out
+}
+
+example swap("hello", "lo", "LO") == "heLLO"
+
+none(a : Addr) : Bool {
+  a.match {
+    NoAddr -> true
+    Line(k) -> false
+    Last -> false
+    Pat(x) -> false
+  }
+}
+
+hit(a : Addr, n : Int, last : Bool, line : Str) : Bool {
+  a.match {
+    NoAddr -> true
+    Line(k) -> n == k
+    Last -> last
+    Pat(x) -> line.reTest(x)
+  }
+}
+
+// A line number at or before n: a range that ends there is only its first line.
+past(a : Addr, n : Int) : Bool {
+  a.match {
+    NoAddr -> false
+    Line(k) -> k <= n
+    Last -> false
+    Pat(x) -> false
+  }
+}
+
+// Whether st acts on line n; for a range a,b, whether n is inside it.
+picks(st : Step, n : Int, last : Bool, line : Str) : Bool {
+  if none(st.b) {
+    return hit(st.a, n, last, line)
+  }
+  if st.on {
+    if hit(st.b, n, last, line) || past(st.b, n) {
+      st.on = false
+    }
+    return true
+  }
+  if hit(st.a, n, last, line) {
+    st.on = !past(st.b, n)
+    return true
+  }
+  false
+}
+
+// The text after the script ran over each of its lines.
+edit(steps : List[Step], text : Str, quiet : Bool) : Str {
+  for st in steps {
+    st.on = false
+  }
+  lines = text.split("\n")
+  if text.endsWith("\n") {
+    lines.remove(lines.length - 1)
+  }
+  out : List[Str] = []
+  stop = false
+  for n in 1..=lines.length {
+    if stop {
+      break
+    }
+    cur = lines.at(n - 1)
+    last = n == lines.length
+    gone = false
+    after : List[Str] = []
+    for st in steps {
+      if !gone && !stop && picks(st, n, last, cur) != st.neg {
+        if st.kind == "s" {
+          if st.every && cur.reTest(st.allPat) {
+            cur = cur.reReplace(st.allPat, st.allTo)
+            if st.show {
+              out.push(cur)
+            }
+          } else if !st.every && cur.reTest(st.onePat) {
+            cur = cur.reReplace(st.onePat, st.oneTo)
+            if st.show {
+              out.push(cur)
+            }
+          }
+        } else if st.kind == "p" {
+          out.push(cur)
+        } else if st.kind == "d" {
+          gone = true
+        } else if st.kind == "=" {
+          out.push(n.toStr)
+        } else if st.kind == "y" {
+          cur = swap(cur, st.allPat, st.allTo)
+        } else if st.kind == "a" {
+          after.push(st.allTo)
+        } else if st.kind == "i" {
+          out.push(st.allTo)
+        } else if st.kind == "c" {
+          if !st.on {
+            out.push(st.allTo)
+          }
+          gone = true
+        } else {
+          stop = true
+        }
+      }
+    }
+    if !gone && !quiet {
+      out.push(cur)
+    }
+    for t in after {
+      out.push(t)
+    }
+  }
+  if out.length == 0 {
+    return ""
+  }
+  out.join("\n") + "\n"
+}
+
+example edit(parse("1d;$s/c/C/", false), "a\nb\nc\n", false) == "b\nC\n"
+
+main(sys) {
+  o = opts.parse(sys.args, "n E r i", "e")
+  if o.bad != "" {
+    fail("sed: " + o.bad)
+  }
+  rest = o.rest
+  script = ""
+  for k in 0..o.names.length {
+    if o.names.at(k) == "e" {
+      script = script + o.values.at(k) + "\n"
+    }
+  }
+  if script == "" {
+    if rest.length == 0 {
+      fail("usage: sed [-nEi] [-e script] script [file ...]")
+    }
+    script = rest.at(0)
+    rest = rest.slice(1)
+  }
+  quiet = opts.has(o, "n")
+  steps = parse(script, opts.has(o, "E") || opts.has(o, "r"))
+  for f in rest {
+    if !sys.files.exists(f) {
+      fail("sed: no such file: " + f)
+    }
+  }
+  if opts.has(o, "i") {
+    for f in rest {
+      sys.files.write(f, edit(steps, sys.files.read(f)?, quiet))
+    }
+    exit(0)
+  }
+  text = ""
+  if rest.length == 0 {
+    text = sys.stdin
+  }
+  for f in rest {
+    text = text + sys.files.read(f)?
+  }
+  sys.screen.part(edit(steps, text, quiet))
+}

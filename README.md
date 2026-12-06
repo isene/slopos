@@ -195,7 +195,7 @@ The everyday tools are there too: `ls`, `cat`, `echo`, `head`, `tail`,
 `wc`, `grep`, `sort`, `uniq`, `cut`, `tr`, `tee`, `seq`, `find`, `which`,
 `basename`, `dirname`, `cp`, `mv`, `rm`, `rmdir`, `touch`, `ps`, `top`,
 `dmesg`, `free`, `uptime`, `date`, `sleep`, `diff`, `cmp`, `du`, `nl`, `rev`,
-`tac`, `xxd`, `sha256sum`, `pgrep`, `pkill`,
+`tac`, `xxd`, `sha256sum`, `pgrep`, `pkill`, `sed`,
 `whoami`, `true` and `false`. They are written in
 [Simpler](https://github.com/isene/simpler) (`userland/`) and use the
 glibc that `\files` brings along; `make userland` builds them again.

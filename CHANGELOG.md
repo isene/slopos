@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.68 (2026-12-06)
+
+- New tool in Simpler: `sed`. It takes addresses (a line, `$`, a
+  /pattern/, a range, `!`) and the commands s (with g, p, I), y, p, d, q,
+  =, a, i and c, with -n, -E, -e and -i. 36 of 37 scripts tried give the
+  same text as GNU sed; `s/x*/-/g` puts one more `-` after a match.
+- New check: s with g, -n with a range, -E groups, y, and -i on a file.
+
 ## 0.0.67 (2026-12-06)
 
 - The timer brick is started again when it breaks. It counts from 0

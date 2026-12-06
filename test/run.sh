@@ -296,6 +296,10 @@ seen "TC b a" && seen "00000000: 610a 620a                                a.b." 
     && seen "PG yes" && seen "PK gone" \
     && ok "tac, xxd and sha256sum agree with Linux's, pgrep finds yes and pkill ends it" \
     || bad "tac, xxd and sha256sum agree with Linux's, pgrep finds yes and pkill ends it"
+type_line "dash -c 'echo S0 one two | sed s/o/0/g; echo SR \$(seq 5 | sed -n 2,3p); echo SE foo bar | sed -E \"s/(f..) (b..)/\\2 \\1/\"; echo SY abc | sed y/abc/xyz/; echo SI hi > /t2; sed -i s/hi/ho/ /t2; cat /t2; rm /t2'"
+seen "S0 0ne tw0" && seen "SR 2 3" && seen "SE bar foo" && seen "SY xyz" && seen "SI ho" \
+    && ok "sed changes text as Linux's does: s with g, -n with a range, -E groups, y, and -i on a file" \
+    || bad "sed changes text as Linux's does: s with g, -n with a range, -E groups, y, and -i on a file"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \
