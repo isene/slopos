@@ -193,22 +193,23 @@ start:                          ; rcx = our handle, rdx = UEFI's system table
         add rax, 4096
         dec ecx
         jnz .us
-        lea rdi, [pt_high]
-        mov eax, code_end - image
-        shr eax, 12
-        lea rdi, [rdi + rax * 8]
-        mov ecx, bricks_end - code_end
-        shr ecx, 12
-.ro:    and byte [rdi], ~2      ; the bricks' memory: read-only until wall opens it
-        add rdi, 8
-        dec ecx
-        jnz .ro
-        mov dword [wall_open], -1
         lea rax, [pml4]
         mov cr3, rax
         mov rax, .high
         jmp rax
 .high:  lea rsp, [stack_top]
+        push rbx                ; UEFI's boot services, still needed
+        xor ebx, ebx            ; the bricks' memory: read-only until wall opens it
+.ro:    mov eax, ebx
+        xor edx, edx
+        call wall_set
+        inc ebx
+        cmp ebx, NBRICKS
+        jb .ro
+        pop rbx
+        mov dword [wall_open], -1
+        mov rax, cr3
+        mov cr3, rax
         mov rax, cr0            ; read-only pages hold for the base and the bricks too,
         bts rax, 16             ; not only for programs (WP)
         mov cr0, rax
@@ -448,7 +449,9 @@ wall:   cmp ebx, [wall_open]
 .pr:    ret
 
 ; wall_set: the pages of brick eax become writable (edx = 2) or read-only (edx = 0).
-; rsi = its first page, ecx = how many. Changes rax rdi.
+; A whole 2 MiB of them goes in one write, to its page directory entry; the CPU obeys
+; the stricter of the two, and their page entries stay writable. That makes the linux
+; brick's 839 pages two writes. rsi = its first page, ecx = how many. Changes rax rdi.
 wall_set:
         mov rsi, [brick_mem + rax * 8]
         mov rcx, [brick_mem + rax * 8 + 8]
@@ -458,15 +461,29 @@ wall_set:
         mov rax, rsi
         lea rdi, [image]
         sub rax, rdi
-        shr rax, 12
-        lea rdi, [pt_high]
-        lea rdi, [rdi + rax * 8]
+        shr rax, 12             ; its first page's number in the image
         push rcx
-.p:     and byte [rdi], ~2
-        or [rdi], dl
-        add rdi, 8
+        push r10
+.p:     test eax, 511
+        jnz .pte
+        cmp ecx, 512
+        jb .pte
+        mov r10d, eax           ; 512 pages on a 2 MiB line: the directory entry
+        shr r10d, 9
+        lea rdi, [pd_high]
+        and byte [rdi + r10 * 8], ~2
+        or [rdi + r10 * 8], dl
+        add eax, 512
+        sub ecx, 512
+        jnz .p
+        jmp .end
+.pte:   lea rdi, [pt_high]
+        and byte [rdi + rax * 8], ~2
+        or [rdi + rax * 8], dl
+        inc eax
         dec ecx
         jnz .p
+.end:   pop r10
         pop rcx
 .r:     ret
 
@@ -1111,11 +1128,21 @@ brick_mem:                      ; where each brick's memory starts, then where t
 %macro BRICK 1-2 0
   %defstr _name %1
   %strcat _file "bricks/", _name, ".asm"
-section .bss
+section .bss align=0x200000     ; aligned as the image is, so alignb below is too
+%ifidn %1, linux
+        alignb 0x200000         ; linux's 839 pages start on a 2 MiB line and end on one,
+%elifdef AFTER_BIG              ; so wall_set moves most of them in two writes
+        alignb 0x200000
+%else
         alignb 4096             ; on pages of its own, which wall opens and closes
+%endif
+  %undef AFTER_BIG
 %1_mem:
 section .text
   %include _file
+%ifidn %1, linux
+  %define AFTER_BIG
+%endif
 %endmacro
 %include "bricks.inc"
 %unmacro BRICK 1-2 0
@@ -1126,7 +1153,12 @@ section .text
 code_end:
 
 section .bss
+%ifdef AFTER_BIG
+        alignb 0x200000         ; linux came last
+%else
         alignb 4096
+%endif
+  %undef AFTER_BIG
 bricks_end:                     ; the bricks' memory ends here, the base's starts
 efi_handle:     resq 1
 efi_table:      resq 1

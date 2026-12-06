@@ -2,19 +2,19 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.93-blue)
+![Version](https://img.shields.io/badge/version-0.0.94-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
-![Binary](https://img.shields.io/badge/binary-20KB-orange)
+![Binary](https://img.shields.io/badge/binary-24KB-orange)
 ![Design](https://img.shields.io/badge/design-Lego-ff6600)
 ![Stay Amazing](https://img.shields.io/badge/Stay-Amazing-important)
 
 SlopOS is a tiny operating system in x86-64 assembly, built like Lego: a
 base, and bricks that snap onto it. It boots on a UEFI PC, draws text on
 the screen, reads the keyboard and the serial port, and runs a small shell.
-The whole thing is one 20 KB file. Add the linux brick and it runs CHasm
+The whole thing is one 24 KB file. Add the linux brick and it runs CHasm
 programs from the same files Linux runs, unchanged: bare, the CHasm shell,
 the whole CHasm desktop, with frame (the display server), tile (the
 window manager) and glass (the terminal), and Fe2O3 programs written in
@@ -34,7 +34,7 @@ file header itself.
 
 ## The design
 
-The whole design fits in six lines:
+The whole design fits in eight lines:
 
 1. **One file boots.** `slopos.efi` is a UEFI program. UEFI hands over the
    screen and a map of the memory, then SlopOS takes the machine.

@@ -47,6 +47,8 @@ is the same map to click through, with the plan to split the linux brick.
 6. Walls the bricks off from each other (`wall`): each brick's memory starts on a page of
    its own, and only the brick running may write its pages; the others are read-only.
    A write into another brick's memory is a page fault in the brick that made it.
+   The linux brick's memory sits on 2 MiB lines, so wall closes most of it with two
+   writes to the page directory instead of 839 page entries.
 7. Makes the code read-only after boot, with the data that never changes; only the
    linux brick's data part (its list of built-in files) stays writable.
 
@@ -76,7 +78,7 @@ table). The base hands it only the types it hears.
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 16,456 lines of assembly. The linux brick is
+The base and the bricks come to 16,488 lines of assembly. The linux brick is
 66% of them.
 
 ### A key press, step by step
@@ -255,7 +257,7 @@ Files come from three places, searched in this order:
 
 | Make | NASM flag | Bricks | Size |
 |------|-----------|--------|-----:|
-| `make` | none | serial, screen, keyboard, usb, shell | 20 KB |
+| `make` | none | serial, screen, keyboard, usb, shell | 24 KB |
 | `make test` | `-dTEST` | the same, plus timer (for the watchdog), crash and spin | |
 | `make bare` | `-dBARE` | serial, screen, keyboard, usb, timer, quiet, disk, sound, linux, net; bare, the Fe2O3 programs and the Simpler tools | 17 MB |
 | `make desk` | `-dDESK` | the same, plus the desktop's programs, settings and font | 32 MB |

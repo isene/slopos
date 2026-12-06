@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.94 (2026-12-06)
+
+- The walls cost almost nothing again. The linux brick's 839 pages now
+  start and end on 2 MiB lines, so wall opens and closes them with two
+  writes to the page directory, where it wrote 839 page entries before.
+  Printing 20,000 lines took 2.76 s on 0.0.91, 2.64 s on 0.0.87 (no
+  walls) and 2.66 s now.
+
 ## 0.0.93 (2026-12-06)
 
 - Fix: 0.0.92 broke every Simpler tool in a glass window. fstat on a
