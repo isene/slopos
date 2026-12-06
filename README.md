@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.91-blue)
+![Version](https://img.shields.io/badge/version-0.0.92-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -204,13 +204,13 @@ The everyday tools are there too: `ls`, `cat`, `echo`, `head`, `tail`,
 `dmesg`, `free`, `uptime`, `date`, `sleep`, `diff`, `cmp`, `du`, `nl`, `rev`,
 `tac`, `xxd`, `sha256sum`, `md5sum`, `pgrep`, `pkill`, `sed`, `awk`, `tar`, `base64`, `paste`, `fold`, `comm`,
 `expand`, `cal`, `nproc`, `whoami`, `id`,
-`printenv`, `factor`, `strings`, `chmod`, `split`, `lspci`,
+`printenv`, `factor`, `strings`, `chmod`, `split`, `lspci`, `expr`, `od`, `cksum`,
 `sha1sum`, `true` and `false`. They are written in
 [Simpler](https://github.com/isene/simpler) (`userland/`) and use the
 glibc that `\files` brings along; `make userland` builds them again.
 `mkdir`, `kill`, `env`, `uname` (and `hostname`), `xargs`, `yes`, `dd`, `timeout`, `mktemp`, `realpath`
 (and `readlink`), `nohup` (and `nice`), `stat`,
-`truncate`, `shuf`,
+`truncate`, `shuf`, `stty`, `tty`,
 `clear`, `df`, `sync`, `reboot` and `poweroff` are small asm programs, since
 Simpler has no call for their jobs. `ps` reads `/proc/ps`, a line per
 program with the memory and the CPU time it uses; `top` reads it twice,

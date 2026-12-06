@@ -385,6 +385,10 @@ type_line "dash -c 'cd /tmp; seq 1 5 > sp; split -l 2 sp sq; echo SP\$(cat sqab 
 seen "SP3 4 5" && seen "TS3072 STdirectory" && seen "SH1 2 3 4 5" && seen "WC7" \
     && ok "split cuts a file in pieces, truncate sets a size, stat reads it, shuf mixes numbers, wc -l counts lines" \
     || bad "split cuts a file in pieces, truncate sets a size, stat reads it, shuf mixes numbers, wc -l counts lines"
+type_line "dash -c 'echo EX\$(expr 6 + 7) \$(expr abc : a.); echo OD\$(printf AB | od -An -tx1); echo CK\$(echo hello | cksum); echo TY\$(tty) \$(echo | tty); o=\$(stty -g); stty -echo; [ \"\$o\" != \"\$(stty -g)\" ] && echo ST\"\"Y1; stty \"\$o\"; [ \"\$o\" = \"\$(stty -g)\" ] && echo ST\"\"Y2'"
+seen "EX13 2" && seen "OD 41 42" && seen "CK3015617425 6" && seen "TY/dev/tty not a tty" && seen "STY1" && seen "STY2" \
+    && ok "expr works out sums, od shows bytes, cksum sums a file, tty names the terminal, stty saves and restores it" \
+    || bad "expr works out sums, od shows bytes, cksum sums a file, tty names the terminal, stty saves and restores it"
 type_line "dash -c 'alarm; echo AL\$?'"
 seen "ALARM OK" && seen "AL142" \
     && ok "alarm and setitimer send SIGALRM: a handler runs and cuts sleeps short, and with none the program ends" \

@@ -1,0 +1,267 @@
+// od: the bytes of each file named, or of what comes in, as numbers. -t gives the type:
+// x hex, o octal, d signed, u unsigned (each with a size, 1 2 4 or 8 bytes), c characters,
+// a named characters. -b -c -d -o -s -x are short for o1 c u2 o2 d2 x2. -A d o x n sets
+// how the place is written (n: not at all), -j skips bytes, -N reads only so many, -w sets
+// bytes a line (16), -v writes lines that repeat (else one * stands for them).
+reads "/dev/stdin", args
+uses "opts"
+example "ab\n", "0000000   a   b  \\n\n0000003", "-c"
+example "AB", " 41 42", "-An", "-tx1"
+example "AB", "0000000 041101\n0000002"
+
+// digits writes n in base b, at least w digits, zeros in front
+digits(n : Int, b : Int, w : Int) : Str {
+  out = ""
+  v = n
+  while v > 0 {
+    out = "0123456789abcdef".at(v % b) + out
+    v = v / b
+  }
+  while out.length < w {
+    out = "0" + out
+  }
+  out
+}
+
+example digits(255, 16, 2) == "ff"
+example digits(8, 8, 3) == "010"
+
+// one byte as -t c or -t a writes it, 3 wide
+char(b : Int, named : Bool) : Str {
+  if named {
+    c = b % 128
+    if c <= 32 {
+      names = "nul soh stx etx eot enq ack bel bs ht nl vt ff cr so si dle dc1 dc2 dc3 dc4 nak syn etb can em sub esc fs gs rs us sp"
+      return names.split(" ").at(c).padLeft(3)
+    }
+    if c == 127 {
+      return "del"
+    }
+    return "  " + charOf(c)
+  }
+  if b == 0 {
+    return " \\0"
+  }
+  esc = [7, 8, 12, 10, 13, 9, 11]
+  name = ["\\a", "\\b", "\\f", "\\n", "\\r", "\\t", "\\v"]
+  for i in 0..esc.length {
+    if b == esc.at(i) {
+      return " " + name.at(i)
+    }
+  }
+  if b >= 32 && b < 127 {
+    return "  " + charOf(b)
+  }
+  digits(b, 8, 3)
+}
+
+// charOf is the character with code c (32 to 126)
+charOf(c : Int) : Str {
+  " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~".at(c - 32)
+}
+
+example char(97, false) == "  a"
+example char(10, false) == " \\n"
+example char(200, false) == "310"
+example char(10, true) == " nl"
+
+// field writes the size bytes from at in type t (x o d u), little end first
+field(bs : List[Int], at : Int, size : Int, t : Str) : Str {
+  v = 0
+  k = size - 1
+  while k >= 0 {
+    b = 0
+    if at + k < bs.length {
+      b = bs.at(at + k)
+    }
+    v = v * 256 + b
+    k = k - 1
+  }
+  w = [0, 3, 5, 0, 10, 0, 0, 0, 20]
+  if t == "x" {
+    return " " + digits(v, 16, size * 2)
+  }
+  if t == "o" {
+    ow = [0, 3, 6, 0, 11, 0, 0, 0, 22]
+    return " " + digits(v, 8, ow.at(size))
+  }
+  if t == "d" {
+    top = 1
+    for i in 0..size {
+      top = top * 256
+    }
+    if size < 8 && v >= top / 2 {
+      v = v - top
+    }
+    dw = [0, 4, 6, 0, 11, 0, 0, 0, 20]
+    return " " + v.toStr.padLeft(dw.at(size))
+  }
+  " " + v.toStr.padLeft(w.at(size))
+}
+
+example field([1, 2], 0, 2, "x") == " 0201"
+example field([255], 0, 1, "d") == "   -1"
+example field([255, 255], 0, 2, "u") == " 65535"
+
+// line writes the bytes of one line in one type
+line(bs : List[Int], from : Int, upto : Int, t : Str) : Str {
+  form = t.slice(0, 1)
+  size = 1
+  if t.length > 1 {
+    size = t.slice(1).toInt
+  }
+  out = ""
+  i = from
+  while i < upto {
+    if form == "c" || form == "a" {
+      out = out + " " + char(bs.at(i), form == "a")
+      i = i + 1
+    } else {
+      out = out + field(bs, i, size, form)
+      i = i + size
+    }
+  }
+  out
+}
+
+place(n : Int, radix : Str) : Str {
+  if radix == "d" {
+    return digits(n, 10, 7)
+  }
+  if radix == "x" {
+    return digits(n, 16, 6)
+  }
+  digits(n, 8, 7)
+}
+
+// sized turns a -t word (x, x2, dS, c ...) into one with its size in bytes
+sized(t : Str) : Str {
+  if t == "x" || t == "o" || t == "d" || t == "u" {
+    return t + "4"
+  }
+  if t == "xC" || t == "oC" || t == "dC" || t == "uC" {
+    return t.slice(0, 1) + "1"
+  }
+  if t == "xS" || t == "oS" || t == "dS" || t == "uS" {
+    return t.slice(0, 1) + "2"
+  }
+  if t == "xI" || t == "oI" || t == "dI" || t == "uI" {
+    return t.slice(0, 1) + "4"
+  }
+  if t == "xL" || t == "oL" || t == "dL" || t == "uL" {
+    return t.slice(0, 1) + "8"
+  }
+  t
+}
+
+example sized("x") == "x4"
+example sized("dS") == "d2"
+example sized("x1") == "x1"
+
+good(t : Str) : Bool {
+  if t == "c" || t == "a" {
+    return true
+  }
+  t.length == 2 && "xodu".contains(t.slice(0, 1)) && "1248".contains(t.slice(1))
+}
+
+main(sys) {
+  o = opts.parse(sys.args, "b c d o s x v i l", "A|address-radix t|format j|skip-bytes N|read-bytes w|width")
+  if o.bad != "" {
+    fail("usage: od [-A d|o|x|n] [-t type] [-j skip] [-N count] [-w width] [-v] [file ...]")
+  }
+  types : List[Str] = []
+  for t in opts.get(o, "t", "").split(" ") {
+    if t != "" {
+      types.push(sized(t))
+    }
+  }
+  shorts = [["b", "o1"], ["c", "c"], ["d", "u2"], ["o", "o2"], ["s", "d2"], ["x", "x2"], ["i", "d4"], ["l", "d8"]]
+  for s in shorts {
+    if opts.has(o, s.at(0)) {
+      types.push(s.at(1))
+    }
+  }
+  if types.length == 0 {
+    types.push("o2")
+  }
+  for t in types {
+    if !good(t) {
+      fail("od: no such type: " + t)
+    }
+  }
+  radix = opts.get(o, "A", "o")
+  if !"doxn".contains(radix) || radix.length != 1 {
+    fail("od: -A takes d, o, x or n")
+  }
+  width = opts.get(o, "w", "16")
+  skip = opts.get(o, "j", "0")
+  count = opts.get(o, "N", "-1")
+  if !width.isInt || !skip.isInt || !count.isInt || width.toInt < 1 {
+    fail("od: -w, -j and -N take numbers")
+  }
+  bs : List[Int] = []
+  files = o.rest
+  if files.length == 0 {
+    files = ["-"]
+  }
+  for f in files {
+    name = f
+    if f == "-" {
+      name = "/dev/stdin"
+    }
+    if !sys.files.exists(name) {
+      fail("od: no such file: " + f)
+    }
+    b = sys.files.readBytes(name)
+    for i in 0..b.length {
+      bs.push(b.at(i))
+    }
+  }
+  from = skip.toInt
+  if from > bs.length {
+    from = bs.length
+  }
+  upto = bs.length
+  if count.toInt >= 0 && from + count.toInt < upto {
+    upto = from + count.toInt
+  }
+  w = width.toInt
+  last = ""
+  starred = false
+  at = from
+  while at < upto {
+    end = at + w
+    if end > upto {
+      end = upto
+    }
+    rows : List[Str] = []
+    for t in types {
+      rows.push(line(bs, at, end, t))
+    }
+    key = rows.join("\n")
+    if !opts.has(o, "v") && key == last && end - at == w {
+      if !starred {
+        sys.screen.print("*")
+        starred = true
+      }
+    } else {
+      starred = false
+      for k in 0..rows.length {
+        pre = ""
+        if radix != "n" {
+          pre = place(at, radix)
+          if k > 0 {
+            pre = "".padLeft(pre.length)
+          }
+        }
+        sys.screen.print(pre + rows.at(k))
+      }
+    }
+    last = key
+    at = end
+  }
+  if radix != "n" {
+    sys.screen.print(place(upto, radix))
+  }
+}

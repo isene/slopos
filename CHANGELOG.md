@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.92 (2026-12-06)
+
+- New tools: `expr` (sums, compares and `:` matches), `od` (bytes in
+  octal, hex or as characters), `cksum` (the POSIX checksum), `tty`
+  (the terminal's name) and `stty` (shows and sets the terminal's
+  modes: -a, -g and back, raw, sane, -echo, rows and columns).
+- `fstat` on a terminal gives its device number, so `tty` can name it:
+  /dev/tty for the console, /dev/pts/N for a window's terminal.
+
 ## 0.0.91 (2026-12-06)
 
 - The quiet brick turns on RC6 for the Intel graphics of Meteor Lake

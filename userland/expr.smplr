@@ -1,0 +1,273 @@
+// expr: works out the expression its arguments make and prints the answer, as old shell
+// scripts use it. Numbers: + - * / %. Comparisons: = != < <= > >= (as numbers when both
+// are, else as text). a | b gives a unless it is 0 or "", a & b gives a when both are not.
+// s : re matches re (a basic pattern) at the start of s and gives how many characters
+// matched, or the part in \( \). Also match, substr, index, length, + (take the next as
+// text) and ( ). Exit status 1 when the answer is 0 or "", 2 when the expression is wrong.
+reads args
+example "", "3", "1", "+", "2"
+example "", "b", "abc", ":", "a\\(.\\)"
+example "", "5", "length", "hello"
+example "", "1", "7", "%", "3"
+example "", "1", "2", "*", "3", "=", "6"
+
+// the arguments and how far the reading has come
+P = type { words : List[Str], at : Int, bad : Str }
+
+peek(p : P) : Str {
+  if p.at < p.words.length {
+    return p.words.at(p.at)
+  }
+  ""
+}
+
+take(p : P) : Str {
+  w = peek(p)
+  if p.at >= p.words.length && p.bad == "" {
+    p.bad = "expr: the expression ends too soon"
+  }
+  p.at = p.at + 1
+  w
+}
+
+isnum(s : Str) : Bool {
+  t = s
+  if t.startsWith("-") || t.startsWith("+") {
+    t = t.slice(1)
+  }
+  t.length > 0 && t.isInt
+}
+
+example isnum("-12") == true
+example isnum("1a") == false
+
+truth(s : Str) : Bool {
+  s != "" && !(isnum(s) && s.toInt == 0)
+}
+
+// re turns a basic pattern (\( \) groups, other brackets plain) into the kind reFind takes
+re(b : Str) : Str {
+  out = ""
+  i = 0
+  while i < b.length {
+    c = b.at(i)
+    if c == "\\" && i + 1 < b.length {
+      n = b.at(i + 1)
+      if "(){}+?|".contains(n) {
+        out = out + n
+      } else {
+        out = out + c + n
+      }
+      i = i + 2
+      continue
+    }
+    if "(){}+?|".contains(c) {
+      out = out + "\\" + c
+    } else {
+      out = out + c
+    }
+    i = i + 1
+  }
+  out
+}
+
+example re("a\\(.*\\)+") == "a(.*)\\+"
+
+colon(s : Str, b : Str) : Str {
+  m = s.reFind("^(?:" + re(b) + ")")
+  groups = b.contains("\\(")
+  if m.length == 0 {
+    if groups {
+      return ""
+    }
+    return "0"
+  }
+  if groups {
+    if m.length > 1 {
+      return m.at(1)
+    }
+    return ""
+  }
+  m.at(0).length.toStr
+}
+
+example colon("abc", "a.") == "2"
+example colon("abc", "x") == "0"
+example colon("key=val", "\\([a-z]*\\)=") == "key"
+
+primary(p : P) : Str {
+  w = take(p)
+  if w == "(" {
+    v = alt(p)
+    if take(p) != ")" && p.bad == "" {
+      p.bad = "expr: a ( has no )"
+    }
+    return v
+  }
+  if w == "+" {
+    return take(p)
+  }
+  if w == "length" {
+    return take(p).length.toStr
+  }
+  if w == "match" {
+    s = take(p)
+    return colon(s, take(p))
+  }
+  if w == "index" {
+    s = take(p)
+    set = take(p)
+    for i in 0..s.length {
+      if set.contains(s.at(i)) {
+        return (i + 1).toStr
+      }
+    }
+    return "0"
+  }
+  if w == "substr" {
+    s = take(p)
+    a = take(p)
+    n = take(p)
+    if !isnum(a) || !isnum(n) {
+      p.bad = "expr: substr needs numbers"
+      return ""
+    }
+    from = a.toInt
+    count = n.toInt
+    if from < 1 || count < 1 || from > s.length {
+      return ""
+    }
+    upto = from - 1 + count
+    if upto > s.length {
+      upto = s.length
+    }
+    return s.slice(from - 1, upto)
+  }
+  w
+}
+
+matching(p : P) : Str {
+  v = primary(p)
+  while peek(p) == ":" {
+    take(p)
+    v = colon(v, primary(p))
+  }
+  v
+}
+
+num(p : P, s : Str) : Int {
+  if !isnum(s) {
+    if p.bad == "" {
+      p.bad = "expr: not a number: " + s
+    }
+    return 0
+  }
+  s.toInt
+}
+
+mul(p : P) : Str {
+  v = matching(p)
+  while peek(p) == "*" || peek(p) == "/" || peek(p) == "%" {
+    op = take(p)
+    a = num(p, v)
+    b = num(p, matching(p))
+    if op != "*" && b == 0 {
+      if p.bad == "" {
+        p.bad = "expr: division by zero"
+      }
+      return "0"
+    }
+    if op == "*" {
+      v = (a * b).toStr
+    } else if op == "/" {
+      v = (a / b).toStr
+    } else {
+      v = (a % b).toStr
+    }
+  }
+  v
+}
+
+add(p : P) : Str {
+  v = mul(p)
+  while peek(p) == "+" || peek(p) == "-" {
+    op = take(p)
+    a = num(p, v)
+    b = num(p, mul(p))
+    if op == "+" {
+      v = (a + b).toStr
+    } else {
+      v = (a - b).toStr
+    }
+  }
+  v
+}
+
+cmp(p : P) : Str {
+  v = add(p)
+  while (peek(p) == "=" || peek(p) == "==" || peek(p) == "!=" || peek(p) == "<" || peek(p) == "<=" || peek(p) == ">" || peek(p) == ">=") {
+    op = take(p)
+    w = add(p)
+    d = 0
+    if isnum(v) && isnum(w) {
+      d = v.toInt - w.toInt
+    } else if v < w {
+      d = -1
+    } else if v > w {
+      d = 1
+    }
+    yes = (op == "=" || op == "==") && d == 0
+    yes = yes || (op == "!=" && d != 0) || (op == "<" && d < 0) || (op == "<=" && d <= 0)
+    yes = yes || (op == ">" && d > 0) || (op == ">=" && d >= 0)
+    if yes {
+      v = "1"
+    } else {
+      v = "0"
+    }
+  }
+  v
+}
+
+both(p : P) : Str {
+  v = cmp(p)
+  while peek(p) == "&" {
+    take(p)
+    w = cmp(p)
+    if !truth(v) || !truth(w) {
+      v = "0"
+    }
+  }
+  v
+}
+
+alt(p : P) : Str {
+  v = both(p)
+  while peek(p) == "|" {
+    take(p)
+    w = both(p)
+    if !truth(v) {
+      v = w
+    }
+  }
+  v
+}
+
+main(sys) {
+  if sys.args.length == 0 {
+    sys.screen.error("usage: expr expression")
+    exit(2)
+  }
+  p = P(words = sys.args, at = 0, bad = "")
+  v = alt(p)
+  if p.bad == "" && p.at < p.words.length {
+    p.bad = "expr: what is " + p.words.at(p.at) + " doing here?"
+  }
+  if p.bad != "" {
+    sys.screen.error(p.bad)
+    exit(2)
+  }
+  sys.screen.print(v)
+  if !truth(v) {
+    exit(1)
+  }
+}

@@ -4779,6 +4779,19 @@ lx_fstat:                       ; fstat(fd, buf)
         cmp ecx, FT_LSN
         je lx_fill
         mov eax, 0x21B6         ; the rest: devices
+        cmp ecx, FT_TTY
+        je .tty
+        cmp ecx, FT_PTS
+        jne lx_fill
+        mov ecx, [rax + F_A]
+        or ecx, 0x8800          ; /dev/pts/N: device 136, N
+        jmp .rdev
+.tty:   mov ecx, 0x500          ; /dev/tty: device 5, 0
+.rdev:  push rcx
+        mov eax, 0x21B6
+        call lx_fill
+        pop qword [rsi + 40]    ; st_rdev: which terminal, for tty
+        ret
 lx_fill:                        ; rdx = the entry (0: eax = the mode), rsi = struct stat
         mov rdi, rsi
         mov ecx, 144 / 8
@@ -10621,6 +10634,8 @@ lx_uname_f:
         LXF EXE, "/bin/stat", "build/stat"
         LXF EXE, "/bin/truncate", "build/truncate"
         LXF EXE, "/bin/shuf", "build/shuf"
+        LXF EXE, "/bin/stty", "build/stty"
+        LXF EXE, "/bin/tty", "build/tty"
         LXF EXE, "/bin/cmp", "programs/cmp"
         LXF EXE, "/bin/diff", "programs/diff"
         LXF EXE, "/bin/du", "programs/du"
@@ -10651,6 +10666,9 @@ lx_uname_f:
         LXF EXE, "/bin/whoami", "programs/whoami"
         LXF EXE, "/bin/lspci", "programs/lspci"
         LXF EXE, "/bin/split", "programs/split"
+        LXF EXE, "/bin/expr", "programs/expr"
+        LXF EXE, "/bin/od", "programs/od"
+        LXF EXE, "/bin/cksum", "programs/cksum"
 %ifdef BARE
         LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)
         LXF EXE, "/bin/share", "build/share"    ; a test of fd passing, memfd, eventfd, unlink
