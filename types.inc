@@ -22,3 +22,8 @@ DK_VIRTIO  equ 1 ; the disks: QEMU's virtio disks (the disk brick), its boot dis
 DK_VIRTIOS equ 2 ; two at most,
 DK_STICK   equ 3 ; and the USB stick (the usb brick)
 DK_DRIVES  equ 3
+SOUND   equ 15  ; play: n = bytes of 16-bit stereo samples at 48 kHz, a = where (physical),
+                ; lent until ROOM gives it back
+ROOM    equ 16  ; a sound card played n of the buffers SOUND lent, in the order lent. At
+                ; START it says it is there, with n = the buffers it takes at once
+SD_BUFS equ 32  ; the buffers a sound card takes at once (AC97 lists 32)

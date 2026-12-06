@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.31-blue)
+![Version](https://img.shields.io/badge/version-0.0.32-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -42,8 +42,8 @@ The whole design fits in six lines:
    its bricks, and no memory allocator: every buffer has a fixed size.
    Only the linux brick hands out memory, to the programs it runs.
 3. **One message shape.** 32 bytes: a type, a number `n`, and three data
-   words. Text rides inside the message, 24 bytes at a time. A disk
-   request lends its memory by address instead, until the disk answers.
+   words. Text rides inside the message, 24 bytes at a time. A disk or
+   sound request lends its memory by address instead, until the answer.
 4. **One rule.** Every brick hears every message. It acts on the types it
    knows and ignores the rest. No brick knows another brick exists.
 5. **One loop.** Take the oldest message and hand it to each brick in
@@ -69,6 +69,7 @@ as a map to click through, with the plan to split the linux brick.
 | usb      | Drives the USB chip (xHCI): turns what USB keyboards and mice report into the same `SCAN`, `KEY` and `MOUSE`; answers `DISK` for one USB stick, writing in the background; finds them behind USB 2 hubs too, and when they are plugged in later |
 | timer    | Ticks 100 times a second and sends `TICK` (comes with the linux brick) |
 | disk     | Drives QEMU's virtio disks: says each one is there with `DRIVE`, reads or writes on `DISK`, answers `DONE` (comes with the linux brick) |
+| sound    | Drives QEMU's AC97 card: plays the samples `SOUND` lends it, and gives them back with `ROOM` once played (comes with the linux brick) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
 | linux    | Runs Linux programs, answering their system calls: bare (`make bare`) or the CHasm desktop (`make desk`) |
 
@@ -91,6 +92,8 @@ as a map to click through, with the plan to split the linux brick.
 | `DISK`  | Read or write a disk: `n` is the disk times 2, plus 1 to write; the data words the first sector, the memory (lent until `DONE`) and the bytes |
 | `DONE`  | A disk did what `DISK` asked: `n` is 0 if it went well, the first data word which disk |
 | `DRIVE` | A disk is there: `n` is which, the first data word its sectors |
+| `SOUND` | Play samples (16-bit stereo, 48 kHz): `n` is the bytes, the first data word where they are (lent until `ROOM`) |
+| `ROOM`  | The sound card played `n` of the lent buffers; at start, it is there and takes `n` at once |
 
 New types go in `types.inc`.
 

@@ -2,7 +2,7 @@
 
 A map of SlopOS: its parts, how a key press travels through them, how it
 compares with Linux and BSD, and where each file lives. It is kept up to
-date with each release (this is 0.0.31). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
+date with each release (this is 0.0.32). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
 is the same map to click through, with the plan to split the linux brick.
 
 ## The picture
@@ -17,9 +17,9 @@ is the same map to click through, with the plan to split the linux brick.
         │ each message goes to every brick, in the order bricks.inc lists them
         ▼
   serial   screen   keyboard   usb ─┬─ shell          (make)
-                                    └─ timer, disk, linux  (make bare, make desk)
-                                                      │ answers system calls
-                                                      ▼
+                                    └─ timer, disk, sound, linux  (make bare, make desk)
+                                                             │ answers system calls
+                                                             ▼
                          Linux programs, unchanged: bare, show, scribe, frame,
                          tile, glass, dash, zenity, WebKit, gaze ...
 ```
@@ -53,12 +53,13 @@ the table).
 | usb | 1,712 | the xHCI USB chip: keyboards, mice, hubs, one stick |
 | timer | 26 | the PIT chip: a `TICK` 100 times a second |
 | disk | 199 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
+| sound | 141 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 261 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 9,015 | Linux programs, and the drivers they need (below) |
+| linux | 8,915 | Linux programs, and the drivers they need (below) |
 | crash | 8 | breaks on purpose, so `make test` can watch the base unplug it |
 
-The base and the bricks come to 12,769 lines of assembly. The linux brick is
-71% of them.
+The base and the bricks come to 12,810 lines of assembly. The linux brick is
+70% of them.
 
 ### A key press, step by step
 
@@ -92,25 +93,25 @@ loop, and a busy program cannot keep the keyboard brick from hearing keys.
 
 | Part | What it does | Starts at line |
 |------|--------------|---------------:|
-| Start | finds memory, sets up the system call entry, starts the first program | 401 |
-| Running programs | `RESUME`, switching between programs, the 10 ms turn | 696 |
-| System calls | the table: 130 Linux calls, by Linux's own numbers | 920 |
-| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1102 |
-| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1525 |
-| Time | the clocks, `nanosleep` | 2647 |
-| Open files | the table of open files each program has | 2734 |
-| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 2991 |
-| Reading and writing | `read` and `write` for each kind of file | 3688 |
-| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4029 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 4652 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 5042 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 5379 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 5856 |
-| Sound | an AC97 card behind `/dev/dsp` | 6150 |
-| The network | QEMU's virtio card, IPv4, TCP and UDP | 6360 |
-| Waiting on many files | `poll` and `epoll` | 7812 |
-| Device settings | `ioctl` for terminals, the screen and input | 8133 |
-| `/dev/dri/card0` | one screen, one mode, pictures copied to the real screen | 8370 |
+| Start | finds memory, sets up the system call entry, starts the first program | 393 |
+| Running programs | `RESUME`, switching between programs, the 10 ms turn | 687 |
+| System calls | the table: 130 Linux calls, by Linux's own numbers | 911 |
+| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1093 |
+| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1516 |
+| Time | the clocks, `nanosleep` | 2638 |
+| Open files | the table of open files each program has | 2725 |
+| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 2982 |
+| Reading and writing | `read` and `write` for each kind of file | 3679 |
+| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4020 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 4643 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 5033 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 5370 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 5847 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 6141 |
+| The network | QEMU's virtio card, IPv4, TCP and UDP | 6262 |
+| Waiting on many files | `poll` and `epoll` | 7714 |
+| Device settings | `ioctl` for terminals, the screen and input | 8035 |
+| `/dev/dri/card0` | one screen, one mode, pictures copied to the real screen | 8272 |
 
 ## Memory
 
@@ -130,10 +131,11 @@ touches a part of its room.
 The README says no brick knows another exists, and that bricks never share
 memory. Four places bend that:
 
-- **Drivers inside the linux brick.** The network card, sound card and
-  screen device live in the linux brick, since only Linux programs use them.
-- **Lent memory.** A `DISK` message carries the address of 2 MiB to read
-  into or write from; the disk brick or the usb brick uses it until `DONE`.
+- **Drivers inside the linux brick.** The network card and the screen
+  device live in the linux brick, since only Linux programs use them.
+- **Lent memory.** `DISK` and `SOUND` messages carry an address: 2 MiB to
+  read or write, or 4 KiB of samples. The brick that gets it uses it until
+  `DONE` or `ROOM`.
 - **The base's insides.** The linux brick hooks the timer (`tick_hook`) and
   page faults (`pf_hook`), and edits the base's page tables.
 - **No walls around programs.** Programs run in the CPU's most trusted mode,

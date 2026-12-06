@@ -12,6 +12,7 @@ BRICK usb               ; USB keyboards and mice, through an xHCI controller
 %ifdef LINUX
 BRICK timer
 BRICK disk              ; QEMU's virtio disk, for the files programs make
+BRICK sound             ; an AC97 card, for /dev/dsp
 BRICK linux             ; make bare / make desk: runs Linux programs in place of shell
 %else
 BRICK shell

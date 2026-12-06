@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.32 (2026-12-06)
+
+- The sound brick: the AC97 card left the linux brick for a brick of its
+  own (`bricks/sound.asm`). A full buffer of samples written to
+  `/dev/dsp` is lent to it with `SOUND`; it sends `ROOM` as the card
+  plays them, and says it is there with `ROOM` at start.
+- The linux brick no longer asks the card at every tick while a program
+  waits to write; `ROOM` wakes the program.
+
 ## 0.0.31 (2026-12-06)
 
 - The disk brick: QEMU's virtio disk left the linux brick for a brick of
