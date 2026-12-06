@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.77 (2026-12-06)
+
+- New tools in Simpler: `cal` (this month, a month, or a year; -m starts
+  weeks on Monday), `nproc` (the CPUs in /proc/stat) and `expand` (tabs
+  to spaces, -t N).
+- New check: cal lays out February 2024, nproc says 1, and expand turns
+  a tab into spaces.
+
 ## 0.0.76 (2026-12-06)
 
 - New tool in Simpler: `md5sum`, with -c, and - or no name for what

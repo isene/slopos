@@ -1,0 +1,139 @@
+// cal: this month as a calendar, as Linux's cal. cal 2026 shows the twelve months of a year,
+// cal 2 2026 one month. -m starts each week on Monday.
+uses "opts"
+
+names() : List[Str] {
+  ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+   "October", "November", "December"]
+}
+
+leap(y : Int) : Bool {
+  (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+days_in(m : Int, y : Int) : Int {
+  if m == 2 && leap(y) {
+    return 29
+  }
+  [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31].at(m - 1)
+}
+
+// The day of the week of a date: 0 Sunday to 6 Saturday.
+weekday(y : Int, m : Int, d : Int) : Int {
+  t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
+  if m < 3 {
+    y = y - 1
+  }
+  (y + y / 4 - y / 100 + y / 400 + t.at(m - 1) + d) % 7
+}
+
+example weekday(2026, 12, 6) == 0
+example weekday(2024, 2, 1) == 4
+
+// text without the spaces at its end.
+rtrim(text : Str) : Str {
+  k = text.length
+  while k > 0 && text.at(k - 1) == " " {
+    k = k - 1
+  }
+  text.slice(0, k)
+}
+
+example rtrim("ab  ") == "ab"
+
+// text in the middle of width letters, spaces on its left only.
+centre(text : Str, width : Int) : Str {
+  pad = (width - text.length) / 2
+  out = text
+  for i in 0..pad {
+    out = " " + out
+  }
+  out
+}
+
+// The lines of a month: its name (with the year when given), the days' heads, the weeks.
+month(m : Int, y : Int, title : Str, monday : Bool) : List[Str] {
+  lines : List[Str] = [centre(title, 20)]
+  if monday {
+    lines.push("Mo Tu We Th Fr Sa Su")
+  } else {
+    lines.push("Su Mo Tu We Th Fr Sa")
+  }
+  first = weekday(y, m, 1)
+  if monday {
+    first = (first + 6) % 7
+  }
+  row = ""
+  for i in 0..first {
+    row = row + "   "
+  }
+  col = first
+  for d in 1..(days_in(m, y) + 1) {
+    if d < 10 {
+      row = row + " "
+    }
+    row = row + d.toStr
+    col = col + 1
+    if col == 7 {
+      lines.push(row)
+      row = ""
+      col = 0
+    } else {
+      row = row + " "
+    }
+  }
+  if row != "" {
+    lines.push(rtrim(row))
+  }
+  while lines.length < 8 {
+    lines.push("")
+  }
+  lines
+}
+
+example month(2, 2024, "February 2024", false).at(2) == "             1  2  3"
+
+main(sys) {
+  o = opts.parse(sys.args, "m|monday", "")
+  monday = opts.has(o, "m")
+  now = sys.clock.dateAs(sys.clock.now, "%Y %m").split(" ")
+  y = now.at(0).toInt
+  m = now.at(1).toInt
+  bad = o.bad != "" || o.rest.length > 2
+  for a in o.rest {
+    if !a.isInt {
+      bad = true
+    }
+  }
+  if bad {
+    fail("usage: cal [-m] [[month] year]")
+  }
+  if o.rest.length == 2 {
+    m = o.rest.at(0).toInt
+    y = o.rest.at(1).toInt
+  }
+  if m < 1 || m > 12 || y < 1 || y > 9999 {
+    fail("cal: month 1 to 12, year 1 to 9999")
+  }
+  if o.rest.length != 1 {
+    for line in month(m, y, names().at(m - 1) + " " + y.toStr, monday) {
+      sys.screen.print(rtrim(line))
+    }
+    return
+  }
+  y = o.rest.at(0).toInt
+  if y < 1 || y > 9999 {
+    fail("cal: month 1 to 12, year 1 to 9999")
+  }
+  sys.screen.print(centre(y.toStr, 64))
+  sys.screen.print("")
+  for q in 0..4 {
+    a = month(q * 3 + 1, y, names().at(q * 3), monday)
+    b = month(q * 3 + 2, y, names().at(q * 3 + 1), monday)
+    c = month(q * 3 + 3, y, names().at(q * 3 + 2), monday)
+    for i in 0..8 {
+      line = a.at(i).padRight(22) + b.at(i).padRight(22) + c.at(i)
+      sys.screen.print(rtrim(line))
+    }
+  }
+}

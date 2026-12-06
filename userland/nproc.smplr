@@ -1,0 +1,22 @@
+// nproc: how many CPUs there are: the cpu0, cpu1 ... lines of /proc/stat.
+reads "/proc/stat"
+
+count(stat : Str) : Int {
+  n = 0
+  for line in stat.split("\n") {
+    if line.startsWith("cpu") && line.length > 3 && line.at(3) >= "0" && line.at(3) <= "9" {
+      n = n + 1
+    }
+  }
+  if n == 0 {
+    return 1
+  }
+  n
+}
+
+example count("cpu  1 2\ncpu0 1 2\n") == 1
+example count("cpu 1\ncpu0 1\ncpu1 1\n") == 2
+
+main(sys) {
+  sys.screen.print(count(sys.files.read("/proc/stat")).toStr)
+}

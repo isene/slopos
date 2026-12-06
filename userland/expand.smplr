@@ -1,0 +1,61 @@
+// expand: each tab in the files named (or in what comes in) becomes the spaces up to the
+// next tab stop, every 8 letters, as Linux's expand. -t N puts the stops N letters apart.
+reads args
+uses "opts"
+
+// line with its tabs turned into spaces, stops every `every` letters.
+spaced(line : Str, every : Int) : Str {
+  if line.find("\t") < 0 {
+    return line
+  }
+  out : List[Str] = []
+  col = 0
+  for i in 0..line.length {
+    c = line.at(i)
+    if c == "\t" {
+      n = every - col % every
+      for k in 0..n {
+        out.push(" ")
+      }
+      col = col + n
+    } else {
+      out.push(c)
+      col = col + 1
+    }
+  }
+  out.join("")
+}
+
+example spaced("a\tb", 8) == "a       b"
+example spaced("\tx\ty", 4) == "    x   y"
+
+main(sys) {
+  o = opts.parse(sys.args, "", "t|tabs")
+  t = opts.get(o, "t", "8")
+  if o.bad != "" || !t.isInt || t.toInt < 1 {
+    fail("usage: expand [-t N] [file ...]")
+  }
+  every = t.toInt
+  names = o.rest
+  if names.length == 0 {
+    names = ["-"]
+  }
+  for f in names {
+    text = ""
+    if f == "-" {
+      text = sys.stdin
+    } else {
+      if !sys.files.exists(f) {
+        fail("expand: no such file: " + f)
+      }
+      text = sys.files.read(f)
+    }
+    lines = text.split("\n")
+    if text.endsWith("\n") {
+      lines = lines.slice(0, lines.length - 1)
+    }
+    for line in lines {
+      sys.screen.print(spaced(line, every))
+    }
+  }
+}
