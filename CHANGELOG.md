@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.50 (2026-12-06)
+
+- `sync` waits until the disk has every file that changed, for when the
+  save each second is not soon enough (before pulling the plug). The
+  linux brick answers the `sync` and `syncfs` system calls: they wait for
+  the save after the one that runs, which may have missed the last
+  writes, and give EIO if the disk fails meanwhile.
+- `reboot` and `poweroff` now use the same wait, so the code that made
+  them wait in 0.0.49 is gone.
+- `fsync` still comes back at once. Waiting for a save at each one would
+  make a database such as gluon's write its 2 MiB pieces many times a
+  second; the save each second has them within a second anyway.
+- New check: the suite's restart after bare made and changed files no
+  longer waits 2 s for the save; it runs `sync` instead. It fails on
+  0.0.49, which has no `sync`.
+
 ## 0.0.49 (2026-12-06)
 
 - `reboot` and `poweroff` start the machine again or switch it off from

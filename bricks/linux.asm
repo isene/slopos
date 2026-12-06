@@ -1307,8 +1307,10 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 72, lx_fcntl
         LXSYS 79, lx_getcwd, 1
         LXSYS 73, lx_zero      ; flock: one program at a time anyway
-        LXSYS 74, lx_zero      ; fsync: the files are in memory
-        LXSYS 75, lx_zero      ; fdatasync
+        LXSYS 74, lx_zero      ; fsync: on the disk within a second; waiting for each
+        LXSYS 75, lx_zero      ; fdatasync: would make gluon's database write it all again
+        LXSYS 162, lx_sync     ; sync
+        LXSYS 306, lx_sync     ; syncfs
         LXSYS 80, lx_chdir, 1
         LXSYS 81, lx_zero      ; fchdir
         LXSYS 82, lx_rename, 3
@@ -2235,8 +2237,8 @@ lx_freepcs:                     ; eax = the 2 MiB pieces not handed out
 
 lx_uts: db "Linux", 0, "slopos", 0, "6.1.0", 0, "#1 SlopOS", 0, "x86_64", 0, "(none)", 0
 
-; lx_reboot: reboot(magic, magic2, what): save the files that changed, then start the
-; machine again or switch it off. The program waits; the save's end calls power.
+; lx_reboot: reboot(magic, magic2, what): save the files that changed, wait until the
+; disk has them, then start the machine again or switch it off.
 lx_reboot:
         cmp edi, 0xfee1dead
         jne lx_einval
@@ -2261,27 +2263,40 @@ lx_reboot:
         test edx, edx
         jz lx_zero
         jmp lx_einval
-.go:    or al, 0xC0             ; 0x40: a reboot waits; 0x80: a save must start after this call
-        mov [lx_bye], al
-        cmp qword [lx_dnext], 0
-        je lx_byenow            ; no disk to save to
-        cmp byte [lx_fbusy], 0
-        jne .w                  ; a save runs: its end starts one more
-        and byte [lx_bye], 0x43
-        call lx_flush           ; with nothing to save, power comes from here
-.w:     call lx_sleep
-        jmp .w
-; lx_byeon: a save ended while a reboot waits. One that began before the call
-; may have missed the last writes, so one more runs.
-lx_byeon:
-        test byte [lx_bye], 0x80
-        jz lx_byenow
-        and byte [lx_bye], 0x43
-        jmp lx_flush
-lx_byenow:
-        movzx edi, byte [lx_bye]
-        and edi, 3
+.go:    push rax
+        call lx_sync            ; a disk that fails meanwhile takes no more anyway
+        pop rdi
         jmp power
+
+; lx_sync: sync, syncfs. Wait until the disk has every change made
+; before the call: the save after the one that runs now, which may have missed some.
+lx_sync:
+        cmp qword [lx_dnext], 0
+        je lx_zero              ; no disk: the files live in memory only
+        push rbx
+        mov ebx, [lx_saves]
+        inc ebx                 ; ebx = the save this call waits for
+        cmp byte [lx_fbusy], 0
+        je .want
+        inc ebx
+.want:  cmp ebx, [lx_swant]
+        jbe .go
+        mov [lx_swant], ebx
+.go:    cmp byte [lx_fbusy], 0
+        jne .w                  ; the save that runs starts the next when it ends
+        call lx_flush           ; with nothing to save, it ends here and now
+.w:     cmp [lx_saves], ebx
+        jae .ok
+        cmp qword [lx_dnext], 0
+        je .eio                 ; the disk failed
+        call lx_sleep
+        jmp .w
+.ok:    pop rbx
+        xor eax, eax
+        ret
+.eio:   pop rbx
+        mov rax, -5             ; EIO
+        ret
 
 lx_randread:                    ; read /dev/urandom: the same bytes as getrandom
         mov rdi, rsi
@@ -7090,8 +7105,9 @@ lx_doff:
         mov dword [lx_ddrive], 0
         mov qword [lx_dnext], 0
         mov byte [lx_fbusy], 0
-        cmp byte [lx_bye], 0
-        jne lx_byenow           ; a reboot waits: the disk will take no more
+        mov eax, [lx_saves]
+        cmp eax, [lx_swant]
+        jb lx_wake              ; a sync waits: it hears the disk failed
         ret
 
 ; lx_dhead: the disk's first sector came. It has the mark, or a table of partitions to
@@ -7241,8 +7257,11 @@ lx_fnext:
 .end:   mov byte [lx_fbusy], 0
         pop r12
         pop rbx
-        cmp byte [lx_bye], 0
-        jne lx_byeon            ; a reboot waits for this save
+        inc dword [lx_saves]
+        mov eax, [lx_saves]
+        cmp eax, [lx_swant]
+        jb lx_flush             ; a sync waits for a save that starts after this one
+        je lx_wake              ; the last save a sync waits for: they look again
         ret
 
 ; lx_dtidy: after a load, drop the places files left behind (removed, renamed, or
@@ -9787,7 +9806,8 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXF EXE, "/bin/mkdir", "build/mkdir"    ; Simpler cannot make a folder (userland/mkdir.asm)
         LXF EXE, "/bin/kill", "build/kill"      ; nor send a signal (userland/kill.asm)
         LXF EXE, "/bin/aplay", "build/aplay"    ; plays sound piped to it (userland/aplay.asm)
-        LXF EXE, "/bin/reboot", "build/reboot"  ; save the files, start again (userland/*.asm)
+        LXF EXE, "/bin/sync", "build/sync"      ; wait until the disk has the files (userland/*.asm)
+        LXF EXE, "/bin/reboot", "build/reboot"  ; save the files, start again
         LXF EXE, "/bin/poweroff", "build/poweroff"
 lx_uname_f:
         LXF EXE, "/bin/uname", "build/uname"
@@ -9939,6 +9959,8 @@ lx_mems:        resb LX_MEMS * MO_LEN
                 alignb 8
 lx_tcpdue:      resq 1          ; when the first TCP timer is due, 0 for none
 lx_dnext:       resq 1          ; when to save the files that changed, 0 for no disk
+lx_saves:       resd 1          ; how many saves have ended
+lx_swant:       resd 1          ; the last save a sync waits for
 lx_dused:       resq 1          ; the bytes of lx_ram in use, as the disk has it
 lx_dbase:       resq 1          ; the files' first sector on the disk
 lx_dsize:       resq 1          ; the disk's sectors
@@ -9949,7 +9971,6 @@ lx_dpart:       resd 1          ; the next one in it
 lx_ddrive:      resd 1          ; the disk in use, 0 for none
 lx_dlist:       resb 1          ; 1 at start, until all the disks have said so
 lx_fbusy:       resb 1          ; 1 while a save runs
-lx_bye:         resb 1          ; 0x40 while a reboot waits for the save, | 0 (again) or 2 (off)
 lx_fp:          resd 1          ; the next piece it looks at
                 alignb 512      ; so a USB transfer of it stays inside 64 KiB
 lx_dsec:        resb 512        ; the first sector of the files' place

@@ -352,9 +352,11 @@ has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" 
 printf q >&3
 type_line "pwd > /tmp/gone"
 type_line "pwd > /README.md"
+type_line "dash -c 'sync && echo SY\"\"NCED'"     # no wait after it: the restart below needs sync
+has "SYNCED" && ok "sync waits until the disk has the files that changed" \
+    || bad "sync waits until the disk has the files that changed"
 type_line exit
 has "[bare has ended]" && ok "exit ends bare" || bad "exit ends bare"
-sleep 2                 # the brick writes the files that changed to the disk once a second
 # no PIT, so the HPET must tick; no screen checks, since QEMU's screen dumps sometimes go
 # stale with MWAIT on
 CARDS="$PM -machine pc,pit=off" DISK="$T/disk.img" boot "$T/bare.efi"
