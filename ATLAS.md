@@ -28,7 +28,7 @@ is the same map to click through, with the plan to split the linux brick.
 
 ### The base
 
-`slopos.asm` (910 lines) does five jobs and nothing else:
+`slopos.asm` (914 lines) does five jobs and nothing else:
 
 1. Boots as a UEFI program, takes the screen and the memory map, and leaves UEFI.
 2. Builds its own page tables and moves itself to `0xFFFFFFFF80000000`.
@@ -37,7 +37,8 @@ is the same map to click through, with the plan to split the linux brick.
    put the CPU to sleep when the queue is empty: as deep as `MWAIT` goes on a
    CPU that has it, else `HLT`.
 5. Unplugs a brick that crashes the CPU, or that runs 10 s without a break (a
-   loop that never ends, a card that never answers), and tells the others with `FAULT`. It
+   loop that never ends, a card that never answers), and tells the others with `FAULT`;
+   the linux brick prints it and lists why in `/proc/bricks`. It
    refuses a send or an interrupt line that a brick's manifest does not name, and
    says so.
 
@@ -55,19 +56,19 @@ table). The base hands it only the types it hears.
 | serial | 76 | the first serial port: `TEXT` out, `KEY` in |
 | screen | 765 | the screen UEFI handed over: draws `TEXT` in the 8x13 font, and the pictures and pointer frame lends with `PICTURE` and `POINTER` |
 | keyboard | 192 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
-| usb | 1,716 | the xHCI USB chip: keyboards, mice, hubs, one stick |
+| usb | 1,717 | the xHCI USB chip: keyboards, mice, hubs, one stick |
 | timer | 107 | the PIT chip, or the HPET when the PIT stands still: a `TICK` 100 times a second |
 | quiet | 353 | cards no brick drives: asleep from the start |
-| disk | 203 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
+| disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 146 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 273 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 10,037 | Linux programs (below) |
+| linux | 10,139 | Linux programs (below) |
 | net | 294 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 15,111 lines of assembly. The linux brick is
-66% of them.
+The base and the bricks come to 15,232 lines of assembly. The linux brick is
+67% of them.
 
 ### A key press, step by step
 

@@ -99,7 +99,7 @@ as a map to click through, with the plan to split the linux brick.
 | `MOUSE` | A mouse moved: `n` is the buttons held, the data words the steps right, down and up on the wheel |
 | `DISK`  | Read or write a disk: `n` is the disk times 2, plus 1 to write; the data words the first sector, the memory (lent until `DONE`) and the bytes |
 | `DONE`  | A disk did what `DISK` asked: `n` is 0 if it went well, the first data word which disk |
-| `DRIVE` | A disk is there: `n` is which, the first data word its sectors |
+| `DRIVE` | A disk is there: `n` is which, the first data word its sectors, the third the brick it is on |
 | `SOUND` | Play samples (16-bit stereo, 48 kHz): `n` is the bytes, the first data word where they are (lent until `ROOM`) |
 | `ROOM`  | The sound card played `n` of the lent buffers; at start, it is there and takes `n` at once |
 | `FRAME` | A network frame came in: `n` is the bytes, the first data word where it is (lent until the message has passed every brick) |
@@ -247,6 +247,9 @@ The brick plays the parts of Linux they use:
 - `/proc/stat`, `/proc/meminfo`, `/proc/loadavg` and `/proc/uptime`,
   written afresh at each read, for the status bar's CPU and memory
   segments (`bits-cpu` and `bits-mem` from chasm-bits);
+- `/proc/bricks`, a line per brick with why the base unplugged it, if
+  it did; the console says so too, as "brick disk broke: CPU fault 6 at
+  0x…";
 - shared memory (`memfd_create`), counts to wait on (`eventfd`), timers
   (`timerfd`), sockets that keep each message apart, and open files sent
   through a socket, which WebKit's helper programs use;

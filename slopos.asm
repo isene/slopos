@@ -688,6 +688,8 @@ fault:  cmp qword [rsp], 14     ; a page fault: a brick may give the page and go
         mov esi, [rsp]
         mov rcx, [rsp + 16]
 .out:   mov byte [unplugged + rax], 1   ; eax = the brick, esi = why, rcx = where
+        mov [unplug_why + rax * 4], esi ; kept, for the linux brick's /proc/bricks
+        mov [unplug_at + rax * 8], rcx
         mov dword [current], -1         ; so the watchdog does not count the loop's naps
         mov edi, FAULT
         mov edx, eax
@@ -878,6 +880,8 @@ refused:        resb 1          ; and 1 until the bus loop has said so
 rf_line:        resb 96         ; what refuse_say says
 unplugged:      resb NBRICKS    ; 1 for a brick that broke
         alignb 8
+unplug_at:      resq NBRICKS    ; where it was when it broke
+unplug_why:     resd NBRICKS    ; the CPU fault, or 256 if it hung
 catchers:       resq NBRICKS    ; where a brick catches its own faults, 0 for none
 pf_hook:        resq 1          ; a brick that gives memory on a page fault (it goes on
                                 ; to fault.go when the fault is not its own), 0 for none

@@ -1419,6 +1419,7 @@ us_sinit:
         mov edi, DRIVE
         mov esi, DK_STICK
         mov edx, [us_sblk]
+        mov r8d, [current]      ; c = this brick, so the linux brick knows whose disk it is
         call send
 .out:   pop rbx
         ret

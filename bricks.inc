@@ -20,7 +20,9 @@ BRICK net               ; QEMU's virtio network card; after linux, which reads i
 BRICK shell
 %endif
 %ifdef TEST
-BRICK timer             ; the plain image has no timer; the watchdog counts its ticks
-BRICK crash             ; built only by test/run.sh: breaks on purpose
+%ifndef LINUX           ; test/run.sh builds these into the plain image only:
+BRICK timer             ; it has no timer, and the watchdog counts its ticks
+BRICK crash             ; breaks on purpose
 BRICK spin              ; and this one hangs on purpose
+%endif
 %endif

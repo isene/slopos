@@ -8,10 +8,23 @@
 DK_QUEUE equ 3 * 4096           ; a disk's queue: its descriptors, requests, and those done
 
 ; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+%ifdef TEST
+disk_hears equ bit(START) | bit(DISK) | bit(TICK) | bit(RESUME) | bit(KEY)
+%else
 disk_hears equ bit(START) | bit(DISK) | bit(TICK) | bit(RESUME)
+%endif
 disk_sends equ bit(DONE) | bit(DRIVE)
 disk_lines equ 0
-disk:   cmp byte [dk_busy], 0
+disk:
+%ifdef TEST
+        cmp dword [rdi], KEY    ; test/run.sh breaks this brick with Ctrl-\
+        jne .real
+        cmp dword [rdi + 4], 0x1C
+        jne .real
+        ud2
+.real:
+%endif
+        cmp byte [dk_busy], 0
         jne .look
 .type:  mov eax, [rdi]
         cmp eax, DISK
@@ -180,6 +193,7 @@ dk_setup:
         mov edi, DRIVE
         lea esi, [r12 + DK_VIRTIO]
         mov rdx, [dk_size + r12 * 8]
+        mov r8d, [current]      ; c = this brick, so the linux brick knows whose disk it is
         jmp send
 .no:    mov edx, [dk_io + r12 * 4]
         add edx, 0x12

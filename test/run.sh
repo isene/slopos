@@ -8,7 +8,7 @@ make -s build/files build/bigmem build/share build/net build/tone build/wall bui
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
-nasm -f bin -dBARE slopos.asm -o "$T/bare.efi" || exit 1
+nasm -f bin -dBARE -dTEST slopos.asm -o "$T/bare.efi" || exit 1
 GLUON=; [ -s build/gluon ] && GLUON=-dGLUON  # make gluon puts it in the desk
 nasm -f bin -dDESK $GLUON slopos.asm -o "$T/desk.efi" || exit 1
 Q=
@@ -403,6 +403,12 @@ type_line "echo kept > /kept.txt && reboot"     # at once: no time for the save 
 count "slop@" $((n + 1)) && type_line "dash -c 'echo K2 \$(cat /kept.txt)'" && has "K2 kept" \
     && ok "reboot saves the files that changed, then starts the machine again" \
     || bad "reboot saves the files that changed, then starts the machine again"
+printf '\034' >&3                # the test image's disk brick breaks on Ctrl-\
+seen_re "brick disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
+    && type_line "dash -c 'echo x > /x; sync; echo SY\"\"NC2 \$?; cat /proc/bricks'" && seen "SYNC2 0" \
+    && seen_re "disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" && seen "linux" \
+    && ok "bare reports a brick that breaks, /proc/bricks says why, and sync does not wait for a dead disk" \
+    || bad "bare reports a brick that breaks, /proc/bricks says why, and sync does not wait for a dead disk"
 type_line poweroff
 for _ in $(seq 100); do kill -0 $Q 2>/dev/null || break; sleep 0.1; done
 kill -0 $Q 2>/dev/null && bad "poweroff switches the machine off" || ok "poweroff switches the machine off"

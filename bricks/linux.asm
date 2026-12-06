@@ -222,7 +222,7 @@ TF_APP   equ 2                  ; the program has closed it
 TF_ACK   equ 4                  ; a segment found no free buffer: send again (net_kick)
 
 ; What this brick may hear and send, and the interrupt lines it may open (types.inc)
-linux_hears equ bit(START) | bit(KEY) | bit(RESUME) | bit(SIZE) | bit(TICK) \
+linux_hears equ bit(START) | bit(KEY) | bit(FAULT) | bit(RESUME) | bit(SIZE) | bit(TICK) \
         | bit(SCAN) | bit(MOUSE) | bit(DONE) | bit(DRIVE) | bit(ROOM) | bit(FRAME) | bit(SENT)
 linux_sends equ bit(TEXT) | bit(RESUME) | bit(DRIVE) | bit(DISK) | bit(SOUND) | bit(WIRE) | bit(PICTURE) | bit(POINTER)
 linux_lines equ 0
@@ -232,7 +232,7 @@ linux:  mov eax, [rdi]
         lea rcx, [lx_on]
         jmp [rcx + rax * 8]
 .ret:   ret
-lx_on:  dq lx_start, lx_key, linux.ret, linux.ret, linux.ret, linux.ret, lx_run
+lx_on:  dq lx_start, lx_key, linux.ret, linux.ret, linux.ret, lx_fault, lx_run
         dq lx_size, lx_tick, lx_scan, linux.ret, lx_mouse, lx_done, linux.ret, lx_drive
         dq linux.ret, lx_room, lx_frame, linux.ret, lx_sent
 
@@ -5308,7 +5308,7 @@ lx_procread:
         pop rbx
         ret
 lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup, lx_pps, lx_ppcomm, lx_ppstat, lx_ppcmd
-        dq lx_ppstatus, lx_pmodes
+        dq lx_ppstatus, lx_pmodes, lx_pbricks
 
 ; /proc/N/comm, stat, status and cmdline, N a pid or self: written at each read from
 ; the program's slot. launch reads them to find its window and wait for it.
@@ -7046,6 +7046,8 @@ lx_drive:
         ja linux.ret
         mov rax, [rdi + 8]
         mov [lx_drives + rcx * 8 - 8], rax
+        mov eax, [rdi + 24]
+        mov [lx_downer + rcx * 8 - 8], rax
         ret
 
 ; lx_dpick: try the next disk, lowest number first. None left: start the programs, and
@@ -7108,6 +7110,103 @@ lx_doff:
         mov eax, [lx_saves]
         cmp eax, [lx_swant]
         jb lx_wake              ; a sync waits: it hears the disk failed
+        ret
+
+; lx_fault: the base unplugged a brick (n = why, a = which, b = where). Say so on the
+; console. If it was the brick with the disk in use, that disk failed: what waits for
+; its DONE hears so, and the saves stop, so a sync or a reboot does not wait forever.
+lx_fault:
+        push rdi
+        lea rdi, [lx_fline]     ; a line of its own: a prompt may wait at the end of this one
+        mov byte [rdi], 10
+        mov dword [rdi + 1], 'bric'
+        mov word [rdi + 5], 'k '
+        add rdi, 7
+        mov rax, [rsp]
+        mov ecx, [rax + 8]
+        call lx_bwhy
+        mov al, 10
+        stosb
+        lea rsi, [lx_fline]
+        mov rdx, rdi
+        sub rdx, rsi
+        call print
+        pop rdi
+        mov ecx, [lx_ddrive]
+        test ecx, ecx
+        jz linux.ret
+        mov eax, [rdi + 8]
+        cmp eax, [lx_downer + rcx * 8 - 8]
+        jne linux.ret
+        mov rcx, [lx_dwhen]     ; as if its DONE said it failed
+        mov qword [lx_dwhen], 0
+        mov eax, 1
+        test rcx, rcx
+        jz lx_doff
+        jmp rcx
+
+; lx_bwhy: write brick ecx's name at rdi and, if the base unplugged it, why: " broke: CPU
+; fault 6 at 0x..." or " hung at 0x...". rdi = the end. For lx_fault and /proc/bricks.
+lx_bwhy:
+        push rbx
+        cld
+        mov ebx, ecx
+        lea rsi, [brick_names]  ; a length byte, then the name
+        xor edx, edx
+.find:  movzx ecx, byte [rsi]
+        inc rsi
+        cmp edx, ebx
+        je .name
+        add rsi, rcx
+        inc edx
+        jmp .find
+.name:  rep movsb
+        cmp byte [unplugged + rbx], 0
+        je .out
+        mov eax, [unplug_why + rbx * 4]
+        cmp eax, 256
+        je .hung
+        lea rsi, [lx_tbroke]
+        mov ecx, lx_tbroke_len
+        rep movsb
+        call lx_dec
+        jmp .at
+.hung:  mov dword [rdi], ' hun'
+        mov byte [rdi + 4], 'g'
+        add rdi, 5
+.at:    mov dword [rdi], ' at '
+        mov word [rdi + 4], '0x'
+        add rdi, 6
+        mov rdx, [unplug_at + rbx * 8]
+        mov ecx, 16
+.hex:   rol rdx, 4
+        mov eax, edx
+        and eax, 15
+        add eax, '0'
+        cmp eax, '9'
+        jbe .d
+        add eax, 'a' - '9' - 1
+.d:     stosb
+        dec ecx
+        jnz .hex
+.out:   pop rbx
+        ret
+lx_tbroke:      db " broke: CPU fault "
+lx_tbroke_len   equ $ - lx_tbroke
+
+; lx_pbricks: /proc/bricks: a line per brick, in the order they hear a message, with why
+; the base unplugged it if it did.
+lx_pbricks:
+        push rbx
+        xor ebx, ebx
+.b:     mov ecx, ebx
+        call lx_bwhy
+        mov al, 10
+        stosb
+        inc ebx
+        cmp ebx, NBRICKS
+        jb .b
+        pop rbx
         ret
 
 ; lx_dhead: the disk's first sector came. It has the mark, or a table of partitions to
@@ -9869,6 +9968,7 @@ lx_uname_f:
         LXDEV FT_PROC + 2 * 256, "/proc/loadavg"
         LXDEV FT_PROC + 3 * 256, "/proc/uptime"
         LXDEV FT_PROC + 4 * 256, "/proc/ps"
+        LXDEV FT_PROC + 10 * 256, "/proc/bricks"
         LXF DIR, "/sys"                 ; the one screen, which astro sizes the wallpaper to
         LXF DIR, "/sys/class"
         LXF DIR, "/sys/class/drm"
@@ -9965,6 +10065,7 @@ lx_dused:       resq 1          ; the bytes of lx_ram in use, as the disk has it
 lx_dbase:       resq 1          ; the files' first sector on the disk
 lx_dsize:       resq 1          ; the disk's sectors
 lx_dwhen:       resq 1          ; where to go on when the disk says DONE, 0 for nowhere
+lx_downer:      resq DK_DRIVES  ; the brick each disk is on, from its DRIVE
 lx_drives:      resq DK_DRIVES  ; each disk's sectors, as its DRIVE said, until tried
 lx_dparts:      resq 8          ; the table of partitions being looked through
 lx_dpart:       resd 1          ; the next one in it
@@ -10023,6 +10124,7 @@ lx_termios:     resb 36
 lx_pbuf:        resb 256        ; a whole path, made by lx_find
 lx_nbuf:        resb 112        ; a socket name
 lx_line:        resb 128        ; a message being put together
+lx_fline:       resb 128        ; the console line for a brick the base unplugged
         alignb 4096
 lx_ntx:         resb NET_BUFS * 2048    ; frames out, lent to the card with WIRE
 lx_pds:         resb LX_PROCS * 4096    ; each program's table of page directories

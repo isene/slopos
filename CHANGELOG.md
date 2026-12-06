@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.52 (2026-12-06)
+
+- A brick that breaks or hangs in `make bare` or `make desk` is no longer
+  a silent loss. The linux brick prints "brick disk broke: CPU fault 6 at
+  0x…" on the console, and `/proc/bricks` lists every brick with why the
+  base unplugged it. The base keeps the fault and the address for it.
+- If the unplugged brick had the disk in use, the linux brick treats it
+  as a failed disk: a save in flight ends, the saves stop, and `sync`,
+  `reboot` and `poweroff` go on. Before, they waited forever for an
+  answer that would never come. Each disk brick now names itself in its
+  `DRIVE` message, so the linux brick knows whose disk it is.
+- New check: in the test image the disk brick breaks on Ctrl-\; bare
+  says so, `/proc/bricks` says why, `sync` returns and `poweroff` works.
+  It fails on 0.0.51, which says nothing and waits forever.
+
 ## 0.0.51 (2026-12-06)
 
 - A watchdog: a brick that runs 10 s without a break, in a loop that
