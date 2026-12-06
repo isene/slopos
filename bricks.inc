@@ -2,7 +2,8 @@
 BRICK serial
 BRICK screen
 BRICK keyboard, RESTART ; the PS/2 keyboard and mouse; started again if it breaks
-BRICK usb               ; USB keyboards and mice, through an xHCI controller
+BRICK usb, RESTART      ; USB keyboards, mice and a stick, through an xHCI controller;
+                        ; started again if it breaks
 %ifdef DESK
   %define LINUX
 %endif

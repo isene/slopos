@@ -499,6 +499,14 @@ printf q >&3
 echo "device_add usb-kbd,bus=xhci.0,port=1.4,id=k3" >&4
 count "usb: keyboard" 3 && ok "a keyboard plugged into a hub while SlopOS runs is found" \
     || bad "a keyboard plugged into a hub while SlopOS runs is found"
+printf '\035' >&3                # the test image's usb brick breaks on Ctrl-]
+seen_re "brick usb broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+    && count "usb: keyboard" 6 && seen "linux: the disk is back, so every file is saved to it again" \
+    && keys e c h o spc u s b spc b a c k ret && seen "usb back" \
+    && type_line "dash -c 'echo USB\"\"MARK > /ub.txt; sync; echo UB\"\"DONE'" && seen "UBDONE" \
+    && grep -qa USBMARK "$T/stick.img" \
+    && ok "a USB brick that breaks is started again: its keyboards type, and the stick saves files" \
+    || bad "a USB brick that breaks is started again: its keyboards type, and the stick saves files"
 echo "device_del st" >&4
 has "usb: disk gone"
 type_line "pwd > /after.txt"

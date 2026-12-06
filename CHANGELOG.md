@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.58 (2026-12-06)
+
+- The USB brick is marked `RESTART` too. If it breaks, the base starts it
+  again: it resets the xHCI controller, finds the keyboards, mice, hubs
+  and the stick anew, and the linux brick saves every file to the stick
+  again.
+- New check: the test build's USB brick breaks on Ctrl-], comes back
+  with its three keyboards, one of them types, and a file saved after
+  that is on the stick. It fails on 0.0.57.
+
 ## 0.0.57 (2026-12-06)
 
 - The PS/2 keyboard brick is marked `RESTART` too: if it breaks, the
