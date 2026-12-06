@@ -1,9 +1,11 @@
 ; bigmem: a test program for the linux brick's memory. It sets aside 8 GiB, more than
 ; the test machine has, and writes to both ends. Then 64 times over it touches 32 MiB
 ; and hands it back, 2 GiB in all, which fits only if handed-back memory is reused.
-; Last, a child eats memory, a byte down a pipe for each 2 MiB, until SIGKILL ends it
-; at its share: half the machine.
-; Build: nasm -f elf64 bigmem.asm -o bigmem.o && ld bigmem.o -o bigmem
+; After madvise(MADV_DONTNEED) memory must read as zero, in part of a 2 MiB piece and in
+; a whole one, and getrusage must answer. Last, a child eats memory, a byte down a pipe
+; for each 2 MiB, until SIGKILL ends it at its share: half the machine. It is linked at
+; 0x200000, as Bun links Claude Code.
+; Build: nasm -f elf64 bigmem.asm -o bigmem.o && ld -Ttext-segment=0x200000 bigmem.o -o bigmem
 BIG     equ 8 << 30
 ROUND   equ 32 << 20
 
@@ -41,6 +43,40 @@ _start:
         jnz fail
         dec r12d
         jnz .round
+        mov esi, 6 << 20                ; madvise: r14 = a 2 MiB piece, then one more
+        call room
+        mov rbx, rax
+        lea r14, [rax + 0x1FFFFF]
+        and r14, -0x200000
+        mov byte [r14], 0x55
+        mov byte [r14 + 4096], 0x66
+        mov byte [r14 + 0x200008], 0x77
+        lea rdi, [r14 + 4096]           ; one page of the first piece
+        mov esi, 4096
+        call empty
+        lea rdi, [r14 + 0x200000]       ; all of the second
+        mov esi, 0x200000
+        call empty
+        cmp byte [r14 + 4096], 0
+        jne kept
+        cmp byte [r14 + 0x200008], 0
+        jne kept
+        cmp byte [r14], 0x55            ; and nothing past what it was given
+        jne kept
+        mov rdi, rbx
+        mov esi, 6 << 20
+        mov eax, 11                     ; munmap
+        syscall
+        test rax, rax
+        jnz fail
+        xor edi, edi                    ; getrusage(RUSAGE_SELF, &info)
+        lea rsi, [info]
+        mov eax, 98
+        syscall
+        test rax, rax
+        jnz usage
+        cmp qword [info + 32], 0        ; ru_maxrss, in KiB
+        je usage
         lea rdi, [fds]
         mov eax, 22                     ; pipe
         syscall
@@ -114,6 +150,14 @@ eat:    mov edi, [fds]
         mov eax, 60
         syscall
 
+; empty: madvise(rdi, rsi, MADV_DONTNEED), or it fails.
+empty:  mov edx, 4
+        mov eax, 28
+        syscall
+        test rax, rax
+        jnz fail
+        ret
+
 ; room: rsi = how much. rax = that much fresh room, or it fails.
 room:   xor edi, edi
         mov edx, 3                      ; read, write
@@ -130,6 +174,14 @@ greedy: lea rsi, [much]
         mov edx, much_len
         mov ebx, 1
         jmp say
+kept:   lea rsi, [still]
+        mov edx, still_len
+        mov ebx, 1
+        jmp say
+usage:  lea rsi, [nousage]
+        mov edx, nousage_len
+        mov ebx, 1
+        jmp say
 fail:   lea rsi, [no]
         mov edx, no_len
         mov ebx, 1
@@ -141,12 +193,16 @@ say:    mov edi, 1
         syscall
 
 section .rodata
-ok:     db "bigmem: 8 GiB set aside, 2 GiB used and given back, and a program that ate memory stopped at half", 10
+ok:     db "bigmem: 8 GiB set aside, 2 GiB used and given back, madvise emptied memory, getrusage answered, and a program that ate memory stopped at half", 10
 ok_len  equ $ - ok
 no:     db "bigmem: no room", 10
 no_len  equ $ - no
 much:   db "bigmem: a program that ate memory was not stopped at half", 10
 much_len equ $ - much
+still:  db "bigmem: memory kept what it had after madvise(MADV_DONTNEED)", 10
+still_len equ $ - still
+nousage: db "bigmem: getrusage did not answer", 10
+nousage_len equ $ - nousage
 
 section .bss
 fds:    resd 2

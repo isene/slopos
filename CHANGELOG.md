@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.97 (2026-12-06)
+
+- Claude Code, a Bun program with shared libraries, now starts on
+  SlopOS and reaches Anthropic in QEMU. It loads its first part at
+  0x200000, so a program may now start there instead of at 0x400000.
+- madvise(MADV_DONTNEED) now empties memory, as on Linux: it reads as
+  zero after, and whole 2 MiB pieces go back to the machine. Bun's hash
+  tables found no empty slot in memory that kept its old bytes, and
+  searched forever.
+- tgkill reached no thread at all; it now signals the thread it names.
+  A signal now ends a futex wait with EINTR, and rt_sigsuspend is new.
+  Bun's garbage collector pauses its threads with these three.
+- getrusage answers with the CPU time and the most memory held.
+
 ## 0.0.96 (2026-12-06)
 
 - SlopOS gets its timer and keyboard through the old 8259 chips, and

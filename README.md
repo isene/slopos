@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.96-blue)
+![Version](https://img.shields.io/badge/version-0.0.97-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -338,7 +338,9 @@ repo: `make gluon` builds it from a gluon checkout beside this one, and
 the desk takes it from then on (Gluon in the launcher, or `/bin/gluon`).
 
 Its mail store is SQLite, which needs `ftruncate` and `F_GETLK`. Claude
-Code does not run on SlopOS, so the Claude pane says it could not start.
+Code itself runs on SlopOS: in QEMU, `claude -p` reaches Anthropic over
+the network. It is not free software, so it is not in the image, and the
+Claude pane says it could not start.
 
 ## Running programs with shared libraries
 

@@ -6,9 +6,13 @@
 ; and /proc must list this program as a folder named by its pid. Last, kill(-group)
 ; must end a child put in a group of its own, and closing a terminal's master side
 ; must wake a child asleep in a read of its slave side with SIGHUP, whose handler ends
-; it, as bare's does when its glass closes.
+; it, as bare's does when its glass closes. Last, a thread asleep on a futex: tgkill
+; must end that wait with EINTR and run the handler in that thread, and rt_sigsuspend
+; must wait for the next signal and give back the mask from before it. Bun's garbage
+; collector pauses its threads so.
 ; Build: nasm -f elf64 sig.asm -o sig.o && ld sig.o -o sig
 SIGUSR1     equ 10
+SIGUSR2     equ 12
 SA_RESTORER equ 0x04000000
 SA_SIGINFO  equ 4                       ; Linux fills the siginfo only with this
 
@@ -272,7 +276,109 @@ groups: mov eax, 57                     ; fork a child that sleeps 3 s
         jmp hup
 .hd:    cmp dword [wst], 7 << 8         ; its SIGHUP handler ended it with 7
         jne hup
+
+        mov eax, 13                     ; rt_sigaction(SIGUSR2, tact)
+        mov edi, SIGUSR2
+        lea rsi, [tact]
+        xor edx, edx
+        mov r10d, 8
+        syscall
+        test rax, rax
+        jnz fail
+        mov eax, 56                     ; clone(VM, FS, FILES, SIGHAND, THREAD, stack)
+        mov edi, 0x10f00
+        lea rsi, [tstack + 8192]
+        xor edx, edx
+        xor r10d, r10d
+        xor r8d, r8d
+        syscall
+        test rax, rax
+        jz tbody
+        js fail
+        mov r12d, eax                   ; the thread
+        call tnap                       ; asleep in its futex wait by now
+        call tkill
+        mov r15d, 30                    ; 3 s at most
+.w1:    cmp dword [tstep], 1
+        jae .s1
+        call tnap
+        dec r15d
+        jnz .w1
+        jmp tgk
+.s1:    cmp dword [tres1], -4           ; EINTR
+        jne tgk
+        cmp [htid], r12d                ; its handler ran in the thread
+        jne tgk
+        call tnap                       ; in rt_sigsuspend by now
+        cmp dword [tstep], 2            ; or past it with no signal: it did not wait
+        je susp
+        call tkill
+        mov r15d, 30
+.w2:    cmp dword [tstep], 2
+        je .s2
+        call tnap
+        dec r15d
+        jnz .w2
+        jmp susp
+.s2:    cmp dword [tres2], -4
+        jne susp
+        cmp dword [hcount], 2
+        jne susp
+        mov rax, [tmask]
+        cmp rax, [usr12]
+        jne susp
         jmp good
+
+tnap:   mov eax, 35                     ; nanosleep 100 ms
+        lea rdi, [nap100]
+        xor esi, esi
+        syscall
+        ret
+tkill:  mov eax, 234                    ; tgkill(pid, the thread, SIGUSR2)
+        mov edi, [pid]
+        mov esi, r12d
+        mov edx, SIGUSR2
+        syscall
+        test rax, rax
+        jnz fail
+        ret
+
+; tbody: the thread. A futex wait nobody ends, then rt_sigsuspend with SIGUSR1 and
+; SIGUSR2 blocked before it, so a signal that comes early waits for it.
+tbody:  mov eax, 202                    ; futex(&fword, FUTEX_WAIT, 0, NULL)
+        lea rdi, [fword]
+        xor esi, esi
+        xor edx, edx
+        xor r10d, r10d
+        syscall
+        mov [tres1], eax
+        mov dword [tstep], 1
+        mov eax, 14                     ; rt_sigprocmask(SIG_SETMASK, &usr12, 0, 8)
+        mov edi, 2
+        lea rsi, [usr12]
+        xor edx, edx
+        mov r10d, 8
+        syscall
+        mov eax, 130                    ; rt_sigsuspend(all but SIGUSR2, 8)
+        lea rdi, [allbut2]
+        mov esi, 8
+        syscall
+        mov [tres2], eax
+        mov eax, 14                     ; rt_sigprocmask(SIG_SETMASK, 0, &tmask, 8)
+        mov edi, 2
+        xor esi, esi
+        lea rdx, [tmask]
+        mov r10d, 8
+        syscall
+        mov dword [tstep], 2
+        mov eax, 60                     ; the thread ends
+        xor edi, edi
+        syscall
+thand:  inc dword [hcount]              ; SIGUSR2: count, and keep which thread ran it
+        mov eax, 186                    ; gettid
+        syscall
+        mov [htid], eax
+        ret
 
 ; reap: wait for the child in r12; eax = the signal that ended it (0: it exited)
 reap:   mov eax, 61                     ; wait4(child, &status, 0, 0)
@@ -379,6 +485,12 @@ grp:    lea rsi, [m_grp]
 hup:    lea rsi, [m_hup]
         mov edx, m_hup_len
         jmp say
+tgk:    lea rsi, [m_tgk]
+        mov edx, m_tgk_len
+        jmp say
+susp:   lea rsi, [m_susp]
+        mov edx, m_susp_len
+        jmp say
 fail:   lea rsi, [m_fail]
         mov edx, m_fail_len
 say:    mov eax, 1
@@ -391,7 +503,10 @@ say:    mov eax, 1
 section .data
 act:    dq handler, SA_RESTORER | SA_SIGINFO, restorer, 0
 acthup: dq hupper, SA_RESTORER, restorer, 0
+tact:   dq thand, SA_RESTORER, restorer, 0
 usr1:   dq 1 << (SIGUSR1 - 1)
+usr12:  dq (1 << (SIGUSR1 - 1)) | (1 << (SIGUSR2 - 1))
+allbut2: dq ~(1 << (SIGUSR2 - 1))
 naptime: dq 0, 200000000
 nap3:   dq 3, 0
 nap100: dq 0, 100000000
@@ -401,7 +516,7 @@ status: db "/proc/self/status", 0
 proc:   db "/proc", 0
 want:   db "SigCgt:", 9, "0000000000000200", 10
 WANT    equ $ - want
-m_ok:   db "sig: a handler ran and kept every register, a blocked signal waited, poll ended with EINTR, /proc lists this program, kill reached a group, and a closed terminal hung up its program", 10
+m_ok:   db "sig: a handler ran and kept every register, a blocked signal waited, poll ended with EINTR, /proc lists this program, kill reached a group, a closed terminal hung up its program, and tgkill woke a thread from a futex wait and from rt_sigsuspend", 10
 m_ok_len equ $ - m_ok
 m_ran:  db "sig: kill did not run the handler", 10
 m_ran_len equ $ - m_ran
@@ -419,6 +534,10 @@ m_grp:  db "sig: kill(-group) did not end the program in the group", 10
 m_grp_len equ $ - m_grp
 m_hup:  db "sig: closing a terminal did not hang up the program on its slave side", 10
 m_hup_len equ $ - m_hup
+m_tgk:  db "sig: tgkill did not end a thread's futex wait, or its handler ran in another thread", 10
+m_tgk_len equ $ - m_tgk
+m_susp: db "sig: rt_sigsuspend did not wait for the signal, or did not give the old mask back", 10
+m_susp_len equ $ - m_susp
 m_fail: db "sig: a system call failed", 10
 m_fail_len equ $ - m_fail
 
@@ -434,3 +553,12 @@ wst:    resd 1
 ptn:    resd 1
 name:   resb 16
 buf:    resb BUF
+fword:  resd 1
+tres1:  resd 1
+tres2:  resd 1
+tstep:  resd 1
+htid:   resd 1
+hcount: resd 1
+tmask:  resq 1
+alignb 16
+tstack: resb 8192

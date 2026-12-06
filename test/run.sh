@@ -293,9 +293,9 @@ has "sh is sh" && seen_re "[1-9][0-9]* \(cat\) R [1-9][0-9]* .*" \
     && ok "/bin/sh is dash, and /proc/self/stat names the program that reads it" \
     || bad "/bin/sh is dash, and /proc/self/stat names the program that reads it"
 type_line "bigmem"
-has "bigmem: 8 GiB set aside, 2 GiB used and given back, and a program that ate memory stopped at half" \
-    && ok "a program sets aside 8 GiB on a 256 MiB machine, memory it hands back is reused, and one that eats memory ends at half" \
-    || bad "a program sets aside 8 GiB on a 256 MiB machine, memory it hands back is reused, and one that eats memory ends at half"
+has "bigmem: 8 GiB set aside, 2 GiB used and given back, madvise emptied memory, getrusage answered, and a program that ate memory stopped at half" \
+    && ok "a program linked at 0x200000 sets aside 8 GiB on a 256 MiB machine, hands memory back and empties it with madvise, and one that eats memory ends at half" \
+    || bad "a program linked at 0x200000 sets aside 8 GiB on a 256 MiB machine, hands memory back and empties it with madvise, and one that eats memory ends at half"
 type_line "wall"
 has "wall: the base's memory, the ports, the interrupt flag and a thread's saved registers are out of reach, also through system calls" \
     && ok "programs run in ring 3 (reading the base's memory, a port or cli ends them), and system calls on kernel stacks, with each address checked" \
@@ -460,9 +460,9 @@ has "orphan: the vfork child ran on after its parent was killed" \
     && ok "a vfork child whose parent is killed runs on, and new programs leave its memory alone" \
     || bad "a vfork child whose parent is killed runs on, and new programs leave its memory alone"
 type_line "sig"
-has "sig: a handler ran and kept every register, a blocked signal waited, poll ended with EINTR, /proc lists this program, kill reached a group, and a closed terminal hung up its program" \
-    && ok "a signal handler keeps every register, a blocked signal waits, a signal ends poll, kill reaches a group, and a closed terminal hangs up" \
-    || bad "a signal handler keeps every register, a blocked signal waits, a signal ends poll, kill reaches a group, and a closed terminal hangs up"
+has "sig: a handler ran and kept every register, a blocked signal waited, poll ended with EINTR, /proc lists this program, kill reached a group, a closed terminal hung up its program, and tgkill woke a thread from a futex wait and from rt_sigsuspend" \
+    && ok "a signal handler keeps every register, a blocked signal waits, a signal ends poll, kill reaches a group, a closed terminal hangs up, and tgkill wakes one thread" \
+    || bad "a signal handler keeps every register, a blocked signal waits, a signal ends poll, kill reaches a group, a closed terminal hangs up, and tgkill wakes one thread"
 type_line "net"
 has "net: 256 KiB went to cat and came back in order" \
     && ok "a TCP connection carries 256 KiB to a program outside and back" \

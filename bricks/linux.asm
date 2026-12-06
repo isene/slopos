@@ -2,7 +2,7 @@
 ; shell); `make desk` runs the CHasm desktop: frame (the display server), tile (the
 ; window manager), its status bar and glass (the terminal), with bare inside glass.
 ;
-; Each program has its own low addresses, from 0x400000 up to 64 GiB, and its own page
+; Each program has its own low addresses, from 0x200000 up to 64 GiB, and its own page
 ; tables. A 2 MiB piece of memory comes the first time the program touches that part,
 ; so a program may set aside far more room than it uses. A program runs until it waits (for a
 ; key, a byte from another program, a child, some time); then the next one runs. Its
@@ -10,7 +10,7 @@
 ; disk, or are made by programs and saved to a disk. Programs talk through pipes, sockets and
 ; terminals made here, and frame draws through a screen device that copies each
 ; finished picture to the real screen.
-LX_VIRT  equ 0x400000           ; where a program starts
+LX_VIRT  equ 0x200000           ; where a program may start: the first 2 MiB stay empty
 LX_GIB   equ 64                 ; a program's room, in GiB
 LX_TOP   equ LX_GIB << 30
 %macro UPTR 2                   ; go to %2 unless address %1 is in the program's room
@@ -80,7 +80,9 @@ P_UT     equ P_SIGP + 8         ; dq: the timer ticks that found it in its own c
 P_ST     equ P_UT + 8           ; dq: and in its system calls (a thread's go to its owner)
 P_ALARM  equ P_ST + 8           ; dq: when its SIGALRM comes (ms since boot), 0 for none
 P_AINT   equ P_ALARM + 8        ; dq: and every how many ms after that, 0 for once
-P_SIZE   equ (P_AINT + 8 + 63) / 64 * 64
+P_SIGO   equ P_AINT + 8         ; dq: in rt_sigsuspend, the mask its handler's return
+                                ; brings back, with bit 8 (SIGKILL) set; 0 otherwise
+P_SIZE   equ (P_SIGO + 8 + 63) / 64 * 64
 ; A signal's frame on a program's stack, as Linux lays it out (rt_sigframe): the
 ; restorer's address, the ucontext (its registers at +40, its mask at +296), a siginfo
 SF_UC    equ 8
@@ -1151,6 +1153,7 @@ lx_sigdo:
         mov rdx, 0x002B000000000033     ; cs, gs, fs, ss
         mov [rsi + SF_SC + 144], rdx
         mov rdx, [rcx + P_SIGM]
+        call lx_sigold
         mov [rsi + SF_SC + 168], rdx    ; oldmask
         mov [rsi + SF_MASK], rdx
         mov [rsi + SF_SC + 184], r11    ; fpstate
@@ -1174,10 +1177,42 @@ lx_sigdo:
         mov qword [r9], 0
 .go:    xor eax, eax
         ret
-.r:     mov rax, r10
+.r:     mov rax, r10            ; no handler ran: rt_sigsuspend's mask goes back too
+        mov rdx, [rcx + P_SIGM]
+        call lx_sigold
+        mov [rcx + P_SIGM], rdx
         ret
 .bad:   mov esi, 11             ; no room for a frame: as if killed by SIGSEGV
         jmp lx_die
+
+; lx_sigold: rcx = a thread, rdx = its mask. In rt_sigsuspend, rdx becomes the mask
+; from before it, and the thread leaves rt_sigsuspend.
+lx_sigold:
+        bt qword [rcx + P_SIGO], 8
+        jnc .r
+        mov rdx, [rcx + P_SIGO]
+        btr rdx, 8
+        mov qword [rcx + P_SIGO], 0
+.r:     ret
+
+; rt_sigsuspend(set, size): wait with set as the mask until a signal comes that it
+; does not block. Its handler runs, then the old mask comes back and the call ends
+; with EINTR. A thread that pauses others for a garbage collector waits so.
+lx_sigsusp:
+        mov rcx, [lx_cur]
+        mov rax, [rdi]
+        btr rax, 8
+        btr rax, 18
+        mov rdx, [rcx + P_SIGM]
+        bts rdx, 8
+        mov [rcx + P_SIGO], rdx
+        mov [rcx + P_SIGM], rax
+.w:     call lx_sigready
+        jnz .i
+        call lx_sleep
+        jmp .w
+.i:     mov rax, -4             ; EINTR
+        ret
 
 ; rt_sigreturn: the restorer calls it as a handler returns, its stack on the
 ; ucontext lx_sigdo wrote. Every register comes back from there, as the handler may
@@ -1316,7 +1351,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 21, lx_access, 1
         LXSYS 22, lx_pipe, 1
         LXSYS 24, lx_yield     ; sched_yield
-        LXSYS 28, lx_zero      ; madvise
+        LXSYS 28, lx_madvise
         LXSYS 32, lx_dup
         LXSYS 33, lx_dup2
         LXSYS 35, lx_nanosleep, 3
@@ -1367,6 +1402,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 91, lx_zero      ; fchmod
         LXSYS 95, lx_umask
         LXSYS 96, lx_gettimeofday, 3
+        LXSYS 98, lx_rusage, 2
         LXSYS 99, lx_sysinfo, 1
         LXSYS 102, lx_zero     ; getuid
         LXSYS 104, lx_zero     ; getgid
@@ -1378,6 +1414,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 112, lx_setsid
         LXSYS 121, lx_getpgid
         LXSYS 124, lx_getpgid  ; getsid
+        LXSYS 130, lx_sigsusp, 1
         LXSYS 131, lx_zero     ; sigaltstack
         LXSYS 137, lx_statfs, 3
         LXSYS 138, lx_statfs, 2 ; fstatfs
@@ -1701,6 +1738,64 @@ lx_clear:
         jmp .c
 .r:     pop rdi
         ret
+
+; madvise(addr, n, advice): after MADV_DONTNEED or MADV_REMOVE the room reads as zero,
+; as on Linux. Allocators count on that: a table they empty this way and use again
+; must come back empty. Whole 2 MiB pieces go back to the machine; a shared piece
+; keeps what it has. Other advice changes nothing.
+lx_madvise:
+        cmp edx, 4              ; MADV_DONTNEED
+        je .go
+        cmp edx, 9              ; MADV_REMOVE
+        jne lx_zero
+.go:    test edi, 0xFFF
+        jnz lx_einval
+        lea rsi, [rsi + 0xFFF]
+        and rsi, -0x1000
+        lea r11, [rdi + rsi]    ; r11 = the end
+        cmp rdi, LX_VIRT
+        jb lx_einval
+        cmp r11, rdi
+        jb lx_einval
+        mov rax, LX_TOP
+        cmp r11, rax
+        ja lx_einval
+        cld
+.p:     cmp rdi, r11
+        jae lx_zero
+        mov rdx, rdi
+        or rdx, 0x1FFFFF
+        inc rdx                 ; the end of this 2 MiB piece
+        cmp rdx, r11
+        cmova rdx, r11
+        call lx_slot
+        test rax, rax
+        jz .n
+        mov rcx, [rax]
+        test rcx, rcx
+        jz .n
+        test ecx, SHARED
+        jnz .n
+        test edi, 0x1FFFFF      ; all of the piece: it goes back
+        jnz .z
+        test edx, 0x1FFFFF
+        jnz .z
+        mov qword [rax], 0
+        invlpg [rdi]
+        shr rcx, 21
+        and ecx, 0x7FFFFFF
+        bts [lx_free], rcx
+        push rdx
+        call lx_owner           ; one piece less in its share
+        dec dword [rcx + P_HELD]
+        pop rdx
+        jmp .n
+.z:     mov rcx, rdx            ; part of it: zeroed
+        sub rcx, rdi
+        xor eax, eax
+        rep stosb
+.n:     mov rdi, rdx
+        jmp .p
 
 ; lx_drop: rdi = an address, rsi = a length. The 2 MiB pieces wholly inside go back to
 ; the machine; a shared piece it touches is let go. Changes rax rcx rdx r8 r11.
@@ -2302,6 +2397,33 @@ lx_uname:                       ; uname(buf): six names of 65 bytes each
         jnz .f
         xor eax, eax
         ret
+lx_rusage:                      ; getrusage(who, usage): the CPU time of the program
+        mov r9d, edi            ; that owns this one's memory, in its code and in its
+        mov rdi, rsi            ; system calls, and the memory it holds as its most.
+        mov ecx, 144 / 8        ; Its children count nothing.
+        xor eax, eax
+        rep stosq
+        cmp r9d, -1             ; RUSAGE_CHILDREN
+        je .r
+        call lx_owner
+        mov rax, [rcx + P_UT]
+        call .tv
+        add rsi, 16
+        mov rax, [rcx + P_ST]
+        call .tv
+        mov eax, [rcx + P_HELD]
+        shl rax, 11             ; 2 MiB pieces, in KiB
+        mov [rsi + 16], rax     ; ru_maxrss
+        xor eax, eax
+.r:     ret
+.tv:    imul rax, rax, 10000    ; ticks of 10 ms, as seconds and us
+        xor edx, edx
+        mov r8d, 1000000
+        div r8
+        mov [rsi], rax
+        mov [rsi + 8], rdx
+        ret
+
 lx_sysinfo:                     ; sysinfo(info): time since boot, memory in bytes
         mov r8, rdi
         mov ecx, 112 / 8
@@ -2625,7 +2747,9 @@ lx_futex:                       ; futex(addr, op, val, timeout): wait on a word,
 .lim:   or rbx, 1               ; never 0, which means no limit
 .go:    mov rax, [lx_cur]
         mov [rax + P_FUTEX], rdi
-.nap:   mov rax, rbx
+.nap:   call lx_sigready        ; a signal ends the wait, as on Linux
+        jnz .intr
+        mov rax, rbx
         call lx_nap
         mov rax, [lx_cur]
         cmp qword [rax + P_FUTEX], 0
@@ -2636,6 +2760,10 @@ lx_futex:                       ; futex(addr, op, val, timeout): wait on a word,
         jb .nap
         mov qword [rax + P_FUTEX], 0
         mov rax, -110           ; ETIMEDOUT
+        jmp .out
+.intr:  mov rax, [lx_cur]
+        mov qword [rax + P_FUTEX], 0
+        mov rax, -4             ; EINTR
         jmp .out
 .woke:  xor eax, eax
 .out:   pop r12
@@ -2863,9 +2991,13 @@ lx_endgrp:
         pop rbx
         ret
 
-lx_tgkill:                      ; tgkill(program, thread, signal)
+lx_tgkill:                      ; tgkill(program, thread, signal): that one thread
+        test esi, esi
+        jle lx_einval
         mov edi, esi
         mov esi, edx
+        jmp lx_kill
+
 ; lx_killgrp: kill(0 or -group, signal), esi checked. Each program in the group gets
 ; the signal as from kill, the caller last, as its own may end it. kill(-1): ignored.
 lx_killgrp:
