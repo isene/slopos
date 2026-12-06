@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.0.37 (2026-12-06)
+
+- Each thread has a kernel stack of its own (16 KiB), and its system
+  calls run there. Before, a call ran on the program's own stack, where
+  another thread of the program could change what was saved.
+- The linux brick checks every address a program hands it. A system call
+  given an address outside the program's 64 GiB, as an argument or inside
+  what one points to (iovecs, messages, execve's words, the screen's
+  arrays), answers EFAULT. Buffers are checked again after a call waits.
+  An argument counts only when the call uses it: futex's timeout only for
+  a wait, clone's tid and TLS words only with their flags, and ioctl's
+  argument not for the four requests that take none.
+- Past its 64 GiB a program's page tables map nothing, and a program
+  that touches the top GiB (where files grow) no longer takes memory there.
+- The system call table goes by number, so a call is found at once.
+- `wall` tests all of it: a thread changing the other's saved registers,
+  a touch of the files' memory, the base's addresses in `write`, `writev`
+  and `ioctl`, and a futex wake with junk where a wait's timeout goes.
+
 ## 0.0.36 (2026-12-06)
 
 - Sixteen tools in `/bin`, written in Simpler: ls, cat, echo, head, tail,

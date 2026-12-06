@@ -242,9 +242,9 @@ has "bigmem: 8 GiB set aside, 2 GiB used and given back" \
     && ok "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused" \
     || bad "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused"
 type_line "wall"
-has "wall: the base's memory, the ports and the interrupt flag are out of reach" \
-    && ok "programs run in ring 3: one that reads the base's memory, a port or cli is ended" \
-    || bad "programs run in ring 3: one that reads the base's memory, a port or cli is ended"
+has "wall: the base's memory, the ports, the interrupt flag and a thread's saved registers are out of reach, also through system calls" \
+    && ok "programs run in ring 3 (reading the base's memory, a port or cli ends them), and system calls on kernel stacks, with each address checked" \
+    || bad "programs run in ring 3 (reading the base's memory, a port or cli ends them), and system calls on kernel stacks, with each address checked"
 type_line "ps"
 has " R ps" \
     && ok "ps, a tool in Simpler, lists the programs from /proc/ps" \

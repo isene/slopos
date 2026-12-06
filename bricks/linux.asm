@@ -13,6 +13,10 @@
 LX_VIRT  equ 0x400000           ; where a program starts
 LX_GIB   equ 64                 ; a program's room, in GiB
 LX_TOP   equ LX_GIB << 30
+%macro UPTR 2                   ; go to %2 unless address %1 is in the program's room
+        cmp %1, [lx_utop]
+        jae %2
+%endmacro
 LX_STK   equ LX_TOP - 0x200000  ; its stack: the last 2 MiB
 LX_PROCS equ 128                ; programs and threads at once
 LX_FDS   equ 128                ; open files per program
@@ -44,7 +48,7 @@ P_STATE  equ 0                  ; dd
 P_PID    equ 4
 P_PPID   equ 8
 P_STATUS equ 12                 ; how it ended, for wait4
-P_RSP    equ 16                 ; its stack pointer while it waits
+P_RSP    equ 16                 ; its kernel stack pointer while it waits
 P_PD     equ 24                 ; its table of page directories, one per GiB
 P_BRK    equ 32                 ; mmap hands out memory from here up
 P_WAKE   equ 40                 ; when to wake it (ms since boot), 0 for no limit
@@ -62,7 +66,9 @@ P_FUTEX  equ P_FS + 8           ; dq: the futex word it waits on, 0 once woken
 P_CTID   equ P_FUTEX + 8        ; dq: its tid word, zeroed when the thread ends
 P_FX     equ (P_CTID + 8 + 63) / 64 * 64       ; FX_SIZE: its SSE and AVX registers while
 P_TGID   equ P_FX + FX_SIZE     ; it waits. dd: its program's pid; a thread has its own P_PID
+P_KTOP   equ P_TGID + 8         ; dq: the top of its kernel stack, where its system calls run
 P_SIZE   equ (P_TGID + 16 + 63) / 64 * 64
+KST      equ 16384              ; a kernel stack: 16 KiB for each slot
 FX_SIZE  equ 1024               ; XSAVE with x87, SSE and AVX takes 832 bytes
 
 ; An open file
@@ -469,15 +475,9 @@ lx_start:
         add rax, rcx
         mov [lx_rings], rax
         lea rdi, [lx_procs]     ; each program slot has its table of page directories;
-        lea rsi, [lx_pds]       ; past its room it sees what the base sees
-        mov ecx, LX_PROCS
+        lea rsi, [lx_pds]       ; past its room the table is empty, so an address there
+        mov ecx, LX_PROCS       ; reaches nothing, not even in a system call
 .pd:    mov [rdi + P_PD], rsi
-        mov edx, LX_GIB
-.pdi:   mov rax, [pdpt_low + rdx * 8]
-        mov [rsi + rdx * 8], rax
-        inc edx
-        cmp edx, 512
-        jb .pdi
         add rdi, P_SIZE
         add rsi, 4096
         dec ecx
@@ -486,6 +486,18 @@ lx_start:
         mov [pf_hook], rax
         lea rax, [lx_preempt]   ; and a program that runs through a tick lets others run
         mov [tick_hook], rax
+        lea rsi, [lx_calls]     ; the system calls, by number
+.sy:    mov eax, [rsi]
+        cmp eax, -1
+        je .sydone
+        movzx ecx, ax
+        shr eax, 16
+        mov [lx_cmask + rcx], al
+        mov rdx, [rsi + 4]
+        mov [lx_ctab + rcx * 8], rdx
+        add rsi, 12
+        jmp .sy
+.sydone:
         lea rax, [lx_rampd]     ; lx_ram is the top GiB
         lea rcx, [image]
         sub rax, rcx
@@ -663,11 +675,18 @@ lx_spawn:
         call lx_load
         test rax, rax
         jz .fail
-        sub rdx, 56             ; a frame for lx_enter that "returns" to lx_ustart,
-        mov [rdx], rax          ; with its start in r15
+        mov rdi, [rbx + P_KTOP] ; on its kernel stack, a frame for lx_enter that
+        sub rdi, 56             ; "returns" to lx_ustart, with its start in r15, its
+        mov [rdi], rax          ; stack in r14, and nothing of ours in the rest
+        mov [rdi + 8], rdx
+        xor eax, eax
+        mov [rdi + 16], rax
+        mov [rdi + 24], rax
+        mov [rdi + 32], rax
+        mov [rdi + 40], rax
         lea rax, [lx_ustart]
-        mov [rdx + 48], rax
-        mov [rbx + P_RSP], rdx
+        mov [rdi + 48], rax
+        mov [rbx + P_RSP], rdi
         lea rsi, [lx_fpu0]
         lea rdi, [rbx + P_FX]
         mov ecx, FX_SIZE / 8
@@ -794,31 +813,15 @@ lx_yield equ lx_leave           ; it stays runnable: lx_run comes back to it
 ; program the tick broke into waits its turn, as if it had called sched_yield, so a
 ; thread that spins on a lock lets the thread holding it run. What the base saved
 ; (136 bytes: our way back, nine registers, the line, and the CPU's frame) moves to
-; the program's own stack, as a system call's registers do, first giving that
-; memory a piece if it has none.
+; the top of the thread's kernel stack, which is empty while it runs its own code.
 lx_preempt:
-        cmp qword [rsp + 96], 0         ; the CPU's frame: where it broke in. Programs
-        jl .r                           ; run in ring 0 too; ours is the high half
-        cmp qword [lx_cur], 0
-        je .r
-        mov rdi, [rsp + 120]            ; the program's stack pointer
-        sub rdi, 128 + 136              ; past the 128 bytes it may still use
-        and rdi, -16
-        cmp rdi, LX_VIRT
-        jb .r
-        mov rax, LX_TOP - 136
-        cmp rdi, rax
-        jae .r
-        push rdi
-        call lx_map
-        mov rdi, [rsp]
-        add rdi, 135
-        test rax, rax
-        jz .no
-        call lx_map
-.no:    pop rdi
-        test rax, rax
+        test byte [rsp + 104], 3        ; the CPU's frame: broke into ring 3, a program?
         jz .r
+        mov rdi, [lx_cur]
+        test rdi, rdi
+        jz .r
+        mov rdi, [rdi + P_KTOP]
+        sub rdi, 136
         lea rsi, [rsp]
         mov rdx, rdi
         mov ecx, 136 / 8
@@ -911,10 +914,13 @@ lx_dec: push rbx                ; write eax in decimal at rdi
 ; ---- System calls ----
 
 ; The syscall instruction lands here: rax = the call, rdi rsi rdx r10 r8 r9 = its
-; arguments, rcx = where to go back, r11 = the program's flags. We stay on the
-; program's stack, past the 128 bytes below it that the program may still use.
+; arguments, rcx = where to go back, r11 = the program's flags. Interrupts are off
+; (FMASK); the call runs on this thread's own kernel stack, out of the program's reach.
 lx_syscall:
-        lea rsp, [rsp - 128]
+        mov [lx_ursp], rsp
+        mov rsp, [lx_cur]
+        mov rsp, [rsp + P_KTOP]
+        push qword [lx_ursp]    ; the program's stack pointer
         push rcx
         push r11
         push rdi
@@ -923,15 +929,36 @@ lx_syscall:
         push r8
         push r9
         push r10
-        lea r11, [lx_calls]
-.find:  mov ecx, [r11]
-        cmp ecx, -1
-        je .nosys
-        cmp eax, ecx
-        je .found
-        add r11, 12
-        jmp .find
-.found: call [r11 + 4]
+        cmp rax, LX_NSYS
+        jae .nosys
+        movzx ecx, byte [lx_cmask + rax]
+        test ecx, ecx
+        jnz .ptrs
+.call:  mov r11, [lx_ctab + rax * 8]
+        test r11, r11
+        jz .nosys
+        call r11
+        jmp .back
+.ptrs:  test cl, 1              ; each argument that is an address must be in the
+        jz .p1                  ; program's room, or the call writes or reads ours
+        UPTR rdi, .efault
+.p1:    test cl, 2
+        jz .p2
+        UPTR rsi, .efault
+.p2:    test cl, 4
+        jz .p3
+        UPTR rdx, .efault
+.p3:    test cl, 8
+        jz .p4
+        UPTR r10, .efault
+.p4:    test cl, 16
+        jz .p5
+        UPTR r8, .efault
+.p5:    test cl, 32
+        jz .call
+        UPTR r9, .efault
+        jmp .call
+.efault: mov rax, -14           ; EFAULT
         jmp .back
 .nosys: mov rax, -38            ; ENOSYS: not here
 .back:  pop r10
@@ -943,140 +970,169 @@ lx_syscall:
         pop r11                 ; the program's flags, with no rights to ports
         and r11d, ~0x3000
         pop rcx                 ; where it goes on
-        lea rsp, [rsp + 128]
+        pop rsp                 ; its own stack
         o64 sysret              ; back to ring 3
 
-; lx_ustart: a new program's first step, from lx_enter: into ring 3 at its start (r15).
+; lx_ustart: a program's first step, from lx_enter or execve: into ring 3 at its start
+; (r15) on its stack (r14), with no register holding anything of ours.
 lx_ustart:
+        mov rax, LX_TOP         ; a start outside its room would fault in sysret,
+        cmp r15, rax            ; in ring 0
+        jae .bad
         mov rcx, r15
-        xor r15d, r15d
+        mov rsp, r14
+        xor eax, eax
+        xor ebx, ebx
         xor edx, edx            ; Linux starts a program with rdx = 0
+        xor esi, esi
+        xor edi, edi
+        xor ebp, ebp
+        xor r8d, r8d
+        xor r9d, r9d
+        xor r10d, r10d
+        xor r12d, r12d
+        xor r13d, r13d
+        xor r14d, r14d
+        xor r15d, r15d
         mov r11d, 0x202         ; and interrupts on
         o64 sysret
+.bad:   mov esi, 11             ; as if killed by SIGSEGV
+        jmp lx_die
 
 %macro LXCALL 2
         dd %1
         dq %2
 %endmacro
+; LXSYS number, handler, which arguments are addresses: 1 rdi, 2 rsi, 4 rdx, 8 r10,
+; 16 r8, 32 r9. Addresses inside what they point to are checked where they are read.
+%macro LXSYS 2-3 0
+        dd %1 | (%3 << 16)
+        dq %2
+%endmacro
+LX_NSYS equ 320                 ; calls 0 to 319
 lx_calls:                       ; the Linux system calls answered here
-        LXCALL 0, lx_read
-        LXCALL 1, lx_write
-        LXCALL 2, lx_open
-        LXCALL 3, lx_close
-        LXCALL 4, lx_stat
-        LXCALL 5, lx_fstat
-        LXCALL 6, lx_stat       ; lstat: there are no links
-        LXCALL 7, lx_poll
-        LXCALL 8, lx_lseek
-        LXCALL 9, lx_mmap
-        LXCALL 10, lx_zero      ; mprotect
-        LXCALL 11, lx_munmap
-        LXCALL 12, lx_zero      ; brk: none, so musl's malloc takes mmap
-        LXCALL 13, lx_sigaction
-        LXCALL 14, lx_zero      ; rt_sigprocmask
-        LXCALL 16, lx_ioctl
-        LXCALL 17, lx_pread
-        LXCALL 18, lx_pwrite
-        LXCALL 19, lx_readv
-        LXCALL 20, lx_writev
-        LXCALL 21, lx_access
-        LXCALL 22, lx_pipe
-        LXCALL 24, lx_yield     ; sched_yield
-        LXCALL 28, lx_zero      ; madvise
-        LXCALL 32, lx_dup
-        LXCALL 33, lx_dup2
-        LXCALL 35, lx_nanosleep
-        LXCALL 39, lx_getpid
-        LXCALL 41, lx_socket
-        LXCALL 42, lx_connect
-        LXCALL 43, lx_accept
-        LXCALL 44, lx_write.from        ; sendto
-        LXCALL 45, lx_read.from ; recvfrom
-        LXCALL 46, lx_sendmsg
-        LXCALL 47, lx_recvmsg
-        LXCALL 48, lx_zero      ; shutdown
-        LXCALL 49, lx_bind
-        LXCALL 50, lx_listen
-        LXCALL 51, lx_sockname
-        LXCALL 52, lx_peername
-        LXCALL 53, lx_socketpair
-        LXCALL 54, lx_zero      ; setsockopt
-        LXCALL 55, lx_getsockopt
-        LXCALL 56, lx_clone
-        LXCALL 57, lx_fork
-        LXCALL 58, lx_fork      ; vfork
-        LXCALL 59, lx_execve
-        LXCALL 60, lx_exit
-        LXCALL 61, lx_wait4
-        LXCALL 62, lx_kill
-        LXCALL 72, lx_fcntl
-        LXCALL 79, lx_getcwd
-        LXCALL 73, lx_zero      ; flock: one program at a time anyway
-        LXCALL 74, lx_zero      ; fsync: the files are in memory
-        LXCALL 75, lx_zero      ; fdatasync
-        LXCALL 80, lx_chdir
-        LXCALL 81, lx_zero      ; fchdir
-        LXCALL 82, lx_rename
-        LXCALL 83, lx_mkdir
-        LXCALL 84, lx_zero      ; rmdir
-        LXCALL 85, lx_creat
-        LXCALL 87, lx_unlink
-        LXCALL 89, lx_einval    ; readlink: there are no links
-        LXCALL 90, lx_zero      ; chmod
-        LXCALL 91, lx_zero      ; fchmod
-        LXCALL 95, lx_umask
-        LXCALL 96, lx_gettimeofday
-        LXCALL 99, lx_sysinfo
-        LXCALL 102, lx_zero     ; getuid
-        LXCALL 104, lx_zero     ; getgid
-        LXCALL 107, lx_zero     ; geteuid
-        LXCALL 108, lx_zero     ; getegid
-        LXCALL 109, lx_zero     ; setpgid
-        LXCALL 110, lx_getppid
-        LXCALL 111, lx_getpgid  ; getpgrp
-        LXCALL 112, lx_getpid   ; setsid
-        LXCALL 121, lx_getpgid
-        LXCALL 124, lx_getpgid  ; getsid
-        LXCALL 131, lx_zero     ; sigaltstack
-        LXCALL 157, lx_zero     ; prctl
-        LXCALL 158, lx_archprctl
-        LXCALL 201, lx_time
-        LXCALL 186, lx_gettid
-        LXCALL 202, lx_futex
-        LXCALL 213, lx_epcreate ; epoll_create
-        LXCALL 217, lx_getdents
-        LXCALL 218, lx_gettid   ; set_tid_address
-        LXCALL 228, lx_clock
-        LXCALL 230, lx_clocksleep
-        LXCALL 231, lx_exitgrp
-        LXCALL 232, lx_epwait   ; epoll_wait
-        LXCALL 233, lx_epctl
-        LXCALL 273, lx_zero     ; set_robust_list
-        LXCALL 281, lx_epwait   ; epoll_pwait
-        LXCALL 282, lx_signalfd
-        LXCALL 288, lx_accept4
-        LXCALL 289, lx_signalfd4
-        LXCALL 291, lx_epcreate ; epoll_create1
-        LXCALL 292, lx_dup2     ; dup3
-        LXCALL 293, lx_pipe2
-        LXCALL 318, lx_random   ; getrandom
-        LXCALL 77, lx_ftruncate
-        LXCALL 63, lx_uname
-        LXCALL 284, lx_eventfd
-        LXCALL 290, lx_eventfd2
-        LXCALL 283, lx_timerfd
-        LXCALL 286, lx_timerset
-        LXCALL 319, lx_memfd    ; memfd_create
-        LXCALL 307, lx_sendmmsg
-        LXCALL 257, lx_openat
-        LXCALL 262, lx_fstatat
-        LXCALL 302, lx_prlimit
-        LXCALL 271, lx_ppoll
+        LXSYS 0, lx_read, 2
+        LXSYS 1, lx_write, 2
+        LXSYS 2, lx_open, 1
+        LXSYS 3, lx_close
+        LXSYS 4, lx_stat, 3
+        LXSYS 5, lx_fstat, 2
+        LXSYS 6, lx_stat, 3       ; lstat: there are no links
+        LXSYS 7, lx_poll, 1
+        LXSYS 8, lx_lseek
+        LXSYS 9, lx_mmap
+        LXSYS 10, lx_zero      ; mprotect
+        LXSYS 11, lx_munmap
+        LXSYS 12, lx_zero      ; brk: none, so musl's malloc takes mmap
+        LXSYS 13, lx_sigaction, 6
+        LXSYS 14, lx_zero      ; rt_sigprocmask
+        LXSYS 16, lx_ioctl
+        LXSYS 17, lx_pread, 2
+        LXSYS 18, lx_pwrite, 2
+        LXSYS 19, lx_readv, 2
+        LXSYS 20, lx_writev, 2
+        LXSYS 21, lx_access, 1
+        LXSYS 22, lx_pipe, 1
+        LXSYS 24, lx_yield     ; sched_yield
+        LXSYS 28, lx_zero      ; madvise
+        LXSYS 32, lx_dup
+        LXSYS 33, lx_dup2
+        LXSYS 35, lx_nanosleep, 3
+        LXSYS 39, lx_getpid
+        LXSYS 41, lx_socket
+        LXSYS 42, lx_connect, 2
+        LXSYS 43, lx_accept, 6
+        LXSYS 44, lx_write.from, 18        ; sendto
+        LXSYS 45, lx_read.from, 50 ; recvfrom
+        LXSYS 46, lx_sendmsg, 2
+        LXSYS 47, lx_recvmsg, 2
+        LXSYS 48, lx_zero      ; shutdown
+        LXSYS 49, lx_bind, 2
+        LXSYS 50, lx_listen
+        LXSYS 51, lx_sockname, 6
+        LXSYS 52, lx_peername, 6
+        LXSYS 53, lx_socketpair, 8
+        LXSYS 54, lx_zero      ; setsockopt
+        LXSYS 55, lx_getsockopt, 24
+        LXSYS 56, lx_clone
+        LXSYS 57, lx_fork
+        LXSYS 58, lx_fork      ; vfork
+        LXSYS 59, lx_execve, 7
+        LXSYS 60, lx_exit
+        LXSYS 61, lx_wait4, 10
+        LXSYS 62, lx_kill
+        LXSYS 72, lx_fcntl
+        LXSYS 79, lx_getcwd, 1
+        LXSYS 73, lx_zero      ; flock: one program at a time anyway
+        LXSYS 74, lx_zero      ; fsync: the files are in memory
+        LXSYS 75, lx_zero      ; fdatasync
+        LXSYS 80, lx_chdir, 1
+        LXSYS 81, lx_zero      ; fchdir
+        LXSYS 82, lx_rename, 3
+        LXSYS 83, lx_mkdir, 1
+        LXSYS 84, lx_zero      ; rmdir
+        LXSYS 85, lx_creat, 1
+        LXSYS 87, lx_unlink, 1
+        LXSYS 89, lx_einval    ; readlink: there are no links
+        LXSYS 90, lx_zero      ; chmod
+        LXSYS 91, lx_zero      ; fchmod
+        LXSYS 95, lx_umask
+        LXSYS 96, lx_gettimeofday, 3
+        LXSYS 99, lx_sysinfo, 1
+        LXSYS 102, lx_zero     ; getuid
+        LXSYS 104, lx_zero     ; getgid
+        LXSYS 107, lx_zero     ; geteuid
+        LXSYS 108, lx_zero     ; getegid
+        LXSYS 109, lx_zero     ; setpgid
+        LXSYS 110, lx_getppid
+        LXSYS 111, lx_getpgid  ; getpgrp
+        LXSYS 112, lx_getpid   ; setsid
+        LXSYS 121, lx_getpgid
+        LXSYS 124, lx_getpgid  ; getsid
+        LXSYS 131, lx_zero     ; sigaltstack
+        LXSYS 157, lx_zero     ; prctl
+        LXSYS 158, lx_archprctl, 2
+        LXSYS 201, lx_time, 1
+        LXSYS 186, lx_gettid
+        LXSYS 202, lx_futex, 1
+        LXSYS 213, lx_epcreate ; epoll_create
+        LXSYS 217, lx_getdents, 2
+        LXSYS 218, lx_gettid   ; set_tid_address
+        LXSYS 228, lx_clock, 2
+        LXSYS 230, lx_clocksleep, 12
+        LXSYS 231, lx_exitgrp
+        LXSYS 232, lx_epwait, 2   ; epoll_wait
+        LXSYS 233, lx_epctl, 8
+        LXSYS 273, lx_zero     ; set_robust_list
+        LXSYS 281, lx_epwait, 2   ; epoll_pwait
+        LXSYS 282, lx_signalfd, 2
+        LXSYS 288, lx_accept4, 6
+        LXSYS 289, lx_signalfd4, 2
+        LXSYS 291, lx_epcreate ; epoll_create1
+        LXSYS 292, lx_dup2     ; dup3
+        LXSYS 293, lx_pipe2, 1
+        LXSYS 318, lx_random, 1   ; getrandom
+        LXSYS 77, lx_ftruncate
+        LXSYS 63, lx_uname, 1
+        LXSYS 284, lx_eventfd
+        LXSYS 290, lx_eventfd2
+        LXSYS 283, lx_timerfd
+        LXSYS 286, lx_timerset, 12
+        LXSYS 319, lx_memfd, 1    ; memfd_create
+        LXSYS 307, lx_sendmmsg, 2
+        LXSYS 257, lx_openat, 2
+        LXSYS 262, lx_fstatat, 6
+        LXSYS 302, lx_prlimit, 12
+        LXSYS 271, lx_ppoll, 5
         dd -1
 
 lx_zero:
         xor eax, eax
         ret
+lx_efault:
+        mov rax, -14
+        ret
+lx_utop: dq LX_TOP              ; the end of a program's room, for UPTR
 lx_enoent:
         mov rax, -2
         ret
@@ -1297,14 +1353,16 @@ lx_pf:  push rax
         pop rax
         add rsp, 16             ; the fault number and error code
         iretq
-.ram:   shr edi, 21             ; its place in lx_rampd
+.ram:   test byte [rsp + 40], 4 ; 4 = a program touched it: the files are the base's
+        jnz .no
+        shr edi, 21             ; its place in lx_rampd
         and edi, 511
         lea rdx, [lx_rampd + rdi * 8]
         cld
         call lx_chunk
         test rax, rax
         jz .no
-        or rax, 0x87            ; present, writable, the program's, 2 MiB
+        or rax, 0x83            ; present, writable, 2 MiB
         mov [rdx], rax
         jmp .on
 .no:    pop rdi
@@ -1487,7 +1545,9 @@ lx_mfixed:
         jnz lx_einval
         cmp rdi, LX_VIRT
         jb lx_einval
-        lea r11, [rdi + rsi]    ; r11 = the end
+        mov r11, rdi            ; r11 = the end
+        add r11, rsi
+        jc lx_einval
         mov rax, LX_STK
         cmp r11, rax
         ja lx_einval
@@ -1540,15 +1600,13 @@ lx_munmap:                      ; munmap(addr, n): whole 2 MiB pieces go back to
         and rsi, -0x1000
         cmp rdi, LX_VIRT
         jb lx_zero
-        lea rax, [rdi + rsi]
+        mov rax, rdi
+        add rax, rsi
+        jc lx_zero
         mov rdx, LX_STK
         cmp rax, rdx
         ja lx_zero
-        cmp rsp, rdi            ; a thread taking away its own stack as it ends: keep it
-        jb .give
-        cmp rsp, rax
-        jb lx_zero
-.give:  call lx_drop
+        call lx_drop            ; a thread's own stack too: this runs on a kernel stack
         call lx_owner
         lea rax, [rdi + rsi]
         cmp rax, [rcx + P_BRK]
@@ -1600,6 +1658,12 @@ lx_newproc:
         mov [rdx + P_PD], rdi
         mov ecx, LX_GIB         ; no page directories yet; past them, the base's
         rep stosq
+        mov rax, [rdx + P_PD]   ; its kernel stack: 16 KiB for its 4 KiB page directory
+        lea rcx, [lx_pds]
+        sub rax, rcx
+        lea rcx, [lx_tstacks + KST]
+        lea rax, [rcx + rax * 4]
+        mov [rdx + P_KTOP], rax
         inc dword [lx_nextpid]
         mov eax, [lx_nextpid]
         mov [rdx + P_PID], eax
@@ -1842,20 +1906,32 @@ lx_fork:                        ; fork: a copy of the program, which gets 0
         call lx_newproc
         test rax, rax
         jz lx_eagain
-        lea rcx, [.child]       ; the copy's stack: where it goes on, six registers
-        push rcx
-        push rbx
-        push rbp
-        push r12
-        push r13
-        push r14
-        push r15
-        mov [rax + P_RSP], rsp
+        mov rcx, [lx_cur]       ; the copy's kernel stack: this one, from here to its
+        mov rdx, [rcx + P_KTOP] ; top (lx_syscall's registers), then a frame for
+        sub rdx, rsp            ; lx_enter: where it goes on, six registers
+        mov rdi, [rax + P_KTOP]
+        sub rdi, rdx
+        push rdi
+        mov rsi, rsp
+        add rsi, 8
+        mov rcx, rdx
+        shr rcx, 3
+        cld
+        rep movsq
+        pop rdi
+        lea rcx, [.child]
+        mov [rdi - 8], rcx
+        mov [rdi - 16], rbx
+        mov [rdi - 24], rbp
+        mov [rdi - 32], r12
+        mov [rdi - 40], r13
+        mov [rdi - 48], r14
+        mov [rdi - 56], r15
+        sub rdi, 56
+        mov [rax + P_RSP], rdi
         mov rdi, rax
         FPSAVE [rdi + P_FX]
-        call lx_copy            ; the stack with that frame is copied too
-        add rsp, 56
-        ret
+        jmp lx_copy
 .child: xor eax, eax
         ret
 
@@ -1864,7 +1940,16 @@ lx_clone:                       ; clone(flags, stack, ptid, ctid, tls)
         jz lx_fork
         test rsi, rsi
         jz lx_fork
-        push rbx
+        test edi, 0x80000       ; CLONE_SETTLS: the FS base, which must be the program's
+        jz .ck1
+        UPTR r8, lx_efault
+.ck1:   test edi, 0x200000      ; CLONE_CHILD_CLEARTID: zeroed when the thread ends
+        jz .ck2
+        UPTR r10, lx_efault
+.ck2:   test edi, 0x100000      ; CLONE_PARENT_SETTID: written now
+        jz .ck3
+        UPTR rdx, lx_efault
+.ck3:   push rbx
         push r12
         push r13
         lea r12, [rsp + 32]     ; what lx_syscall saved: r10 r9 r8 rdx rsi rdi r11 rcx
@@ -1911,8 +1996,10 @@ lx_clone:                       ; clone(flags, stack, ptid, ctid, tls)
         jz .stack
         mov rcx, [r12 + 24]
         mov [rcx], eax
-.stack: mov rdi, [r12 + 32]     ; on its stack: this call's saved registers, below the
-        sub rdi, 200            ; 128 bytes lx_syscall skips, then a frame for lx_enter
+.stack: mov rdi, [rbx + P_KTOP] ; on its kernel stack: its own stack pointer, this
+        mov rax, [r12 + 32]     ; call's saved registers, then a frame for lx_enter
+        mov [rdi - 8], rax
+        sub rdi, 80
         lea rsi, [r12 - 8]
         mov ecx, 9
         rep movsq
@@ -1965,7 +2052,10 @@ lx_futex:                       ; futex(addr, op, val, timeout): wait on a word,
         je .wait
         cmp eax, 9              ; FUTEX_WAIT_BITSET: the timeout is a clock time
         jne .nosys
-.wait:  cmp [rdi], edx
+.wait:  test r10, r10           ; a timeout, if any, must be in the program's room
+        jz .wt
+        UPTR r10, lx_efault
+.wt:    cmp [rdi], edx
         jne lx_eagain
         push rbx
         push r12
@@ -2332,11 +2422,9 @@ lx_execve:                      ; execve(path, words, settings): replace the pro
         call lx_load
         test rax, rax
         jz .nomem
-        mov rsp, rdx
-        mov rcx, rax
-        xor edx, edx            ; Linux starts a program with rdx = 0
-        mov r11d, 0x202         ; and interrupts on
-        o64 sysret              ; in ring 3
+        mov r15, rax
+        mov r14, rdx
+        jmp lx_ustart
 .nomem: mov esi, 127 << 8
         jmp lx_die
 .fail:  pop rcx
@@ -2420,14 +2508,14 @@ lx_gather:
         mov [lx_args_end], rdi
         xor eax, eax
         ret
-.big:   mov rax, -7
-        ret
-.list:  xor ecx, ecx            ; r10 = strings, ended by a 0 pointer; ecx = how many
-        test r10, r10
+.big:   ret
+.list:  xor ecx, ecx            ; r10 = strings, ended by a 0 pointer; ecx = how many;
+        test r10, r10           ; CF = 1 and rax = the error if they do not fit
         jz .done
 .item:  mov r8, [r10 + rcx * 8]
         test r8, r8
         jz .done
+        UPTR r8, .out
 .ch:    cmp rdi, r9
         jae .full
         mov al, [r8]
@@ -2440,7 +2528,11 @@ lx_gather:
         jmp .item
 .done:  clc
         ret
-.full:  stc
+.full:  mov rax, -7             ; E2BIG
+        stc
+        ret
+.out:   mov rax, -14            ; one that is not in the program's room
+        stc
         ret
 
 ; lx_load: rsi = a checked program's entry. Put it in the current program's empty
@@ -3779,7 +3871,10 @@ lx_pwrite:                      ; pwrite(fd, buf, n, offset): files only
 
 lx_writev:                      ; writev(fd, iov, count)
         xor r8d, r8d
-.from:  call lx_fd              ; a packet socket sends the buffers as one packet
+.from:  UPTR rsi, lx_efault
+        call lx_iovok
+        jc lx_efault
+        call lx_fd              ; a packet socket sends the buffers as one packet
         test rax, rax
         jz .v0
         cmp dword [rax + F_TYPE], FT_SOCK
@@ -3801,7 +3896,8 @@ lx_writev:                      ; writev(fd, iov, count)
         mov rdx, [rbx + 8]
         test rdx, rdx
         jz .n
-        push rdx
+        UPTR rsi, .fault        ; again: the write before may have waited, and another
+        push rdx                ; thread changed it
         call lx_write
         pop rdx
         test rax, rax
@@ -3812,6 +3908,7 @@ lx_writev:                      ; writev(fd, iov, count)
 .n:     add rbx, 16
         dec r12
         jmp .v
+.fault: mov rax, -14
 .err:   test r13, r13
         jz .out
 .done:  mov rax, r13
@@ -3821,9 +3918,33 @@ lx_writev:                      ; writev(fd, iov, count)
         pop rbx
         ret
 
+; lx_iovok: rsi = iovecs, rdx = how many. CF = 1 unless there are at most 1024, each
+; buffer starts in the program's room, and the sizes add up to less than 2^63; r11 =
+; that sum. Changes rax rcx r11.
+lx_iovok:
+        cmp rdx, 1024
+        ja .bad
+        xor ecx, ecx
+        xor r11d, r11d
+.i:     cmp rcx, rdx
+        jae .r                  ; with CF = 0
+        mov rax, rcx
+        shl rax, 4
+        add r11, [rsi + rax + 8]
+        jc .bad
+        js .bad
+        mov rax, [rsi + rax]
+        inc rcx
+        UPTR rax, .bad
+        jmp .i
+.bad:   stc
+.r:     ret
+
 lx_readv:                       ; readv(fd, iov, count): into the first buffer that has room
         xor r8d, r8d
-.from:
+.from:  UPTR rsi, lx_efault
+        call lx_iovok
+        jc lx_efault
 .v:     test rdx, rdx
         jz lx_zero
         cmp qword [rsi + 8], 0
@@ -3849,6 +3970,7 @@ lx_sendmsg:                     ; sendmsg(fd, msg, flags): its buffers, and the 
         mov rbx, [r13 + 32]     ; msg_control
         test rbx, rbx
         jz .data
+        UPTR rbx, .fault
         cmp qword [r13 + 40], 16
         jb .data
         cmp dword [rax + F_TYPE], FT_SOCK
@@ -3880,7 +4002,10 @@ lx_sendmsg:                     ; sendmsg(fd, msg, flags): its buffers, and the 
         mov rsi, [r13 + 16]
         mov rdx, [r13 + 24]
         mov r8, [r13]           ; msg_name: where a datagram goes
+        UPTR r8, .fault
         call lx_writev.from
+        jmp .out
+.fault: mov rax, -14
         jmp .out
 .bad:   mov rax, -9
 .out:   pop r15
@@ -3931,6 +4056,8 @@ lx_recvmsg:                     ; recvmsg(fd, msg, flags): bytes, and the fds th
         mov rsi, [r13 + 16]
         mov rdx, [r13 + 24]
         mov r8, [r13]           ; msg_name: who sent a datagram
+        mov rax, -14
+        UPTR r8, .out
         lea r9, [r13 + 8]
         call lx_readv.from
         mov rbx, rax
@@ -3946,8 +4073,10 @@ lx_recvmsg:                     ; recvmsg(fd, msg, flags): bytes, and the fds th
         mov r14, [rax + F_A]    ; the channel in
         test r14, r14
         js .none
-        cmp qword [r13 + 32], 0
-        je .none
+        mov rax, [r13 + 32]     ; read after the wait, so checked after it
+        test rax, rax
+        jz .none
+        UPTR rax, .none
         mov r12, [r13 + 40]     ; room for this many fds
         sub r12, 16
         jb .none
@@ -4956,19 +5085,16 @@ lx_pktput:
         mov r12d, ecx
         mov r13, rsi
         mov r14, rdx
-        xor r15d, r15d          ; the packet's size
-        xor ecx, ecx
-.sum:   cmp rcx, r14
-        jae .big
-        mov rax, rcx
-        shl rax, 4
-        add r15, [r13 + rax + 8]
-        inc rcx
-        jmp .sum
-.big:   mov rax, -90            ; EMSGSIZE
+.size:  mov rsi, r13            ; its buffers, checked again after each wait, since
+        mov rdx, r14            ; another thread may change them
+        call lx_iovok
+        mov rax, -14
+        jc .out
+        mov r15, r11            ; the packet's size
+        mov rax, -90            ; EMSGSIZE
         cmp r15, 0x10000 - 4
         ja .out
-.again: mov eax, r12d
+        mov eax, r12d
         shl eax, 4
         cmp dword [lx_chans + rax + CH_R], 0
         je .pipe
@@ -4982,7 +5108,7 @@ lx_pktput:
         test dword [rbx + F_FLAGS], 0x800
         jnz .out
         call lx_sleep
-        jmp .again
+        jmp .size
 .put:   push r15
         mov ecx, r12d
         mov rsi, rsp
@@ -7940,7 +8066,8 @@ lx_ioctl:                       ; ioctl(fd, request, arg)
         call lx_fd
         test rax, rax
         jz lx_ebadf
-        cmp esi, 0x5421         ; FIONBIO
+        UPTR rdx, .far
+.near:  cmp esi, 0x5421         ; FIONBIO
         je .nbio
         cmp esi, 0x802C542A     ; TCGETS2: musl asks this way; the plain call answers
         jne .t2
@@ -7965,6 +8092,15 @@ lx_ioctl:                       ; ioctl(fd, request, arg)
         je lx_dspctl
         mov rax, -25            ; ENOTTY
         ret
+.far:   cmp esi, 0x641E         ; DRM SET_MASTER and DROP_MASTER take no argument
+        je .near
+        cmp esi, 0x641F
+        je .near
+        cmp esi, 0x5422         ; TIOCNOTTY
+        je .near
+        cmp esi, 0x540E         ; TIOCSCTTY: a number
+        je .near
+        jmp lx_efault
 .nbio:  mov ecx, [rdx]
         test ecx, ecx
         setnz cl
@@ -8205,18 +8341,21 @@ lx_dres:
         mov rcx, [rdx + 8]
         test rcx, rcx
         jz .c1
+        UPTR rcx, lx_efault
         cmp dword [rdx + 36], 1
         jb .c1
         mov dword [rcx], LX_CRTC
 .c1:    mov rcx, [rdx + 16]
         test rcx, rcx
         jz .c2
+        UPTR rcx, lx_efault
         cmp dword [rdx + 40], 1
         jb .c2
         mov dword [rcx], LX_CONN
 .c2:    mov rcx, [rdx + 24]
         test rcx, rcx
         jz .c3
+        UPTR rcx, lx_efault
         cmp dword [rdx + 44], 1
         jb .c3
         mov dword [rcx], LX_ENC
@@ -8234,6 +8373,7 @@ lx_dconn:
         mov rcx, [rdx + 8]
         test rcx, rcx
         jz .m
+        UPTR rcx, lx_efault
         cmp dword [rdx + 32], 1
         jb .m
         push rdx
@@ -8243,6 +8383,7 @@ lx_dconn:
 .m:     mov rcx, [rdx]
         test rcx, rcx
         jz .e
+        UPTR rcx, lx_efault
         cmp dword [rdx + 40], 1
         jb .e
         mov dword [rcx], LX_ENC
@@ -8747,4 +8888,9 @@ lx_pds:         resb LX_PROCS * 4096    ; each program's table of page directori
 lx_args:        resb LX_ARGS    ; dd words, dd settings, then the strings
                 resb 8192       ; a stack for execve and endings, off the program's own
 lx_kstack_top:
+        alignb 16
+lx_tstacks:     resb LX_PROCS * KST     ; a kernel stack for each slot
+lx_ursp:        resq 1          ; a program's stack pointer, between syscall and its push
+lx_ctab:        resq LX_NSYS    ; each system call's handler, or 0
+lx_cmask:       resb LX_NSYS    ; and which of its arguments are addresses
 section .text
