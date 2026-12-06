@@ -1,0 +1,22 @@
+// printenv: the value of each variable named, one per line, as Linux's printenv. Exit status 1
+// when one is not set. With no names it hands over to env, which prints them all.
+runs "env"
+
+main(sys) {
+  if sys.args.length == 0 {
+    sys.screen.part(sys.programs.run("env", []))
+    return
+  }
+  missing = false
+  for name in sys.args {
+    v = sys.env.var(name)
+    if v == "" {
+      missing = true
+    } else {
+      sys.screen.print(v)
+    }
+  }
+  if missing {
+    exit(1)
+  }
+}

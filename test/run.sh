@@ -332,6 +332,14 @@ type_line "dash -c 'cal 2 2024 | sed -n 3p | sed s/^/CA/; nproc | sed s/^/NP/; p
 seen "CA             1  2  3" && seen "NP1" && seen "EXa   b" \
     && ok "cal lays out a month, nproc counts one CPU, and expand turns a tab into spaces" \
     || bad "cal lays out a month, nproc counts one CPU, and expand turns a tab into spaces"
+type_line "dash -c 'id -u | sed s/^/ID/; PE=OK printenv PE | sed s/^/PE/; factor 360 | sed s/^/FA/; echo hello | sha1sum | sed s/^/S1/'"
+seen "ID0" && seen "PEOK" && seen "FA360: 2 2 2 3 3 5" && seen "S1f572d396fae9206628714fb2ce00f72e94f2258f  -" \
+    && ok "id says user 0, printenv gives a variable, factor splits a number, sha1sum sums" \
+    || bad "id says user 0, printenv gives a variable, factor splits a number, sha1sum sums"
+type_line "dash -c 'printf \"ab\\000hello\\000xy\" > /tmp/sg; strings /tmp/sg | sed s/^/SG/; chmod +x /tmp/sg && echo CH\"\"OK; chmod 755 /nope || echo CN\"\"O'"
+seen "SGhello" && seen "CHOK" && seen "CNO" \
+    && ok "strings finds the text in a file, chmod says yes for a file and no for none" \
+    || bad "strings finds the text in a file, chmod says yes for a file and no for none"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \

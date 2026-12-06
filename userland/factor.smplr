@@ -1,0 +1,52 @@
+// factor: each number named (or each word that comes in) and its prime factors, as Linux's factor.
+example "12 7\n", "12: 2 2 3\n7: 7"
+
+// n and its prime factors, as factor prints them.
+line(n : Int) : Str {
+  out = n.toStr + ":"
+  k = n
+  p = 2
+  while p * p <= k {
+    while k % p == 0 {
+      out = out + " " + p.toStr
+      k = k / p
+    }
+    if p == 2 {
+      p = 3
+    } else {
+      p = p + 2
+    }
+  }
+  if k > 1 {
+    out = out + " " + k.toStr
+  }
+  out
+}
+
+example line(1) == "1:"
+example line(360) == "360: 2 2 2 3 3 5"
+example line(97) == "97: 97"
+
+main(sys) {
+  words = sys.args
+  if words.length == 0 {
+    words = []
+    for w in sys.stdin.replace("\n", " ").replace("\t", " ").split(" ") {
+      if w != "" {
+        words.push(w)
+      }
+    }
+  }
+  bad = false
+  for w in words {
+    if !w.isInt || w.toInt < 0 {
+      sys.screen.error("factor: '" + w + "' is not a valid positive integer")
+      bad = true
+    } else {
+      sys.screen.print(line(w.toInt))
+    }
+  }
+  if bad {
+    exit(1)
+  }
+}

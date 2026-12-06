@@ -10274,6 +10274,12 @@ lx_uname_f:
         LXF EXE, "/bin/cal", "programs/cal"
         LXF EXE, "/bin/nproc", "programs/nproc"
         LXF EXE, "/bin/expand", "programs/expand"
+        LXF EXE, "/bin/id", "programs/id"
+        LXF EXE, "/bin/printenv", "programs/printenv"
+        LXF EXE, "/bin/factor", "programs/factor"
+        LXF EXE, "/bin/strings", "programs/strings"
+        LXF EXE, "/bin/chmod", "programs/chmod"
+        LXF EXE, "/bin/sha1sum", "programs/sha1sum"
         LXF EXE, "/bin/whoami", "programs/whoami"
 %ifdef BARE
         LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)

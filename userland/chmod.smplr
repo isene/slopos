@@ -1,0 +1,55 @@
+// chmod: SlopOS keeps no file modes, so every file may be read, written and run. chmod checks
+// the mode and that each file is there, then says yes, so scripts that call it go on.
+reads args, "/", "./"
+
+// mode is a mode chmod takes: 755, or letters such as u+x, a-w, go=r.
+mode_ok(mode : Str) : Bool {
+  if mode.isInt {
+    for i in 0..mode.length {
+      if mode.at(i) > "7" {
+        return false
+      }
+    }
+    return mode.length <= 4
+  }
+  if mode == "" {
+    return false
+  }
+  for i in 0..mode.length {
+    if !"ugoa+-=rwxXst,".contains(mode.at(i)) {
+      return false
+    }
+  }
+  true
+}
+
+example mode_ok("755") && mode_ok("u+x") && mode_ok("a-w,go=r")
+example !mode_ok("9") && !mode_ok("x+y") && !mode_ok("")
+
+main(sys) {
+  names : List[Str] = []
+  mode = ""
+  for a in sys.args {
+    if a == "-R" || a == "-f" || a == "-v" || a == "-c" {
+      continue
+    }
+    if mode == "" {
+      mode = a
+    } else {
+      names.push(a)
+    }
+  }
+  if !mode_ok(mode) || names.length == 0 {
+    fail("usage: chmod MODE file ...")
+  }
+  bad = false
+  for f in names {
+    if !sys.files.exists(f) {
+      sys.screen.error("chmod: cannot access '" + f + "': No such file or directory")
+      bad = true
+    }
+  }
+  if bad {
+    exit(1)
+  }
+}

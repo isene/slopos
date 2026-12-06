@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.78 (2026-12-06)
+
+- New tools in Simpler: `id` (user 0, named by USER), `printenv`,
+  `factor`, `strings` (-n N; the same lines as GNU's -a), `sha1sum`
+  (with -c; 1 MB takes 0.05 s) and `chmod`.
+  SlopOS keeps no file modes, so chmod checks the mode and that each
+  file is there, and scripts that call it go on.
+- New checks for all six.
+
 ## 0.0.77 (2026-12-06)
 
 - New tools in Simpler: `cal` (this month, a month, or a year; -m starts

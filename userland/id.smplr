@@ -1,0 +1,24 @@
+// id: who runs this, as Linux's id. SlopOS has one user, number 0, named by USER.
+// -u, -g and -G give the number alone; with -n the name instead.
+uses "opts"
+
+main(sys) {
+  o = opts.parse(sys.args, "u|user g|group G|groups n|name", "")
+  if o.bad != "" || o.rest.length > 1 {
+    fail("usage: id [-u|-g|-G] [-n]")
+  }
+  name = sys.env.var("USER")
+  if name == "" {
+    name = "root"
+  }
+  one = opts.has(o, "u") || opts.has(o, "g") || opts.has(o, "G")
+  if one && opts.has(o, "n") {
+    sys.screen.print(name)
+  } else {
+    if one {
+      sys.screen.print("0")
+    } else {
+      sys.screen.print("uid=0(" + name + ") gid=0(" + name + ") groups=0(" + name + ")")
+    }
+  }
+}

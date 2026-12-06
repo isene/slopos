@@ -1,0 +1,158 @@
+// sha1sum: the SHA-1 of each file named (or of what comes in, with no name or -), as 40 hex
+// digits, two spaces and the name, the same as Linux's sha1sum. -c reads such lines from a
+// file and says OK or FAILED for each file named in them. SHA-1 finds a file that changed by
+// accident; use sha256sum against someone who changes it on purpose.
+reads args, "/", "./", "/dev/stdin"
+uses "opts"
+
+mask() : Int {
+  4294967295
+}
+
+rotl(x : Int, n : Int) : Int {
+  x.shl(n).bitOr(x.shr(32 - n)).bitAnd(mask())
+}
+
+example rotl(2147483648, 1) == 1
+
+// Byte i of the message with its padding: the bytes, then 128, then zeros, then the
+// length in bits in the last 8 bytes, highest byte first, to whole 64-byte blocks.
+padded(data : List[Int], total : Int, i : Int) : Int {
+  n = data.length
+  if i < n {
+    return data.at(i)
+  }
+  if i == n {
+    return 128
+  }
+  if i >= total - 8 {
+    return (n * 8).shr(8 * (total - 1 - i)).bitAnd(255)
+  }
+  0
+}
+
+// The 8 hex digits of a word, highest byte first.
+hex_be(n : Int) : Str {
+  digits = "0123456789abcdef"
+  out = ""
+  for i in 0..8 {
+    out = out + digits.at(n.shr(28 - 4 * i).bitAnd(15))
+  }
+  out
+}
+
+sha1(data : List[Int]) : Str {
+  m = mask()
+  hs = [1732584193, 4023233417, 2562383102, 271733878, 3285377520]
+  total = ((data.length + 8) / 64 + 1) * 64
+  at = 0
+  while at < total {
+    w : List[Int] = []
+    for t in 0..16 {
+      p = at + t * 4
+      w.push(padded(data, total, p).shl(24).bitOr(padded(data, total, p + 1).shl(16)).bitOr(padded(data, total, p + 2).shl(8)).bitOr(padded(data, total, p + 3)))
+    }
+    for t in 16..80 {
+      w.push(rotl(w.at(t - 3).bitXor(w.at(t - 8)).bitXor(w.at(t - 14)).bitXor(w.at(t - 16)), 1))
+    }
+    a = hs.at(0)
+    b = hs.at(1)
+    c = hs.at(2)
+    d = hs.at(3)
+    e = hs.at(4)
+    for t in 0..80 {
+      f = 0
+      k = 0
+      if t < 20 {
+        f = b.bitAnd(c).bitOr(b.bitXor(m).bitAnd(d))
+        k = 1518500249
+      } else if t < 40 {
+        f = b.bitXor(c).bitXor(d)
+        k = 1859775393
+      } else if t < 60 {
+        f = b.bitAnd(c).bitOr(b.bitAnd(d)).bitOr(c.bitAnd(d))
+        k = 2400959708
+      } else {
+        f = b.bitXor(c).bitXor(d)
+        k = 3395469782
+      }
+      temp = (rotl(a, 5) + f + e + k + w.at(t)).bitAnd(m)
+      e = d
+      d = c
+      c = rotl(b, 30)
+      b = a
+      a = temp
+    }
+    hs.set(0, (hs.at(0) + a).bitAnd(m))
+    hs.set(1, (hs.at(1) + b).bitAnd(m))
+    hs.set(2, (hs.at(2) + c).bitAnd(m))
+    hs.set(3, (hs.at(3) + d).bitAnd(m))
+    hs.set(4, (hs.at(4) + e).bitAnd(m))
+    at = at + 64
+  }
+  hex_be(hs.at(0)) + hex_be(hs.at(1)) + hex_be(hs.at(2)) + hex_be(hs.at(3)) + hex_be(hs.at(4))
+}
+
+example sha1("".bytes) == "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+example sha1("abc".bytes) == "a9993e364706816aba3e25717850c26c9cd0d89d"
+
+// The SHA-1 of a file, "-" being what comes in.
+sum_of(files : Files, f : Str) : Str !IO {
+  path = f
+  if f == "-" {
+    path = "/dev/stdin"
+  } else if !files.exists(f) {
+    fail("sha1sum: no such file: " + f)
+  }
+  b = files.readBytes(path)
+  data : List[Int] = []
+  for i in 0..b.length {
+    data.push(b.at(i))
+  }
+  sha1(data)
+}
+
+main(sys) {
+  o = opts.parse(sys.args, "c|check", "")
+  if o.bad != "" {
+    fail("usage: sha1sum [-c] [file ...]")
+  }
+  names = o.rest
+  if names.length == 0 {
+    names = ["-"]
+  }
+  if !opts.has(o, "c") {
+    for f in names {
+      sys.screen.print(sum_of(sys.files, f) + "  " + f)
+    }
+    return
+  }
+  bad = 0
+  for list in names {
+    text = ""
+    if list == "-" {
+      text = sys.stdin
+    } else {
+      if !sys.files.exists(list) {
+        fail("sha1sum: no such file: " + list)
+      }
+      text = sys.files.read(list)
+    }
+    for line in text.split("\n") {
+      if line.length < 43 || line.slice(40, 42) != "  " {
+        continue
+      }
+      name = line.slice(42)
+      if sys.files.exists(name) && sum_of(sys.files, name) == line.slice(0, 40).lower {
+        sys.screen.print(name + ": OK")
+      } else {
+        sys.screen.print(name + ": FAILED")
+        bad = bad + 1
+      }
+    }
+  }
+  if bad > 0 {
+    sys.screen.error("sha1sum: WARNING: " + bad.toStr + " computed checksum did NOT match")
+    exit(1)
+  }
+}

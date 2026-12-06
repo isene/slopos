@@ -1,0 +1,42 @@
+// strings: the runs of 4 or more printable letters in a file, one per line, as Linux's strings.
+// -n N sets the shortest run. With no file it reads what comes in.
+reads args, "/dev/stdin"
+uses "opts"
+
+printable(c : Int) : Bool {
+  (c >= 32 && c < 127) || c == 9
+}
+
+example printable(65) && !printable(0) && printable(9)
+
+main(sys) {
+  o = opts.parse(sys.args, "a|all", "n|bytes")
+  t = opts.get(o, "n", "4")
+  if o.bad != "" || !t.isInt || t.toInt < 1 {
+    fail("usage: strings [-n N] [file ...]")
+  }
+  least = t.toInt
+  names = o.rest
+  if names.length == 0 {
+    names = ["/dev/stdin"]
+  }
+  for f in names {
+    if f != "/dev/stdin" && !sys.files.exists(f) {
+      fail("strings: " + f + ": No such file")
+    }
+    b = sys.files.readBytes(f)
+    start = -1
+    for i in 0..(b.length + 1) {
+      ok = i < b.length && printable(b.at(i))
+      if ok && start < 0 {
+        start = i
+      }
+      if !ok && start >= 0 {
+        if i - start >= least {
+          sys.screen.print(b.textAt(start, i - start))
+        }
+        start = -1
+      }
+    }
+  }
+}
