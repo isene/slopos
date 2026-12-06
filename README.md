@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.103-blue)
+![Version](https://img.shields.io/badge/version-0.0.104-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -276,9 +276,10 @@ The brick plays the parts of Linux they use:
 - shared memory (`memfd_create`), counts to wait on (`eventfd`), timers
   (`timerfd`), sockets that keep each message apart, and open files sent
   through a socket, which WebKit's helper programs use;
-- TCP and UDP, through a virtio network card: SlopOS takes QEMU's
-  address, 10.0.2.15, its gateway is 10.0.2.2 and its name server
-  10.0.2.3. In bare, `getent hosts example.com` looks up a name. A
+- TCP and UDP, through a virtio network card: SlopOS asks the
+  network for its address, gateway and name server (DHCP) and asks
+  again to keep them when half the lease is gone; in QEMU that gives
+  10.0.2.15. `/etc/resolv.conf` names the server DHCP gave. In bare, `getent hosts example.com` looks up a name. A
   program can wait on a TCP port (`listen`, `accept`); QEMU's
   `hostfwd` lets this machine connect to it;
 - sound, through QEMU's AC97 card: a program writes 16-bit stereo

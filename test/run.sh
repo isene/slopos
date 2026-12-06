@@ -472,6 +472,10 @@ type_line "sig"
 has "sig: a handler ran and kept every register, a blocked signal waited, poll ended with EINTR, /proc lists this program, kill reached a group, a closed terminal hung up its program, and tgkill woke a thread from a futex wait and from rt_sigsuspend" \
     && ok "a signal handler keeps every register, a blocked signal waits, a signal ends poll, kill reaches a group, a closed terminal hangs up, and tgkill wakes one thread" \
     || bad "a signal handler keeps every register, a blocked signal waits, a signal ends poll, kill reaches a group, a closed terminal hangs up, and tgkill wakes one thread"
+has "linux: the network gave us 10.0.2.15, gateway 10.0.2.2, name server 10.0.2.3" \
+    && type_line "dash -c 'echo RC \$(cat /etc/resolv.conf)'" && has "RC nameserver 10.0.2.3" \
+    && ok "the linux brick asks the network for its address, gateway and name server (DHCP)" \
+    || bad "the linux brick asks the network for its address, gateway and name server (DHCP)"
 type_line "net"
 has "net: 256 KiB went to cat and came back in order" \
     && ok "a TCP connection carries 256 KiB to a program outside and back" \

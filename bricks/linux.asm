@@ -202,8 +202,6 @@ LX_CRTC  equ 31                 ; the screen device's parts, as DRM numbers them
 LX_ENC   equ 32
 LX_CONN  equ 33
 
-NET_ME   equ 0x0F02000A         ; 10.0.2.15, QEMU's address for its guest, as the wire has it
-NET_GW   equ 0x0202000A         ; 10.0.2.2, its gateway
 TC_STATE equ 0                  ; a TCP connection: dd one of the TS_ below, 0 if free
 TC_ERR   equ 4                  ; dd: why it broke (an errno), for SO_ERROR
 TC_RX    equ 8                  ; dd: its channel in, dd: its channel out
@@ -279,10 +277,17 @@ lx_tick:                        ; wake the programs whose time has come
         mov rax, [lx_now]
 .p2:    mov rcx, [lx_anext]     ; and SIGALRM for each program whose alarm is due
         test rcx, rcx
+        jz .p3
+        cmp rax, rcx
+        jb .p3
+        call lx_alarms
+        mov rax, [lx_now]
+.p3:    mov rcx, [lx_dhdue]     ; and DHCP's next ask
+        test rcx, rcx
         jz .p4
         cmp rax, rcx
         jb .p4
-        call lx_alarms
+        call dh_timer
         mov rax, [lx_now]
 .p4:    lea rcx, [lx_procs]
 .p:     cmp dword [rcx + P_STATE], SLEEP
@@ -5972,7 +5977,16 @@ lx_procread:
         pop rbx
         ret
 lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup, lx_pps, lx_ppcomm, lx_ppstat, lx_ppcmd
-        dq lx_ppstatus, lx_pmodes, lx_pbricks, lx_plog, lx_ppci
+        dq lx_ppstatus, lx_pmodes, lx_pbricks, lx_plog, lx_ppci, lx_presolv
+
+lx_presolv:                     ; /etc/resolv.conf: the name server DHCP gave
+        lea rsi, [dh_nsline]
+        call lx_cat
+        mov eax, [lx_dns]
+        call lx_ip
+        mov al, 10
+        stosb
+        ret
 
 ; /proc/N/comm, stat, status and cmdline, N a pid or self: written at each read from
 ; the program's slot. launch reads them to find its window and wait for it.
@@ -7771,7 +7785,7 @@ lx_names:
         mov dword [rsi], 2      ; AF_INET, then the port
         mov qword [rsi + 8], 0
         mov cx, [rax + TC_LPORT]
-        mov edi, NET_ME
+        mov edi, [lx_me]
         test r8d, r8d
         jz .in
         mov cx, [rax + TC_RPORT]
@@ -8419,8 +8433,8 @@ lx_dspctl:
 
 ; ---- The network: TCP and UDP over IPv4 ----
 ; The net brick drives the card: FRAME brings each frame in, WIRE lends it one to send,
-; and SENT gives those back. Our address is the one QEMU gives its guest, and every
-; packet goes to its gateway. A TCP connection has two channels, as a socket has, with
+; and SENT gives those back. The network gives our address, its gateway and its name
+; server (DHCP), and every packet goes to the gateway. A TCP connection has two channels, as a socket has, with
 ; the network at their other end, so read, write and poll work unchanged.
 
 ; lx_frame: a frame came in, lent by the net brick until this message has passed.
@@ -8432,7 +8446,7 @@ lx_frame:
         jmp net_frame
 
 ; lx_sent: the card sent n frames out, so their buffers are free again. The first SENT
-; says there is a card, with its MAC: then ask who the gateway is.
+; says there is a card, with its MAC: then ask the network for an address.
 lx_sent:
         mov eax, [rdi + 4]
         add [lx_txfree], eax
@@ -8443,12 +8457,11 @@ lx_sent:
         mov [lx_mac], eax
         shr rax, 32
         mov [lx_mac + 4], ax
-        mov dword [lx_gwmac], -1        ; the gateway's MAC: everyone's, until it answers
-        mov word [lx_gwmac + 4], -1
-        lea rsi, [lx_gwmac]
-        mov edx, NET_GW
-        mov ecx, 1
-        jmp net_arpout
+        call lx_rdrand
+        mov [lx_dhxid], eax
+        mov byte [lx_dhst], 1
+        mov dword [lx_dhwait], 2000
+        jmp dh_ask
 .on:    cmp byte [lx_txwait], 0
         jne net_kick
         ret
@@ -8461,6 +8474,7 @@ lx_ntfault:
         cmp dword [rdi + 24], 0
         jne linux.ret
         mov byte [lx_neton], 0
+        mov qword [lx_dhdue], 0 ; DHCP asks no more
         ret
 
 ; net_kick: buffers out are free again: send what waited for one.
@@ -8490,7 +8504,10 @@ net_frame:
         je net_arpin
         cmp ax, 0x0008          ; IPv4
         jne .r
-        cmp dword [rdi + 30], NET_ME
+        cmp dword [rdi + 34], 0x44004300        ; from port 67 to 68 after a 20-byte
+        je .dhcp                ; IP header: DHCP's answer
+.ip:    mov eax, [lx_me]
+        cmp [rdi + 30], eax
         jne .r
         mov al, [rdi + 23]
         cmp al, 6               ; TCP
@@ -8498,6 +8515,9 @@ net_frame:
         cmp al, 17              ; UDP
         je net_udpin
 .r:     ret
+.dhcp:  cmp byte [rdi + 23], 17
+        jne .ip
+        jmp dh_in
 
 ; net_udpin: a UDP datagram in the frame at rdi, esi bytes long. It waits in the
 ; channel of the socket with its port: its size (dd), from where (dd, dw, dw 0),
@@ -8564,7 +8584,8 @@ net_udpin:
 ; net_arpin: an ARP packet at rdi, esi bytes. The gateway's tells its MAC; a question
 ; for our address gets an answer.
 net_arpin:
-        cmp dword [rdi + 28], NET_GW
+        mov eax, [lx_gw]
+        cmp [rdi + 28], eax
         jne .ask
         mov eax, [rdi + 22]
         mov [lx_gwmac], eax
@@ -8572,7 +8593,8 @@ net_arpin:
         mov [lx_gwmac + 4], ax
 .ask:   cmp word [rdi + 20], 0x0100
         jne .r
-        cmp dword [rdi + 38], NET_ME
+        mov eax, [lx_me]
+        cmp [rdi + 38], eax
         jne .r
         lea rsi, [rdi + 22]
         mov edx, [rdi + 28]
@@ -8597,7 +8619,7 @@ net_arpout:
         lea rsi, [lx_mac]       ; from us
         movsd
         movsw
-        mov eax, NET_ME
+        mov eax, [lx_me]
         stosd
         pop rsi                 ; to them
         movsd
@@ -8617,6 +8639,242 @@ net_eth:
         movsd
         movsw
         stosw
+        ret
+
+; DHCP: the network gives our address.
+; lx_dhst: 1 asks for an offer (DISCOVER), 2 asks for the address offered (REQUEST),
+; 3 has it, 4 asks to keep it when half the lease is gone. Each ask is sent again after
+; 2 s, then 4, 8 and so on up to 64 s, until an answer comes.
+
+; dh_ask: send the ask lx_dhst calls for, and set when to send it again.
+dh_ask:
+        mov eax, [lx_dhwait]
+        mov rcx, [lx_now]
+        add rcx, rax
+        mov [lx_dhdue], rcx
+        add eax, eax
+        cmp eax, 64000
+        jbe .w
+        mov eax, 64000
+.w:     mov [lx_dhwait], eax
+        call net_txbuf
+        test rdi, rdi
+        jz .r                   ; every buffer is out: the next try sends it
+        mov r9, rdi
+        xor eax, eax
+        mov ecx, 342
+        rep stosb
+        dec eax
+        mov [r9], eax           ; to everyone
+        mov [r9 + 4], ax
+        mov eax, [lx_mac]
+        mov [r9 + 6], eax
+        mov ax, [lx_mac + 4]
+        mov [r9 + 10], ax
+        mov word [r9 + 12], 0x0008      ; IPv4
+        mov dword [r9 + 14], 0x48010045 ; a 20-byte header, 328 bytes in all
+        mov dword [r9 + 22], 0x1140     ; TTL 64, UDP; from 0.0.0.0
+        mov dword [r9 + 30], -1         ; to 255.255.255.255
+        lea rsi, [r9 + 14]
+        mov ecx, 20
+        xor eax, eax
+        call net_sum
+        not eax
+        mov [r9 + 24], ax
+        mov dword [r9 + 34], 0x43004400 ; UDP from port 68 to 67
+        mov dword [r9 + 38], 0x3401     ; 308 bytes, no checksum
+        mov dword [r9 + 42], 0x00060101 ; an ask, for Ethernet
+        mov eax, [lx_dhxid]
+        mov [r9 + 46], eax
+        mov eax, [lx_mac]
+        mov [r9 + 70], eax
+        mov ax, [lx_mac + 4]
+        mov [r9 + 74], ax
+        mov dword [r9 + 278], 0x63538263        ; DHCP's magic number
+        lea rdi, [r9 + 282]     ; then its options
+        mov ax, 0x0135          ; 53: which ask
+        stosw
+        mov al, 1               ; DISCOVER
+        cmp byte [lx_dhst], 1
+        je .disc
+        mov al, 3               ; REQUEST
+        stosb
+        mov ax, 0x0432          ; 50: the address it wants
+        stosw
+        mov eax, [lx_dhoff]
+        stosd
+        mov ax, 0x0436          ; 54: from which server
+        stosw
+        mov eax, [lx_dhsrv]
+        stosd
+        jmp .list
+.disc:  stosb
+.list:  mov eax, 0x03010337     ; 55: it wants the mask, the gateway, a name server
+        stosd
+        mov ax, 0xFF06          ; and the end
+        stosw
+        mov edx, 342
+        jmp net_send
+.r:     ret
+
+; dh_timer: no answer came in time, or half the lease is gone.
+dh_timer:
+        mov al, [lx_dhst]
+        cmp al, 3
+        jne .n3
+        mov byte [lx_dhst], 4   ; ask to keep the address
+        mov dword [lx_dhwait], 2000
+        jmp dh_ask
+.n3:    cmp al, 2
+        jne dh_ask              ; 1 and 4 ask again
+        mov byte [lx_dhst], 1   ; the offer went stale: ask for a new one
+        jmp dh_ask
+
+; dh_in: a DHCP answer in the frame at rdi, esi bytes long. An offer gets our REQUEST;
+; the yes (ACK) gives us the address, the gateway and the name server; a no (NAK)
+; starts again.
+dh_in:
+        cmp esi, 282            ; up to its magic number
+        jb .r
+        cmp byte [rdi + 14], 0x45
+        jne .r
+        cmp byte [rdi + 42], 2  ; an answer
+        jne .r
+        mov eax, [lx_dhxid]
+        cmp [rdi + 46], eax     ; to our ask
+        jne .r
+        cmp dword [rdi + 278], 0x63538263
+        jne .r
+        push rbx
+        lea rbx, [rdi + rsi]    ; the end of the frame
+        lea rsi, [rdi + 282]
+        xor r8d, r8d            ; 53, which answer
+        xor r9d, r9d            ; 54, the server
+        xor r10d, r10d          ; 3, the gateway
+        xor r11d, r11d          ; 6, the name server
+        mov edx, -1             ; 51, the lease in seconds: none means forever
+.opt:   lea rax, [rsi + 2]
+        cmp rax, rbx
+        ja .done
+        movzx eax, byte [rsi]
+        cmp al, 255
+        je .done
+        test al, al             ; a pad byte
+        jnz .len
+        inc rsi
+        jmp .opt
+.len:   movzx ecx, byte [rsi + 1]
+        lea rcx, [rsi + rcx + 2]
+        cmp rcx, rbx
+        ja .done                ; runs past the frame
+        cmp al, 53
+        jne .four
+        mov r8b, [rsi + 2]
+        jmp .next
+.four:  cmp byte [rsi + 1], 4   ; the rest it reads are addresses, or 4-byte seconds
+        jb .next
+        mov ecx, [rsi + 2]
+        cmp al, 54
+        jne .o3
+        mov r9d, ecx
+        jmp .next
+.o3:    cmp al, 3
+        jne .o6
+        mov r10d, ecx
+        jmp .next
+.o6:    cmp al, 6
+        jne .o51
+        mov r11d, ecx
+        jmp .next
+.o51:   cmp al, 51
+        jne .next
+        bswap ecx
+        mov edx, ecx
+.next:  movzx ecx, byte [rsi + 1]
+        lea rsi, [rsi + rcx + 2]
+        jmp .opt
+.done:  mov eax, [rdi + 58]     ; the address it offers or gives
+        cmp r8b, 2
+        je .offer
+        cmp r8b, 5
+        je .ack
+        cmp r8b, 6
+        jne .out
+        mov byte [lx_dhst], 1   ; NAK
+        jmp .ask
+.offer: cmp byte [lx_dhst], 1
+        jne .out                ; the first offer only
+        mov [lx_dhoff], eax
+        mov [lx_dhsrv], r9d
+        mov byte [lx_dhst], 2
+.ask:   mov dword [lx_dhwait], 2000
+        pop rbx
+        jmp dh_ask
+.ack:   mov cl, [lx_dhst]
+        cmp cl, 2
+        je .yes
+        cmp cl, 4
+        jne .out
+.yes:   mov byte [lx_dhst], 3
+        xor ecx, ecx            ; ask to keep it when half the lease is gone
+        cmp edx, -1
+        je .due
+        mov ecx, edx
+        imul rcx, rcx, 500
+        add rcx, [lx_now]
+.due:   mov [lx_dhdue], rcx
+        cmp eax, [lx_me]
+        jne .new
+        cmp r10d, [lx_gw]
+        jne .new
+        mov [lx_dns], r11d
+        jmp .out                ; kept, as it was
+.new:   mov [lx_me], eax
+        mov [lx_gw], r10d
+        mov [lx_dns], r11d
+        lea rdi, [lx_line]
+        lea rsi, [dh_got]
+        call lx_cat
+        mov eax, [lx_me]
+        call lx_ip
+        lea rsi, [dh_gway]
+        call lx_cat
+        mov eax, [lx_gw]
+        call lx_ip
+        lea rsi, [dh_names]
+        call lx_cat
+        mov eax, [lx_dns]
+        call lx_ip
+        mov byte [rdi], 10
+        inc rdi
+        lea rsi, [lx_line]
+        mov rdx, rdi
+        sub rdx, rsi
+        call print
+        pop rbx
+        mov dword [lx_gwmac], -1        ; the gateway's MAC: everyone's, until it answers
+        mov word [lx_gwmac + 4], -1
+        lea rsi, [lx_gwmac]
+        mov edx, [lx_gw]
+        mov ecx, 1
+        jmp net_arpout
+.out:   pop rbx
+.r:     ret
+
+; lx_ip: write the address in eax, as the wire has it, at rdi as 10.0.2.15.
+; Changes rax, rcx, rdx.
+lx_ip:  push rbx
+        mov ebx, eax
+        bts rbx, 32             ; a marker: the four bytes are out when it alone is left
+.d:     movzx eax, bl
+        call lx_dec
+        shr rbx, 8
+        cmp rbx, 1
+        je .r
+        mov al, '.'
+        stosb
+        jmp .d
+.r:     pop rbx
         ret
 
 ; net_txbuf: rdi = room for the next frame out, or 0 while the card has every buffer.
@@ -9016,7 +9274,8 @@ tcp_send:
         mov [r12], eax
         mov dword [r12 + 4], 0x00400000 ; no number, do not fragment
         mov dword [r12 + 8], 0x0640     ; TTL 64, TCP, then the checksum
-        mov dword [r12 + 12], NET_ME
+        mov eax, [lx_me]
+        mov [r12 + 12], eax
         mov eax, [rbx + TC_RIP]
         mov [r12 + 16], eax
         mov rsi, r12
@@ -9536,7 +9795,8 @@ udp_send:
         mov [r9], eax
         mov dword [r9 + 4], 0x00400000  ; no number, do not fragment
         mov dword [r9 + 8], 0x1140      ; TTL 64, UDP, then the checksum
-        mov dword [r9 + 12], NET_ME
+        mov eax, [lx_me]
+        mov [r9 + 12], eax
         mov [r9 + 16], r14d
         mov rsi, r9
         mov ecx, 20
@@ -10654,6 +10914,10 @@ lx_dcut_len     equ $ - lx_dcut
 lx_nostart:     db "linux: cannot start a program", 10
 lx_nostart_len  equ $ - lx_nostart
 lx_pre:         db "linux: ", 0
+dh_got:         db "linux: the network gave us ", 0
+dh_gway:        db ", gateway ", 0
+dh_names:       db ", name server ", 0
+dh_nsline:      db "nameserver ", 0
 lx_broke:       db " broke: CPU fault ", 0
 lx_rdyes:       db "linux: random bytes come from the CPU (RDRAND)", 10
 lx_rdyes_n      equ $ - lx_rdyes
@@ -10918,7 +11182,7 @@ lx_uname_f:
         LXTXT "/etc/hostname", {"slopos", 10}     ; as uname says; bare's prompt reads it
         LXTXT "/etc/hosts", {"127.0.0.1 localhost", 10, "::1 localhost", 10}
         LXTXT "/etc/nsswitch.conf", {"hosts: files dns", 10}
-        LXTXT "/etc/resolv.conf", {"nameserver 10.0.2.3", 10}   ; QEMU's name server
+        LXDEV FT_PROC + 13 * 256, "/etc/resolv.conf"
         LXF DIR, "/tmp"
 %ifdef DESK
         LXF DIR, "/dev/dri"
@@ -11025,6 +11289,16 @@ lx_ntxw:        resb 1          ; the next buffer out to fill
 lx_neton:       resb 1          ; there is a network card: its SENT came
 lx_mac:         resb 6          ; our MAC address
 lx_gwmac:       resb 6          ; the gateway's, all ones until it answers
+lx_me:          resd 1          ; our address, as the wire has it; 0 until DHCP gives one
+lx_gw:          resd 1          ; the gateway's
+lx_dns:         resd 1          ; the name server's
+lx_dhoff:       resd 1          ; the address offered
+lx_dhsrv:       resd 1          ; by which DHCP server
+lx_dhxid:       resd 1          ; the number our asks carry
+lx_dhwait:      resd 1          ; ms until it asks again
+lx_dhst:        resb 1          ; DHCP's state, 0 with no card
+                alignb 8
+lx_dhdue:       resq 1          ; when to ask again (ms since boot), 0 for never
 lx_txwait:      resb 1          ; 1: a segment waits for a buffer out
 lx_chtcb:       resb LX_CHANS   ; a channel's TCP connection + 1, or 0
                 alignb 64

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.104 (2026-12-07)
+
+- The linux brick asks the network for its address, gateway and
+  name server (DHCP) when the card first speaks, and asks again to
+  keep them when half the lease is gone. An ask with no answer goes
+  again after 2 s, then 4, 8 and so on up to 64 s. Before, the
+  addresses were QEMU's, fixed in the code.
+- `/etc/resolv.conf` is written from the name server DHCP gave.
+
 ## 0.0.103 (2026-12-07)
 
 - The wifi brick does WPA2: with a line `password=...` in
