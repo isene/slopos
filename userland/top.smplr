@@ -1,0 +1,89 @@
+// top: which programs used the CPU over one second, busiest first, from /proc/ps
+// (pid, parent, state, MiB, CPU ticks of 10 ms, name) and the cpu line of /proc/stat.
+reads "/proc/ps", "/proc/stat"
+
+// The CPU ticks of each program, by pid.
+ticks(ps : Str) : Map {
+  m = Map()
+  for line in ps.split("\n") {
+    w = line.split(" ")
+    if w.length >= 6 && w.at(4).isInt {
+      m.set(w.at(0), w.at(4).toInt)
+    }
+  }
+  m
+}
+
+example ticks("12 1 S 4 250 bare\n").get("12") == 250
+example ticks("12 1 S 4 bare\n").has("12") == false
+
+// The ticks the CPU was busy since boot: all but idle, from "cpu  user nice system idle ...".
+busy(stat : Str) : Int {
+  w = stat.split("\n").at(0).split(" ")
+  n = 0
+  i = 0
+  for x in w {
+    if x.isInt && i != 4 {
+      n = n + x.toInt
+    }
+    if x != "" {
+      i = i + 1
+    }
+  }
+  n
+}
+
+// All ticks since boot.
+total(stat : Str) : Int {
+  n = 0
+  for x in stat.split("\n").at(0).split(" ") {
+    if x.isInt {
+      n = n + x.toInt
+    }
+  }
+  n
+}
+
+example busy("cpu  30 0 20 50 0 0 0 0 0 0\ncpu0 30 0 20 50 0 0 0 0 0 0\n") == 50
+example total("cpu  30 0 20 50 0 0 0 0 0 0\n") == 100
+
+// Ticks of 10 ms as minutes and seconds.
+clock(t : Int) : Str {
+  s = t / 100
+  sec = (s % 60).toStr
+  if sec.length < 2 {
+    sec = "0" + sec
+  }
+  (s / 60).toStr + ":" + sec
+}
+
+example clock(6150) == "1:01"
+example clock(99) == "0:00"
+
+main(sys) {
+  ps1 = sys.files.read("/proc/ps")?
+  st1 = sys.files.read("/proc/stat")?
+  sys.clock.sleep(1000)
+  ps2 = sys.files.read("/proc/ps")?
+  st2 = sys.files.read("/proc/stat")?
+  before = ticks(ps1)
+  used = Map()
+  rows = Map[Str]()
+  for line in ps2.split("\n") {
+    w = line.split(" ")
+    if w.length >= 6 && w.at(4).isInt {
+      t = w.at(4).toInt
+      used.set(w.at(0), t - before.get(w.at(0)))
+      rows.set(w.at(0), w.at(3).padLeft(6) + clock(t).padLeft(8) + " " + w.at(5))
+    }
+  }
+  all = total(st2) - total(st1)
+  if all < 1 {
+    all = 1
+  }
+  sys.screen.print("CPU busy " + ((busy(st2) - busy(st1)) * 100 / all).toStr + "% over one second")
+  sys.screen.print("  PID  %CPU   MiB    TIME NAME")
+  for pid in used.byValue {
+    sys.screen.print(pid.padLeft(5) + (used.get(pid) * 100 / all).toStr.padLeft(6) + rows.get(pid))
+  }
+}

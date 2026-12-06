@@ -279,9 +279,13 @@ has "wall: the base's memory, the ports, the interrupt flag and a thread's saved
     && ok "programs run in ring 3 (reading the base's memory, a port or cli ends them), and system calls on kernel stacks, with each address checked" \
     || bad "programs run in ring 3 (reading the base's memory, a port or cli ends them), and system calls on kernel stacks, with each address checked"
 type_line "ps"
-seen_re " +[0-9]+ +[0-9]+ R +[1-9][0-9]* ps" \
+seen_re " +[0-9]+ +[0-9]+ R +[1-9][0-9]* +[0-9]+:[0-9][0-9] ps" \
     && ok "ps, a tool in Simpler, lists the programs from /proc/ps, with the memory each holds" \
     || bad "ps, a tool in Simpler, lists the programs from /proc/ps, with the memory each holds"
+type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
+seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
+    && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \
+    || bad "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks"
 type_line "echo slop tools > /tmp/t"
 type_line "cp /tmp/t /tmp/u"
 type_line "wc /tmp/u"

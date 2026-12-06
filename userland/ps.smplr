@@ -1,19 +1,26 @@
-// ps: the programs running on SlopOS, from /proc/ps (pid, parent, state, MiB, name).
+// ps: the programs running on SlopOS, from /proc/ps (pid, parent, state, MiB,
+// CPU ticks of 10 ms, name).
 reads "/proc/ps"
 
 row(line : Str) : Str {
   w = line.split(" ")
-  if w.length < 5 {
+  if w.length < 6 || !w.at(4).isInt {
     return ""
   }
-  w.at(0).padLeft(5) + w.at(1).padLeft(6) + " " + w.at(2) + w.at(3).padLeft(6) + " " + w.at(4)
+  s = w.at(4).toInt / 100
+  sec = (s % 60).toStr
+  if sec.length < 2 {
+    sec = "0" + sec
+  }
+  time = (s / 60).toStr + ":" + sec
+  w.at(0).padLeft(5) + w.at(1).padLeft(6) + " " + w.at(2) + w.at(3).padLeft(6) + time.padLeft(8) + " " + w.at(5)
 }
 
-example row("12 1 S 4 bare") == "   12     1 S     4 bare"
+example row("12 1 S 4 6150 bare") == "   12     1 S     4    1:01 bare"
 example row("") == ""
 
 main(sys) {
-  sys.screen.print("  PID  PPID S   MiB NAME")
+  sys.screen.print("  PID  PPID S   MiB    TIME NAME")
   for line in sys.files.read("/proc/ps")?.split("\n") {
     r = row(line)
     if r != "" {

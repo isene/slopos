@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.55 (2026-12-06)
+
+- SlopOS counts the CPU time of each program: each 10 ms timer tick
+  that finds a program running goes to it, as time in its own code or
+  in its system calls. A thread's ticks go to the program it belongs to.
+- `/proc/ps` gains a column with those ticks, and `/proc/N/stat` has them
+  in fields 14 and 15, as Linux does. `ps` shows them as TIME.
+- New tool `top`, in Simpler: it measures one second and lists the
+  programs busiest first, with how much of the CPU each took.
+- New check: `top` finds `yes` taking most of the CPU, and `/proc/N/stat`
+  of `yes` counts its ticks. It fails on 0.0.54.
+
 ## 0.0.54 (2026-12-06)
 
 - A vfork child whose parent was killed runs on in the parent's memory.

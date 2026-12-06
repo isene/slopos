@@ -76,7 +76,9 @@ P_TGID   equ P_FX + FX_SIZE     ; it waits. dd: its program's pid; a thread has 
 P_HELD   equ P_TGID + 4         ; dd: the 2 MiB pieces its memory holds (kept on the owner)
 P_KTOP   equ P_TGID + 8         ; dq: the top of its kernel stack, where its system calls run
 P_SIGP   equ P_KTOP + 8         ; dq: signals sent to it whose handler has not run yet
-P_SIZE   equ (P_SIGP + 8 + 63) / 64 * 64
+P_UT     equ P_SIGP + 8         ; dq: the timer ticks that found it in its own code,
+P_ST     equ P_UT + 8           ; dq: and in its system calls (a thread's go to its owner)
+P_SIZE   equ (P_ST + 8 + 63) / 64 * 64
 ; A signal's frame on a program's stack, as Linux lays it out (rt_sigframe): the
 ; restorer's address, the ucontext (its registers at +40, its mask at +296), a siginfo
 SF_UC    equ 8
@@ -866,11 +868,14 @@ lx_yield equ lx_leave           ; it stays runnable: lx_run comes back to it
 ; (136 bytes: our way back, nine registers, the line, and the CPU's frame) moves to
 ; the top of the thread's kernel stack, which is empty while it runs its own code.
 lx_preempt:
-        test byte [rsp + 104], 3        ; the CPU's frame: broke into ring 3, a program?
-        jz .r
         mov rdi, [lx_cur]
         test rdi, rdi
         jz .r
+        mov rax, [rdi + P_PD]   ; the tick goes to the program that owns the memory
+        call lx_pdowner
+        test byte [rsp + 104], 3        ; the CPU's frame: broke into ring 3, a program?
+        jz .sys
+        inc qword [rcx + P_UT]
         mov rdi, [rdi + P_KTOP]
         sub rdi, 136
         lea rsi, [rsp]
@@ -881,6 +886,8 @@ lx_preempt:
         mov rsp, rdx
         call lx_yield
 .r:     ret
+.sys:   inc qword [rcx + P_ST]
+        ret
 
 lx_sleep:                       ; wait until something happens
         xor eax, eax
@@ -1948,6 +1955,8 @@ lx_newproc:
         lea rax, [rcx + rax * 4]
         mov [rdx + P_KTOP], rax
         mov qword [rdx + P_SIGP], 0
+        mov qword [rdx + P_UT], 0
+        mov qword [rdx + P_ST], 0
         mov dword [rdx + P_HELD], 0
         inc dword [lx_nextpid]
         mov eax, [lx_nextpid]
@@ -5541,8 +5550,8 @@ lx_ppcmd:                       ; /proc/N/cmdline: its name, ended by a 0
         stosb
 .r:     ret
 
-lx_ppstat:                      ; /proc/N/stat: pid (name) state ppid pgid, then
-        push r12                ; zeros up to the 22nd field
+lx_ppstat:                      ; /proc/N/stat: pid (name) state ppid pgid, then zeros up
+        push r12                ; to the 22nd field, but for its CPU ticks in the 14th and 15th
         call lx_ppget
         test rax, rax
         jz .r
@@ -5569,9 +5578,21 @@ lx_ppstat:                      ; /proc/N/stat: pid (name) state ppid pgid, then
         call lx_dec
         lea rsi, [lx_pzero]
         call lx_cat
+        mov rax, [r12 + P_PD]
+        call lx_pdowner
+        mov r12, rcx
+        mov rax, [r12 + P_UT]
+        call lx_dec
+        mov al, ' '
+        stosb
+        mov rax, [r12 + P_ST]
+        call lx_dec
+        lea rsi, [lx_pzero2]
+        call lx_cat
 .r:     pop r12
         ret
-lx_pzero: db " 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0", 10, 0
+lx_pzero: db " 0 0 0 0 0 0 0 0 ", 0
+lx_pzero2: db " 0 0 0 0 0 0 0", 10, 0
 
 lx_ppstatus:                    ; /proc/N/status: its name, pids, and in SigCgt the
         push r12                ; signals it has a handler for. astro looks there
@@ -5737,8 +5758,8 @@ lx_pup:                         ; /proc/uptime: seconds since boot, and seconds 
         stosb
         ret
 
-lx_pps:                         ; /proc/ps: a line per program (not per thread): its
-        push rbx                ; pid, its parent's, R, S or Z, its MiB, and its name
+lx_pps:                         ; /proc/ps: a line per program (not per thread): its pid,
+        push rbx                ; its parent's, R, S or Z, its MiB, its CPU ticks, its name
         lea rbx, [lx_procs]
 .p:     mov eax, [rbx + P_STATE]
         test eax, eax
@@ -5763,6 +5784,11 @@ lx_pps:                         ; /proc/ps: a line per program (not per thread):
         call lx_pdowner
         mov eax, [rcx + P_HELD]
         add eax, eax            ; 2 MiB pieces
+        call lx_dec
+        mov al, ' '
+        stosb
+        mov rax, [rbx + P_UT]
+        add rax, [rbx + P_ST]
         call lx_dec
         mov al, ' '
         stosb
@@ -10040,6 +10066,7 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXF EXE, "/bin/tail", "programs/tail"
         LXF EXE, "/bin/touch", "programs/touch"
         LXF EXE, "/bin/uptime", "programs/uptime"
+        LXF EXE, "/bin/top", "programs/top"
         LXF EXE, "/bin/wc", "programs/wc"
         LXF EXE, "/bin/basename", "programs/basename"
         LXF EXE, "/bin/cut", "programs/cut"

@@ -191,15 +191,16 @@ file; `q` brings bare back.
 
 The everyday tools are there too: `ls`, `cat`, `echo`, `head`, `tail`,
 `wc`, `grep`, `sort`, `uniq`, `cut`, `tr`, `tee`, `seq`, `find`, `which`,
-`basename`, `dirname`, `cp`, `mv`, `rm`, `rmdir`, `touch`, `ps`, `free`,
-`uptime`, `date`, `sleep`, `diff`, `cmp`, `du`, `nl`, `rev`, `whoami`,
-`true` and `false`. They are written in
+`basename`, `dirname`, `cp`, `mv`, `rm`, `rmdir`, `touch`, `ps`, `top`,
+`free`, `uptime`, `date`, `sleep`, `diff`, `cmp`, `du`, `nl`, `rev`,
+`whoami`, `true` and `false`. They are written in
 [Simpler](https://github.com/isene/simpler) (`userland/`) and use the
 glibc that `\files` brings along; `make userland` builds them again.
 `mkdir`, `kill`, `env`, `uname` (and `hostname`), `xargs`, `yes`,
 `clear`, `sync`, `reboot` and `poweroff` are small asm programs, since
 Simpler has no call for their jobs. `ps` reads `/proc/ps`, a line per
-program with the memory it uses. `sync` waits until the disk has every
+program with the memory and the CPU time it uses; `top` reads it twice,
+a second apart, and lists the busiest programs first. `sync` waits until the disk has every
 file that changed; `reboot` and `poweroff` do the same first, so a file
 written a moment before is not lost.
 
