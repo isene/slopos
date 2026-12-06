@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.0.41 (2026-12-06)
+
+- The desk starts with bolt-greet, the CHasm login screen (bolt's
+  greeter v0.1.18). Press 1, type the password (`slop`), and
+  `greet-session` starts frame and tile. Mod4+Shift+e logs out. When
+  bolt-greet ends (Esc), SlopOS starts a new one. Its clock is in UTC,
+  as the status bar's.
+- `bolt-greet-auth` (in asm) checks the password against
+  `/etc/greet-pass`: a salt and a SHA-256 hash repeated 100,000 times,
+  0.05 s a try. The password itself is never stored.
+- Pictures (`/dev/dri/card0`) belong to the program that made them:
+  `DESTROY_DUMB` frees one, and a program that ends gives its pictures
+  back. Without this, frame failed at the second login.
+- Groups of programs: `setpgid`, `setsid` and `kill` of a group. At log
+  out `greet-session` ends its whole session: the bar, astro, each glass.
+- Fix: a glass that closed left its bare running for good, asleep in a
+  read nobody would answer. Closing a terminal now sends `SIGHUP` to the
+  programs on it (bare saves its history and ends), and a read there
+  ends with `EIO`, or `EINTR` when a signal waits.
+- New checks: `sig` (kill reaches a group; a closed terminal hangs up a
+  program asleep in a read); the desk logs in through bolt-greet,
+  refuses a wrong password, logs out, ends the session's programs,
+  starts a new bolt-greet after Esc, and logs in three times.
+
 ## 0.0.40 (2026-12-06)
 
 - The live wallpaper: tile starts `astro --wall`, which draws the sky

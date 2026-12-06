@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.40-blue)
+![Version](https://img.shields.io/badge/version-0.0.41-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -195,8 +195,10 @@ key, a byte from another program, a child) the next one runs.
 
 ![The CHasm desktop on SlopOS](img/desktop.png)
 
-`make desk` boots the CHasm desktop. The linux brick starts frame, the
-CHasm X11 display server, and tile, the window manager. tile starts its
+`make desk` boots to bolt-greet, the CHasm login screen. Press 1, type
+the password `slop` and press Enter. bolt-greet then starts greet-session,
+which starts frame, the CHasm X11 display server, and tile, the window
+manager. tile starts its
 status bar, astro and glass, the terminal, and glass starts bare. All of
 them are the files Linux runs. astro draws frame's wallpaper each hour:
 the sky over you, the Moon in its phase and, with a network, the
@@ -205,7 +207,8 @@ forecast. Mod4+2 shows it on an empty workspace.
 The brick plays the parts of Linux they use:
 
 - a screen, `/dev/dri/card0`: frame draws a picture in memory and asks
-  to show it, and the brick copies it to the real screen;
+  to show it, and the brick copies it to the real screen. A program's
+  pictures are freed when it ends;
 - a keyboard and mouse, `/dev/input/event0`, fed by the PS/2 and USB
   keyboards and mice, and the mouse pointer, which the brick draws over frame's
   picture as a graphics card would;
@@ -215,6 +218,9 @@ The brick plays the parts of Linux they use:
 - pipes, `poll`, the clock, and word when a child program ends;
 - signals with handlers (`sigaction`, `kill`): astro signals frame when
   a new wallpaper is ready, and frame reads it;
+- groups of programs (`setpgid`, `setsid`) and `kill` of a whole group,
+  so a log-out ends every program of the session; a closed glass sends
+  `SIGHUP` to its bare, which saves its history and ends;
 - `/proc/stat`, `/proc/meminfo`, `/proc/loadavg` and `/proc/uptime`,
   written afresh at each read, for the status bar's CPU and memory
   segments (`bits-cpu` and `bits-mem` from chasm-bits);
@@ -232,10 +238,27 @@ The brick plays the parts of Linux they use:
   silence), and `tone` in bare plays a beep.
 
 Mod4 (the Windows key) + Return opens another glass, and Mod4+Tab
-changes the layout. A click in the QEMU window hands the mouse to
-SlopOS; Ctrl+Alt+G gives it back. The settings are in `programs/`: `tilerc`,
-`striprc`, `glassrc` and `framerc`. The idle desktop costs QEMU about
+changes the layout. Mod4+Shift+e logs out to bolt-greet, and Esc there
+starts a fresh login screen. Its choices 2 and 3 (other desktops) and s
+and p (suspend, power off) do nothing yet. A click in the QEMU window
+hands the mouse to SlopOS; Ctrl+Alt+G gives it back. The settings are
+in `programs/`: `tilerc`, `striprc`, `glassrc` and `framerc`. The idle
+desktop costs QEMU about
 1% of one CPU core.
+
+The password is checked by greet-auth (`/usr/local/bin/bolt-greet-auth`)
+against `programs/greet-pass`, which becomes `/etc/greet-pass`: a salt,
+a number of rounds and a SHA-256 hash, never the password itself. To set
+another password, write a new file and build again:
+
+```
+python3 - NEWPASS > programs/greet-pass <<'EOF'
+import hashlib, os, sys
+p = sys.argv[1].encode(); s = os.urandom(16); h = hashlib.sha256(s + p).digest()
+for _ in range(99999): h = hashlib.sha256(h + p).digest()
+print(s.hex(), 100000, h.hex())
+EOF
+```
 
 ## Running Fe2O3 programs
 

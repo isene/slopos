@@ -24,7 +24,7 @@ LX_FILES equ 1024               ; open files in all
 LX_CHANS equ 32                 ; byte channels (pipes, sockets, terminals), 64 KiB each
 LX_PTYS  equ 8                  ; terminals programs can make (/dev/ptmx)
 LX_LSN   equ 8                  ; sockets listening on a name
-LX_DUMBS equ 4                  ; pictures frame can draw in
+LX_DUMBS equ 6                  ; pictures: the greeter keeps 2 while frame draws in 2 or 3
 LX_PASS  equ 64                 ; fds on their way through sockets
 LX_MEMS  equ 64                 ; pieces of shared memory (memfd_create)
 LX_TCBS  equ 16                 ; TCP connections
@@ -53,7 +53,8 @@ P_PD     equ 24                 ; its table of page directories, one per GiB
 P_BRK    equ 32                 ; mmap hands out memory from here up
 P_WAKE   equ 40                 ; when to wake it (ms since boot), 0 for no limit
 P_FLAGS  equ 48                 ; dd: 1 = it ignores SIGCHLD, 2 = a SIGCHLD waits,
-                                ; 4 = its parent waits for its execve (CLONE_VFORK)
+                                ; 4 = its parent waits for its execve (CLONE_VFORK),
+                                ; 8 = the desk's first program: it starts again when it ends
 P_PGID   equ 52
 P_FD     equ 56                 ; LX_FDS open files
 P_CLOEX  equ P_FD + LX_FDS * 8  ; a byte per fd: close it on execve
@@ -183,7 +184,8 @@ DB_PITCH equ 16                 ; dd bytes per line, dd width, dd height, dd in 
 DB_W     equ 20
 DB_H     equ 24
 DB_USED  equ 28
-DB_SIZE  equ 32
+DB_OWN   equ 32                 ; dd the program that made it, dd unused
+DB_SIZE  equ 40
 LX_CRTC  equ 31                 ; the screen device's parts, as DRM numbers them
 LX_ENC   equ 32
 LX_CONN  equ 33
@@ -572,15 +574,10 @@ lx_start:
         mov edx, lx_noroom_len
         jmp print
 
-; lx_go: start the first program (two on the desktop), once the files are loaded.
+; lx_go: start the first program, once the files are loaded.
 lx_go:  lea rsi, [lx_boot]
         mov edx, lx_boot_len
         call lx_spawn
-%ifdef DESK
-        lea rsi, [lx_boot2]
-        mov edx, lx_boot2_len
-        call lx_spawn
-%endif
         jmp lx_kick
 
 ; lx_rtc: lx_epoch = seconds since 1970, from the clock chip.
@@ -719,6 +716,11 @@ lx_spawn:
         lea rdi, [rbx + P_FX]
         mov ecx, FX_SIZE / 8
         rep movsq
+%ifdef DESK
+        or dword [rbx + P_FLAGS], 8
+        mov rax, [lx_now]
+        mov [lx_bootat], rax
+%endif
         mov dword [rbx + P_STATE], RUN
 .r:     mov qword [lx_cur], 0
         pop rbx
@@ -736,6 +738,15 @@ lx_spawn:
 ; RESUME: run each program that can run, once, until it waits or yields.
 lx_run: push rbx
         mov byte [lx_rpend], 0
+%ifdef DESK
+        cmp byte [lx_again], 0
+        je .p0
+        mov byte [lx_again], 0
+        lea rsi, [lx_boot]      ; the greeter ended (Esc, power off): a new one
+        mov edx, lx_boot_len
+        call lx_spawn
+.p0:
+%endif
         lea rbx, [lx_procs]
 .p:     cmp dword [rbx + P_STATE], RUN
         jne .n
@@ -749,6 +760,10 @@ lx_run: push rbx
 lx_kick:                        ; if a program can run, run them again after the queue
         cmp byte [lx_rpend], 0
         jne .r
+%ifdef DESK
+        cmp byte [lx_again], 0
+        jne .go
+%endif
         lea rax, [lx_procs]
         lea rcx, [lx_procs + LX_PROCS * P_SIZE]
 .f:     cmp dword [rax + P_STATE], RUN
@@ -1297,10 +1312,10 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 104, lx_zero     ; getgid
         LXSYS 107, lx_zero     ; geteuid
         LXSYS 108, lx_zero     ; getegid
-        LXSYS 109, lx_zero     ; setpgid
+        LXSYS 109, lx_setpgid
         LXSYS 110, lx_getppid
         LXSYS 111, lx_getpgid  ; getpgrp
-        LXSYS 112, lx_getpid   ; setsid
+        LXSYS 112, lx_setsid
         LXSYS 121, lx_getpgid
         LXSYS 124, lx_getpgid  ; getsid
         LXSYS 131, lx_zero     ; sigaltstack
@@ -1943,6 +1958,8 @@ lx_end: push rbx
         push r13
         mov rbx, rdi
         mov r12d, esi
+        push qword [lx_ending]  ; its files close now, and lx_hup leaves it be
+        mov [lx_ending], rbx
         xor r13d, r13d          ; its files
 .f:     mov rdi, [rbx + P_FD + r13 * 8]
         test rdi, rdi
@@ -1952,6 +1969,7 @@ lx_end: push rbx
 .fn:    inc r13d
         cmp r13d, LX_FDS
         jb .f
+        pop qword [lx_ending]
         mov rdi, rbx
         call lx_wipe
         lea rax, [lx_procs]     ; programs it started lose their parent
@@ -1982,7 +2000,18 @@ lx_end: push rbx
         mov [rbx + P_STATUS], r12d
         mov dword [rbx + P_STATE], ENDED
         jmp .gone
-.top:   lea rdi, [lx_line]      ; a program started at boot: say it ended
+.top:
+%ifdef DESK
+        test dword [rbx + P_FLAGS], 8
+        jz .say
+        mov rax, [lx_now]
+        sub rax, [lx_bootat]
+        cmp rax, 2000
+        jb .say
+        mov byte [lx_again], 1
+.say:
+%endif
+        lea rdi, [lx_line]      ; a program started at boot: say it ended
         mov word [rdi], 0x5B0A  ; newline, [
         add rdi, 2
         lea rsi, [rbx + P_NAME]
@@ -2014,6 +2043,29 @@ lx_getppid:
 lx_getpgid:
         mov rax, [lx_cur]
         mov eax, [rax + P_PGID]
+        ret
+lx_setpgid:                     ; setpgid(program, group): 0 names the caller, and
+        mov rax, [lx_cur]       ; a group of the program's own number
+        test edi, edi
+        jz .me
+        push rsi
+        call lx_proc
+        pop rsi
+        test rax, rax
+        jz .srch
+.me:    test esi, esi
+        jnz .set
+        mov esi, [rax + P_TGID]
+.set:   mov [rax + P_PGID], esi
+        xor eax, eax
+        ret
+.srch:  mov rax, -3             ; ESRCH
+        ret
+lx_setsid:                      ; setsid: the caller leads a group of its own
+        mov rax, [lx_cur]
+        mov ecx, [rax + P_TGID]
+        mov [rax + P_PGID], ecx
+        mov eax, ecx
         ret
 lx_umask:
         mov eax, 0o22
@@ -2523,7 +2575,10 @@ lx_endgrp:
         jb .k
         mov rdi, rbx
         mov esi, r12d
+        mov r13d, [rbx + P_TGID]
         call lx_end
+        mov edi, r13d
+        call lx_dreap
         pop r13
         pop r12
         pop rbx
@@ -2532,13 +2587,59 @@ lx_endgrp:
 lx_tgkill:                      ; tgkill(program, thread, signal)
         mov edi, esi
         mov esi, edx
+; lx_killgrp: kill(0 or -group, signal), esi checked. Each program in the group gets
+; the signal as from kill, the caller last, as its own may end it. kill(-1): ignored.
+lx_killgrp:
+        cmp edi, -1
+        je lx_zero
+        mov rax, [lx_cur]
+        neg edi
+        jnz .g
+        mov edi, [rax + P_PGID] ; 0: the caller's group
+.g:     push rbx
+        push r12
+        push r13
+        push r14
+        mov r12d, edi           ; r12 = the group
+        mov r13d, esi           ; r13 = the signal
+        mov r14d, [rax + P_TGID]        ; r14 = the caller
+        lea rbx, [lx_procs]
+.p:     mov eax, [rbx + P_STATE]
+        dec eax
+        cmp eax, 1              ; RUN or SLEEP
+        ja .n
+        mov eax, [rbx + P_PID]
+        cmp eax, [rbx + P_TGID]
+        jne .n                  ; a thread: its program gets it
+        cmp eax, r14d
+        je .n
+        cmp [rbx + P_PGID], r12d
+        jne .n
+        mov edi, eax
+        mov esi, r13d
+        call lx_kill
+.n:     add rbx, P_SIZE
+        lea rax, [lx_procs + LX_PROCS * P_SIZE]
+        cmp rbx, rax
+        jb .p
+        mov edi, r14d
+        mov esi, r13d
+        mov rax, [lx_cur]
+        cmp [rax + P_PGID], r12d
+        pop r14
+        pop r13
+        pop r12
+        pop rbx
+        jne lx_zero
+        jmp lx_kill             ; the caller is in it too
+
 lx_kill:                        ; kill(pid, signal): the handler the program set runs at
         test esi, esi           ; its next system call; with none, the four below are
         jz lx_zero              ; ignored and any other ends it
         cmp esi, 64
         ja lx_einval
         test edi, edi
-        jle lx_zero             ; groups of programs: not here
+        jle lx_killgrp          ; 0 or -N: a group of programs
         push rsi
         call lx_proc
         pop rsi
@@ -3320,7 +3421,8 @@ lx_fput:
 .ld:    pop r12
         pop rbx
         jmp lx_wake
-.ptm:   imul ecx, ecx, PT_SIZE
+.ptm:   push rcx                ; the terminal
+        imul ecx, ecx, PT_SIZE
         lea rsi, [lx_ptys + rcx]
         mov eax, [rsi + PT_M2S]
         shl eax, 4
@@ -3329,6 +3431,12 @@ lx_fput:
         mov eax, [rsi + PT_S2M]
         shl eax, 4
         dec dword [lx_chans + rax + CH_R]
+        pop rcx
+        push rsi
+        push rdx
+        call lx_hup
+        pop rdx
+        pop rsi
         jmp .ptfree
 .pts:   imul ecx, ecx, PT_SIZE
         lea rsi, [lx_ptys + rcx]
@@ -3345,6 +3453,57 @@ lx_fput:
         jnz lx_wake
         mov byte [rsi + PT_USED], 0
         jmp lx_wake
+
+; lx_hup: rcx = a terminal whose master side (glass) closed. Each program with its
+; slave side open gets SIGHUP, as Linux sends it to the terminal's session: bare saves
+; its history and ends, where it was left running with nobody to type to it.
+lx_hup: push rbx
+        push r12
+        push r13
+        push r14
+        push r15
+        mov r12, rcx
+        lea rbx, [lx_procs]
+.p:     mov eax, [rbx + P_STATE]
+        dec eax
+        cmp eax, 1              ; RUN or SLEEP
+        ja .n
+        mov eax, [rbx + P_PID]
+        cmp eax, [rbx + P_TGID]
+        jne .n                  ; a thread: its program has the files
+        cmp rbx, [lx_ending]
+        je .n                   ; the one whose files close now
+        mov rax, [lx_cur]
+        test rax, rax
+        jz .t
+        mov ecx, [rax + P_TGID]
+        cmp ecx, [rbx + P_TGID]
+        je .n                   ; the one that closed it
+.t:     xor r13d, r13d
+.f:     mov rax, [rbx + P_FD + r13 * 8]
+        test rax, rax
+        jz .fn
+        cmp dword [rax + F_TYPE], FT_PTS
+        jne .fn
+        cmp [rax + F_A], r12
+        jne .fn
+        mov edi, [rbx + P_TGID]
+        mov esi, 1              ; SIGHUP
+        call lx_kill
+        jmp .n
+.fn:    inc r13d
+        cmp r13d, LX_FDS
+        jb .f
+.n:     add rbx, P_SIZE
+        lea rax, [lx_procs + LX_PROCS * P_SIZE]
+        cmp rbx, rax
+        jb .p
+        pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop rbx
+        ret
 
 lx_close:                       ; close(fd)
         call lx_fd
@@ -5967,6 +6126,8 @@ lx_ptsread:                     ; a slave reads typed keys
         xchg r11d, [lx_plines + r9 + LN_EOF]    ; Ctrl-D on an empty line: 0
         test r11d, r11d
         jnz lx_zero
+        cmp dword [lx_chans + r10 + CH_W], 0
+        je .hung
         test dword [rax + F_FLAGS], 0x800
         jnz .read
         push rax                ; nothing yet: wait, then look again
@@ -5976,7 +6137,12 @@ lx_ptsread:                     ; a slave reads typed keys
         pop rdx
         pop rsi
         pop rax
-        jmp lx_ptsread
+        call lx_sigready
+        jz lx_ptsread
+        mov rax, -4             ; EINTR: a signal came (SIGHUP, when glass ends)
+        ret
+.hung:  mov rax, -5             ; EIO: the master side (glass) has closed
+        ret
 .read:  xor r8d, r8d
         jmp lx_cread
 
@@ -8979,7 +9145,7 @@ lx_drmcalls:
         LXCALL 0x0000641F, lx_zero      ; DROP_MASTER
         LXCALL 0xC0406400, lx_zero      ; VERSION
         LXCALL 0xC00464AF, lx_zero      ; RMFB
-        LXCALL 0xC00464B4, lx_zero      ; DESTROY_DUMB
+        LXCALL 0xC00464B4, lx_ddestroy  ; DESTROY_DUMB
         LXCALL 0x40086409, lx_zero      ; GEM_CLOSE
         dd -1
 
@@ -9128,6 +9294,9 @@ lx_dcreate:                     ; CREATE_DUMB: height, width, bpp in; handle, pi
         pop rcx
         pop rdx
         mov dword [rdi + DB_USED], 1
+        mov r9, [lx_cur]
+        mov r9d, [r9 + P_TGID]
+        mov [rdi + DB_OWN], r9d
         mov [rdx + 16], ecx
         mov r8d, [rdi + DB_PITCH]
         mov [rdx + 20], r8d
@@ -9167,7 +9336,76 @@ lx_show:
         mov esi, [rsi + DB_PITCH]
         mov edi, PICTURE
         call send
+        xor eax, eax            ; a freed picture the screen showed until now
+        xchg rax, [lx_fbdead]
+        test rax, rax
+        jz lx_zero
+        call mo_unref
         jmp lx_zero
+
+lx_ddestroy:                    ; DESTROY_DUMB: a picture its program is done with
+        mov edi, [rdx]
+        mov rax, [lx_cur]
+        mov eax, [rax + P_TGID]
+        lea ecx, [edi - 1]
+        cmp ecx, LX_DUMBS
+        jae lx_einval
+        imul ecx, edi, DB_SIZE
+        cmp dword [lx_dumb + rcx + DB_USED], 0
+        je lx_einval
+        cmp [lx_dumb + rcx + DB_OWN], eax
+        jne lx_einval           ; only its own program frees a picture
+        call lx_dfree
+        jmp lx_zero
+
+; lx_dreap: edi = a program that ended. The pictures it made are freed, so the
+; greeter and the next frame find room.
+lx_dreap:
+        push rbx
+        push r12
+        mov r12d, edi
+        mov ebx, 1
+.p:     imul eax, ebx, DB_SIZE
+        cmp dword [lx_dumb + rax + DB_USED], 0
+        je .n
+        cmp [lx_dumb + rax + DB_OWN], r12d
+        jne .n
+        mov edi, ebx
+        call lx_dfree
+.n:     inc ebx
+        cmp ebx, LX_DUMBS
+        jbe .p
+        pop r12
+        pop rbx
+        ret
+
+; lx_dfree: edi = a picture in use. Its number is free again; its memory goes back
+; once nothing maps it. The picture on the screen keeps its memory until another
+; is shown, as the screen brick still reads it; the pointer's picture hides the
+; pointer first.
+lx_dfree:
+        imul eax, edi, DB_SIZE
+        lea rsi, [lx_dumb + rax]
+        mov dword [rsi + DB_USED], 0
+        cmp edi, [lx_curbo]
+        jne .nc
+        mov dword [lx_curbo], 0
+        push rsi
+        push rdi
+        xor edx, edx            ; no picture: hidden
+        mov rcx, [lx_curx]
+        mov edi, POINTER
+        call send
+        pop rdi
+        pop rsi
+.nc:    mov rax, [rsi + DB_MO]
+        cmp edi, [lx_fbshown]
+        jne .un
+        xchg rax, [lx_fbdead]   ; it waits; one freed before it goes now
+        test rax, rax
+        jz .r
+.un:    call mo_unref
+.r:     ret
 
 ; CURSOR: the pointer's picture (a 64x64 dumb buffer, flag 1) or its place (flag 2).
 ; The screen brick draws it over the picture, as a graphics card's cursor plane would.
@@ -9280,14 +9518,10 @@ lx_rows:        dw 24
 LX_ENVC  equ 13                 ; how many settings LX_ENV has; GTK draws with cairo, WebKit with software GL
 lx_boot:                        ; what starts at boot, as lx_args keeps it
 %ifdef DESK
-                dd 2, LX_ENVC
-                db "/bin/frame", 0, "--display", 0
-                db LX_ENV
+                dd 3, LX_ENVC   ; bolt-greet; once you prove who you are, its
+                db "/bin/bolt-greet", 0, "--tz", 0, "+0000", 0  ; greet-session starts
+                db LX_ENV       ; frame and tile. The clock is in UTC, as the bar's.
 lx_boot_len     equ $ - lx_boot
-lx_boot2:       dd 1, LX_ENVC
-                db "/bin/tile", 0
-                db LX_ENV
-lx_boot2_len    equ $ - lx_boot2
 %else
                 dd 1, LX_ENVC
                 db "/bin/bare", 0
@@ -9383,6 +9617,10 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXF EXE, "/bin/sig", "build/sig"        ; a test of signal handlers
 %endif
 %ifdef DESK
+        LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"
+        LXF EXE, "/usr/local/bin/greet-session", "build/greet-session"
+        LXF EXE, "/usr/local/bin/bolt-greet-auth", "build/greet-auth"
+        LXF TXT, "/etc/greet-pass", "programs/greet-pass"
         LXF EXE, "/bin/frame", "programs/frame"
         LXF EXE, "/bin/tile", "programs/tile"
         LXF EXE, "/bin/tile-strip", "programs/tile-strip"
@@ -9470,6 +9708,11 @@ lx_chans:       resb LX_CHANS * 16
 lx_ptys:        resb LX_PTYS * PT_SIZE
 lx_lsn:         resb LX_LSN * LS_SIZE
 lx_dumb:        resb (LX_DUMBS + 1) * DB_SIZE
+lx_fbdead:      resq 1          ; a freed picture still on the screen: its memory
+lx_bootat:      resq 1          ; when the desk's first program started (lx_now)
+lx_again:       resb 1          ; it ended: lx_run starts it again
+        alignb 8
+lx_ending:      resq 1          ; the program lx_end closes the files of
 lx_kevs:        resb 128 * 24   ; input events from the keyboard
 lx_free:        resq 32768 / 64 ; a bit per free 2 MiB of memory
 lx_rings:       resq 1          ; where the channels' bytes are

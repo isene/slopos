@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/files build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/aplay || exit 1
+make -s build/files build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -275,9 +275,9 @@ has "churn: 300 files of 4 MiB came and went, and a write past the end left zero
     && ok "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), and a write past the end leaves zeros" \
     || bad "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), and a write past the end leaves zeros"
 type_line "sig"
-has "sig: a handler ran and kept every register, a blocked signal waited, poll ended with EINTR, and /proc lists this program" \
-    && ok "a signal handler runs and gives back every register, a blocked signal waits, and a signal ends poll with EINTR" \
-    || bad "a signal handler runs and gives back every register, a blocked signal waits, and a signal ends poll with EINTR"
+has "sig: a handler ran and kept every register, a blocked signal waited, poll ended with EINTR, /proc lists this program, kill reached a group, and a closed terminal hung up its program" \
+    && ok "a signal handler keeps every register, a blocked signal waits, a signal ends poll, kill reaches a group, and a closed terminal hangs up" \
+    || bad "a signal handler keeps every register, a blocked signal waits, a signal ends poll, kill reaches a group, and a closed terminal hangs up"
 type_line "net"
 has "net: 256 KiB went to cat and came back in order" \
     && ok "a TCP connection carries 256 KiB to a program outside and back" \
@@ -406,6 +406,15 @@ printf q >&3
 
 exec 3>&- 4>&-
 USB="-device qemu-xhci -device usb-kbd -device usb-mouse" boot "$T/desk.efi" 2048
+# login KEYS...: choose the desk on bolt-greet's menu and type a password
+login() { sleep 1; keys 1; sleep 1; keys "$@" ret; }
+has "bolt-greet: menu up" && ok "the desk starts with bolt-greet, the CHasm login screen" \
+    || bad "the desk starts with bolt-greet, the CHasm login screen"
+login x y z
+has "bolt-greet: auth REFUSED" && ok "bolt-greet refuses a wrong password" || bad "bolt-greet refuses a wrong password"
+keys s l o p ret
+has "bolt-greet: auth ok" && ok "bolt-greet takes the right password and starts the session" \
+    || bad "bolt-greet takes the right password and starts the session"
 has "frame: first PAGE_FLIP rc=0" && ok "frame, the CHasm display server, takes the screen" \
     || bad "frame, the CHasm display server, takes the screen"
 # three starts; frame's own lines may land inside tile's, so only the start of each counts
@@ -502,5 +511,20 @@ black=$(ink "$T/q.ppm" 000000 -778)     # glass's, there when the workspace neve
 [ "$plain" -lt 1000 ] && [ "$black" -lt 1000 ] \
     && ok "an empty workspace shows astro's live wallpaper ($plain plain, $black black pixels)" \
     || bad "an empty workspace shows astro's live wallpaper ($plain plain, $black black pixels)"
+keys meta_l-shift-e                     # log out
+count "bolt-greet: menu up" 2 && has "[tile-strip has ended]" && has "[astro has ended]" && has "[bare has ended]" \
+    && ok "Mod4+Shift+e logs out to bolt-greet, and the session's programs end (the bar, astro, bare)" \
+    || bad "Mod4+Shift+e logs out to bolt-greet, and the session's programs end (the bar, astro, bare)"
+login s l o p
+count "tile: fork-exec: " 6 && ok "a second login starts the desk again" || bad "a second login starts the desk again"
+sleep 3
+keys meta_l-shift-e
+count "bolt-greet: menu up" 3
+keys esc                                # bolt-greet ends, and SlopOS starts a new one
+count "bolt-greet: starting" 2 && count "bolt-greet: menu up" 4 \
+    && ok "Esc ends bolt-greet, and SlopOS starts a new one" || bad "Esc ends bolt-greet, and SlopOS starts a new one"
+login s l o p                           # 3 sessions and 2 greeters: 10 pictures, in 6 places
+count "tile: fork-exec: " 9 && ok "a third login finds room: each ended program gave its pictures back" \
+    || bad "a third login finds room: each ended program gave its pictures back"
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; tail -c 800 "$T/serial"; }
 exit $fails

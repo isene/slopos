@@ -5,6 +5,7 @@ exec glass
 bind Mod4+Return        exec glass
 bind F12                exec launch     # the launcher: frame sends the Esc key as F12
 bind Mod4+q             kill
+bind Mod4+Shift+e       exit            # log out: back to the login screen
 bind Mod4+Tab           layout toggle
 bind Mod4+Right         workspace next-populated
 bind Mod4+Left          workspace prev-populated

@@ -2,7 +2,7 @@
 
 A map of SlopOS: its parts, how a key press travels through them, how it
 compares with Linux and BSD, and where each file lives. It is kept up to
-date with each release (this is 0.0.40). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
+date with each release (this is 0.0.41). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
 is the same map to click through, with the plan to split the linux brick.
 
 ## The picture
@@ -55,11 +55,11 @@ the table).
 | disk | 199 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 141 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 261 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 9,566 | Linux programs (below) |
+| linux | 9,809 | Linux programs (below) |
 | net | 290 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 8 | breaks on purpose, so `make test` can watch the base unplug it |
 
-The base and the bricks come to 13,903 lines of assembly. The linux brick is
+The base and the bricks come to 14,146 lines of assembly. The linux brick is
 69% of them.
 
 ### A key press, step by step
@@ -94,29 +94,34 @@ A signal waits until its program comes back from a system call; then the
 program's handler runs. A program asleep in `poll` or `nanosleep` wakes with
 `EINTR`, as on Linux. This is how astro tells frame a new wallpaper is ready.
 
+Programs come in groups (`setpgid`, `setsid`), and `kill` can reach a whole
+group: that is how a log-out ends the bar, astro and every glass at once.
+When a glass closes, the bare inside it gets `SIGHUP`, saves its history
+and ends.
+
 ## Inside the linux brick
 
 | Part | What it does | Starts at line |
 |------|--------------|---------------:|
-| Start | finds memory, sets up the system call entry, starts the first program | 410 |
-| Running programs | `RESUME`, switching between programs, the 10 ms turn | 734 |
-| System calls | the table: 133 Linux calls, by Linux's own numbers; signals and their handlers | 942 |
-| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1372 |
-| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1832 |
-| Time | the clocks, `nanosleep` | 3098 |
-| Open files | the table of open files each program has | 3189 |
-| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 3446 |
-| Reading and writing | `read` and `write` for each kind of file | 4263 |
-| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4641 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 5485 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 5872 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 6209 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 6686 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 6985 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 7106 |
-| Waiting on many files | `poll` and `epoll` | 8380 |
-| Device settings | `ioctl` for terminals, the screen and input | 8709 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 8956 |
+| Start | finds memory, sets up the system call entry, starts the first program | 412 |
+| Running programs | `RESUME`, switching between programs, the 10 ms turn | 736 |
+| System calls | the table: 133 Linux calls, by Linux's own numbers; signals and their handlers | 957 |
+| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1387 |
+| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1847 |
+| Time | the clocks, `nanosleep` | 3199 |
+| Open files | the table of open files each program has | 3290 |
+| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 3605 |
+| Reading and writing | `read` and `write` for each kind of file | 4422 |
+| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4800 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 5644 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 6031 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 6375 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 6852 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 7151 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 7272 |
+| Waiting on many files | `poll` and `epoll` | 8546 |
+| Device settings | `ioctl` for terminals, the screen and input | 8875 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 9122 |
 
 ## Memory
 

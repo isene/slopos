@@ -65,7 +65,7 @@ build/bigmem build/share build/net build/tone build/wall build/churn build/sig: 
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $@.o -o $@
 
-build/aplay: userland/aplay.asm
+build/aplay build/greet-session build/greet-auth: build/%: userland/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $@.o -o $@
 
@@ -80,7 +80,7 @@ bare: slopos-bare.efi build/vars.fd build/files $(DISK)
 	cp build/files build/bare/files
 	$(QEMU) -nographic
 
-slopos-desk.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md build/aplay
+slopos-desk.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md build/aplay build/greet-session build/greet-auth
 	nasm -f bin -dDESK slopos.asm -o $@
 	@$(FITS)
 

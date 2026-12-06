@@ -260,7 +260,7 @@ marker#arrow-legacy path { fill: var(--ink-muted); }
         <circle class="dot" cx="24" cy="20" r="2.1"/>
       </svg></span>
       <div><div class="crumbs"></div>
-      <h1>SlopOS Atlas<small>bricks, messages and the linux brick, 0.0.40</small></h1></div>
+      <h1>SlopOS Atlas<small>bricks, messages and the linux brick, 0.0.41</small></h1></div>
     <nav id="tabs" aria-label="Views">
       <button data-view="system" aria-pressed="true">System map</button>
       <button data-view="linux" aria-pressed="false">Inside linux</button>
@@ -305,7 +305,7 @@ marker#arrow-legacy path { fill: var(--ink-muted); }
 // =====================================================================
 // ==== DATA BLOCK ====
 // atlas.py drops a system's own data in here. See DATA-FORMAT.md.
-// SlopOS 0.0.40, from the source: slopos.asm, bricks/*.asm, bricks.inc, types.inc.
+// SlopOS 0.0.41, from the source: slopos.asm, bricks/*.asm, bricks.inc, types.inc.
 const PART_BODIES = {};
 
 const T = (head, rows) => `<table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>` +
@@ -339,8 +339,8 @@ const SYSTEM = {
           ['sound', '141', 'the AC97 sound card', 'ROOM', 'SOUND, TICK'],
           ['net', '290', "QEMU's virtio network card, after linux", 'FRAME, SENT', 'IRQ, WIRE, its own FRAME'],
         ]) },
-    { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '9,566 lines · make bare, make desk',
-      title: 'linux brick', sub: '130 Linux system calls and files, no driver',
+    { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '9,809 lines · make bare, make desk',
+      title: 'linux brick', sub: '133 Linux system calls and files, no driver',
       body: `<p>Makes SlopOS look like Linux to a program. It is 69% of all SlopOS code.</p>
         <p>It acts on START, KEY, RESUME, SIZE, TICK, SCAN, MOUSE, DRIVE, DONE, ROOM, FRAME and SENT, and
         sends TEXT, PICTURE, POINTER, DISK, SOUND, WIRE, and RESUME and DRIVE (to itself).</p>`,
@@ -386,58 +386,58 @@ const LINUX = {
   nodes: [
     { id: 'l-progs', kind: 'web', x: 480, y: 20, w: 520, h: 76, title: 'Linux programs', sub: 'call the brick with the syscall instruction',
       body: `<p>A program makes a system call the normal Linux way. The brick answers by Linux's own numbers.</p>` },
-    { id: 'l-calls', kind: 'gateway', x: 480, y: 150, w: 520, h: 80, kicker: 'line 942 · 430 lines',
+    { id: 'l-calls', kind: 'gateway', x: 480, y: 150, w: 520, h: 80, kicker: 'line 957 · 430 lines',
       title: 'System calls', sub: '130 of Linux\'s calls, in one table by number',
       body: `<p>One table of 130 entries. A call it lacks answers "not built" (ENOSYS), so the program can
         try another way.</p><p><code>select</code> is missing, so programs use <code>poll</code>. <code>brk</code> returns 0,
         so the C library takes memory with <code>mmap</code>.</p>` },
-    { id: 'l-run', kind: 'part', x: 40, y: 310, w: 320, h: 96, kicker: '1,889 lines',
+    { id: 'l-run', kind: 'part', x: 40, y: 310, w: 320, h: 96, kicker: '1,988 lines',
       title: 'Running programs', sub: 'start, turns, fork, exec, threads',
       body: T(['Part', 'Line', 'What it does'], [
-        ['Start', '410', 'finds memory, sets up the call entry, starts the first program'],
-        ['Running', '734', 'RESUME, switching programs, the 10 ms turn (lx_preempt)'],
-        ['Programs', '1832', 'fork, execve, the ELF loader, ld.so, threads'],
-        ['Time', '3098', 'the clocks, nanosleep'],
+        ['Start', '412', 'finds memory, sets up the call entry, starts the first program'],
+        ['Running', '736', 'RESUME, switching programs, the 10 ms turn (lx_preempt)'],
+        ['Programs', '1847', 'fork, execve, the ELF loader, ld.so, threads'],
+        ['Time', '3199', 'the clocks, nanosleep'],
       ]) },
-    { id: 'l-mem', kind: 'part', x: 400, y: 310, w: 320, h: 96, kicker: '460 lines · line 1372',
+    { id: 'l-mem', kind: 'part', x: 400, y: 310, w: 320, h: 96, kicker: '460 lines · line 1387',
       title: 'Memory', sub: '2 MiB pieces, given on first touch',
       body: `<p>Each program has its own page tables for the low 64 GiB. A piece is handed out the first time
         the program touches it (the base's <code>pf_hook</code>). <code>mmap</code> and <code>munmap</code>
         work; <code>brk</code> returns 0.</p>` },
-    { id: 'l-files', kind: 'part', x: 760, y: 310, w: 320, h: 96, kicker: '1,699 lines',
+    { id: 'l-files', kind: 'part', x: 760, y: 310, w: 320, h: 96, kicker: '1,757 lines',
       title: 'Files', sub: 'open, read, write, /proc, ioctl',
       body: T(['Part', 'Line', 'What it does'], [
-        ['Open files', '3189', 'the table of open files each program has'],
+        ['Open files', '3290', 'the table of open files each program has'],
         ['Built-in files', '3147', 'paths, open, stat, getdents64, files programs make'],
-        ['Reading and writing', '4263', 'read and write for each kind of file'],
-        ['/proc', '4951', 'meminfo, stat, loadavg, uptime, ps, a folder for each program with its comm, stat, status and cmdline, written at each read'],
-        ['Device settings', '8709', 'ioctl for terminals, the screen and input'],
+        ['Reading and writing', '4422', 'read and write for each kind of file'],
+        ['/proc', '5110', 'meminfo, stat, loadavg, uptime, ps, a folder for each program with its comm, stat, status and cmdline, written at each read'],
+        ['Device settings', '8875', 'ioctl for terminals, the screen and input'],
       ]) },
-    { id: 'l-talk', kind: 'part', x: 1120, y: 310, w: 320, h: 96, kicker: '2,374 lines',
+    { id: 'l-talk', kind: 'part', x: 1120, y: 310, w: 320, h: 96, kicker: '2,381 lines',
       title: 'Between programs', sub: 'pipes, terminals, sockets, poll',
       body: T(['Part', 'Line', 'What it does'], [
-        ['eventfd, memfd', '4641', 'counts to wait on, memory to share'],
-        ['Channels', '5485', '64 KiB rings of bytes under pipes, sockets and terminals'],
-        ['Terminals', '5872', '/dev/ptmx and /dev/pts/N'],
-        ['Line mode', '6012', 'Enter and Backspace before a program reads'],
-        ['Sockets', '6209', 'Unix sockets; TCP and UDP through the network part'],
-        ['Waiting', '8380', 'poll and epoll'],
+        ['eventfd, memfd', '4800', 'counts to wait on, memory to share'],
+        ['Channels', '5644', '64 KiB rings of bytes under pipes, sockets and terminals'],
+        ['Terminals', '6031', '/dev/ptmx and /dev/pts/N'],
+        ['Line mode', '6178', 'Enter and Backspace before a program reads'],
+        ['Sockets', '6375', 'Unix sockets; TCP and UDP through the network part'],
+        ['Waiting', '8546', 'poll and epoll'],
       ]) },
-    { id: 'l-scr', kind: 'part', x: 40, y: 480, w: 320, h: 88, kicker: '289 lines · line 8956',
+    { id: 'l-scr', kind: 'part', x: 40, y: 480, w: 320, h: 88, kicker: '361 lines · line 9122',
       title: '/dev/dri/card0', sub: 'one mode; lends pictures to the screen brick',
       body: `<p>frame draws into a picture: memory in one block, shared with frame. When frame shows it,
         the brick lends it to the screen brick with <code>PICTURE</code>, and the pointer with
         <code>POINTER</code>.</p>` },
-    { id: 'l-snd', kind: 'part', x: 400, y: 480, w: 320, h: 88, kicker: '121 lines · line 6985',
+    { id: 'l-snd', kind: 'part', x: 400, y: 480, w: 320, h: 88, kicker: '121 lines · line 7151',
       title: 'Sound', sub: '/dev/dsp, played by the sound brick',
       body: `<p>16-bit stereo at 48 kHz. A full 4 KiB buffer is lent with <code>SOUND</code>;
         <code>ROOM</code> gives it back and wakes a writer that waits.</p>` },
-    { id: 'l-disk', kind: 'part', x: 760, y: 480, w: 320, h: 88, kicker: '299 lines · line 6686',
+    { id: 'l-disk', kind: 'part', x: 760, y: 480, w: 320, h: 88, kicker: '299 lines · line 6852',
       title: 'Saved files', sub: 'loads and saves them by DISK',
       body: `<p>At start it reads the saved files back; once a second it saves the pieces that changed. It
         asks with <code>DISK</code>, lending the piece, and goes on when <code>DONE</code> comes. Programs
         run on meanwhile.</p>` },
-    { id: 'l-net', kind: 'part', x: 1120, y: 480, w: 320, h: 88, kicker: '1,274 lines · line 7106',
+    { id: 'l-net', kind: 'part', x: 1120, y: 480, w: 320, h: 88, kicker: '1,274 lines · line 7272',
       title: 'The network', sub: 'ARP, IPv4, TCP, UDP over the net brick',
       body: T(['Part', 'Lines', 'What it does'], [
         ['frames', 'about 100', 'lx_frame, lx_sent, net_txbuf, net_send: FRAME in, WIRE out'],
@@ -467,7 +467,7 @@ const LEGO = {
       title: 'files brick', sub: 'paths, \\files, saved files',
       body: `<p>About 1,500 lines. Each <code>open</code> and <code>stat</code> becomes a message and an
         answer, and the program waits in between; a <code>read</code> needs none.</p>` },
-    { id: 'g-linux', kind: 'part', x: 480, y: 150, w: 520, h: 88, kicker: '9,566 lines, no driver left',
+    { id: 'g-linux', kind: 'part', x: 480, y: 150, w: 520, h: 88, kicker: '9,809 lines, no driver left',
       title: 'linux brick', sub: 'programs, memory, files, pipes, terminals, sockets',
       body: `<p>What stays is what makes it Linux to a program. It asks the drivers by message and
         never calls another brick.</p><p>About 7,000 lines once TCP/IP leaves too.</p>` },

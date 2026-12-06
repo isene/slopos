@@ -3,7 +3,10 @@
 ; every register must come back as it was, though the handler wipes them. A blocked
 ; signal must wait until it is unblocked. A child signals it while it waits in poll:
 ; poll must end with EINTR. Then /proc/self/status must show the handler in SigCgt,
-; and /proc must list this program as a folder named by its pid.
+; and /proc must list this program as a folder named by its pid. Last, kill(-group)
+; must end a child put in a group of its own, and closing a terminal's master side
+; must wake a child asleep in a read of its slave side with SIGHUP, whose handler ends
+; it, as bare's does when its glass closes.
 ; Build: nasm -f elf64 sig.asm -o sig.o && ld sig.o -o sig
 SIGUSR1     equ 10
 SA_RESTORER equ 0x04000000
@@ -186,12 +189,133 @@ list:   mov eax, [pid]                  ; the pid as a name
         test al, al
         jnz .c
         cmp byte [r14 + 18], 4          ; DT_DIR
-        je good
+        je groups
 .next:  movzx eax, word [r14 + 16]
         add r14, rax
         sub r13, rax
         jg .rec
         jmp .batch
+
+groups: mov eax, 57                     ; fork a child that sleeps 3 s
+        syscall
+        test eax, eax
+        js fail
+        jz sleeper
+        mov r12d, eax
+        mov eax, 109                    ; setpgid(child, 0): a group of its own,
+        mov edi, r12d                   ; as a shell makes for a job
+        xor esi, esi
+        syscall
+        test rax, rax
+        jnz grp
+        mov eax, 62                     ; kill(-child, SIGTERM)
+        mov edi, r12d
+        neg edi
+        mov esi, 15
+        syscall
+        test rax, rax
+        jnz grp
+        call reap
+        cmp eax, 15                     ; ended by SIGTERM, not after its sleep
+        jne grp
+
+        mov eax, 2                      ; a terminal: open /dev/ptmx
+        lea rdi, [ptmx]
+        mov esi, 2                      ; O_RDWR
+        syscall
+        test eax, eax
+        js fail
+        mov r13d, eax
+        mov eax, 16                     ; ioctl(TIOCGPTN): its number
+        mov edi, r13d
+        mov esi, 0x80045430
+        lea rdx, [ptn]
+        syscall
+        test rax, rax
+        jnz fail
+        mov eax, [ptn]
+        add al, '0'
+        mov [pts + 9], al
+        mov eax, 57                     ; fork a child that opens the slave side
+        syscall
+        test eax, eax
+        js fail
+        jz hupkid
+        mov r12d, eax
+        mov eax, 35                     ; give it 200 ms to open it
+        lea rdi, [naptime]
+        xor esi, esi
+        syscall
+        mov eax, 3                      ; close the master side, as a glass that ends
+        mov edi, r13d
+        syscall
+        mov r15d, 20                    ; up to 2 s for the child to end
+.hw:    mov eax, 61                     ; wait4(child, &status, WNOHANG, 0)
+        mov edi, r12d
+        lea rsi, [wst]
+        mov edx, 1
+        xor r10d, r10d
+        syscall
+        cmp eax, r12d
+        je .hd
+        mov eax, 35
+        lea rdi, [nap100]
+        xor esi, esi
+        syscall
+        dec r15d
+        jnz .hw
+        mov eax, 62                     ; still asleep in its read: SIGKILL
+        mov edi, r12d
+        mov esi, 9
+        syscall
+        call reap
+        jmp hup
+.hd:    cmp dword [wst], 7 << 8         ; its SIGHUP handler ended it with 7
+        jne hup
+        jmp good
+
+; reap: wait for the child in r12; eax = the signal that ended it (0: it exited)
+reap:   mov eax, 61                     ; wait4(child, &status, 0, 0)
+        mov edi, r12d
+        lea rsi, [wst]
+        xor edx, edx
+        xor r10d, r10d
+        syscall
+        mov eax, [wst]
+        and eax, 0x7f
+        ret
+
+hupkid: mov eax, 3                      ; its copy of the master side goes
+        mov edi, r13d
+        syscall
+        mov eax, 13                     ; rt_sigaction(SIGHUP, hupper)
+        mov edi, 1
+        lea rsi, [acthup]
+        xor edx, edx
+        mov r10d, 8
+        syscall
+        mov eax, 2                      ; open the slave side
+        lea rdi, [pts]
+        mov esi, 2
+        syscall
+        mov edi, eax                    ; and wait in a read of it
+        xor eax, eax
+        lea rsi, [buf]
+        mov edx, 1
+        syscall
+        mov eax, 60                     ; the read ended, but no handler ran
+        mov edi, 3
+        syscall
+hupper: mov eax, 60
+        mov edi, 7
+        syscall
+sleeper: mov eax, 35                    ; sleep 3 s, then end as if nothing came
+        lea rdi, [nap3]
+        xor esi, esi
+        syscall
+        mov eax, 60
+        xor edi, edi
+        syscall
 
 child:  mov eax, 35                     ; nanosleep 200 ms, then signal the parent
         lea rdi, [naptime]
@@ -249,6 +373,12 @@ cgt:    lea rsi, [m_cgt]
 nolist: lea rsi, [m_list]
         mov edx, m_list_len
         jmp say
+grp:    lea rsi, [m_grp]
+        mov edx, m_grp_len
+        jmp say
+hup:    lea rsi, [m_hup]
+        mov edx, m_hup_len
+        jmp say
 fail:   lea rsi, [m_fail]
         mov edx, m_fail_len
 say:    mov eax, 1
@@ -260,13 +390,18 @@ say:    mov eax, 1
 
 section .data
 act:    dq handler, SA_RESTORER | SA_SIGINFO, restorer, 0
+acthup: dq hupper, SA_RESTORER, restorer, 0
 usr1:   dq 1 << (SIGUSR1 - 1)
 naptime: dq 0, 200000000
+nap3:   dq 3, 0
+nap100: dq 0, 100000000
+ptmx:   db "/dev/ptmx", 0
+pts:    db "/dev/pts/0", 0
 status: db "/proc/self/status", 0
 proc:   db "/proc", 0
 want:   db "SigCgt:", 9, "0000000000000200", 10
 WANT    equ $ - want
-m_ok:   db "sig: a handler ran and kept every register, a blocked signal waited, poll ended with EINTR, and /proc lists this program", 10
+m_ok:   db "sig: a handler ran and kept every register, a blocked signal waited, poll ended with EINTR, /proc lists this program, kill reached a group, and a closed terminal hung up its program", 10
 m_ok_len equ $ - m_ok
 m_ran:  db "sig: kill did not run the handler", 10
 m_ran_len equ $ - m_ran
@@ -280,6 +415,10 @@ m_cgt:  db "sig: /proc/self/status does not show the handler in SigCgt", 10
 m_cgt_len equ $ - m_cgt
 m_list: db "sig: /proc does not list this program", 10
 m_list_len equ $ - m_list
+m_grp:  db "sig: kill(-group) did not end the program in the group", 10
+m_grp_len equ $ - m_grp
+m_hup:  db "sig: closing a terminal did not hang up the program on its slave side", 10
+m_hup_len equ $ - m_hup
 m_fail: db "sig: a system call failed", 10
 m_fail_len equ $ - m_fail
 
@@ -291,5 +430,7 @@ gotsig: resd 1
 gotinfo: resd 1
 fds:    resd 2
 pfd:    resq 1
+wst:    resd 1
+ptn:    resd 1
 name:   resb 16
 buf:    resb BUF
