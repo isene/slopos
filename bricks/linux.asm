@@ -4768,7 +4768,11 @@ lx_fstat:                       ; fstat(fd, buf)
         call lx_fill
         pop qword [rsi + 48]    ; its size
         ret
-.pipe:  mov eax, 0x1180         ; a pipe
+.pipe:  cmp ecx, FT_TTY          ; terminals first, while rax is still the file
+        je .tty
+        cmp ecx, FT_PTS
+        je .pts
+        mov eax, 0x1180         ; a pipe
         cmp ecx, FT_PIPER
         je lx_fill
         cmp ecx, FT_PIPEW
@@ -4779,11 +4783,8 @@ lx_fstat:                       ; fstat(fd, buf)
         cmp ecx, FT_LSN
         je lx_fill
         mov eax, 0x21B6         ; the rest: devices
-        cmp ecx, FT_TTY
-        je .tty
-        cmp ecx, FT_PTS
-        jne lx_fill
-        mov ecx, [rax + F_A]
+        jmp lx_fill
+.pts:   mov ecx, [rax + F_A]
         or ecx, 0x8800          ; /dev/pts/N: device 136, N
         jmp .rdev
 .tty:   mov ecx, 0x500          ; /dev/tty: device 5, 0

@@ -761,6 +761,15 @@ sleep 2
 white2=$(ink "$T/g.ppm" ffffff 130)
 [ "$white2" -gt $((white + 100)) ] && ok "keys from the USB keyboard reach bare in glass ($white -> $white2 white pixels)" \
     || bad "keys from the USB keyboard reach bare in glass ($white -> $white2 white pixels)"
+keys t t y                              # fstat on a window's terminal (0.0.92 broke it)
+sleep 1
+white3=$(ink "$T/t1.ppm" ffffff 130)
+keys ret
+sleep 2
+white4=$(ink "$T/t2.ppm" ffffff 130)
+[ "$white4" -gt $((white3 + 100)) ] && ! lines | grep -q ' broke: CPU' \
+    && ok "tty in glass names its terminal, /dev/pts/0 ($white3 -> $white4 white pixels)" \
+    || bad "tty in glass names its terminal, /dev/pts/0 ($white3 -> $white4 white pixels)"
 keys s c r i b e spc slash shift-r shift-e shift-a shift-d shift-m shift-e dot m d ret
 sleep 3
 md=$(ink "$T/h.ppm" 5fd7ff -30)

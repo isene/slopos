@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.93 (2026-12-06)
+
+- Fix: 0.0.92 broke every Simpler tool in a glass window. fstat on a
+  window's terminal read the terminal's number from the wrong place, and
+  the program ended with a page fault. A new desk check types tty in
+  glass and expects /dev/pts/0 on the screen.
+
 ## 0.0.92 (2026-12-06)
 
 - New tools: `expr` (sums, compares and `:` matches), `od` (bytes in
