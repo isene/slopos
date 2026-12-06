@@ -348,6 +348,10 @@ type_line "dash -c 'dd if=/dev/zero of=/tmp/z bs=4 count=1 status=none; xxd /tmp
 seen "linux: random bytes come from the CPU (RDRAND)" && seen "ZE00000000: 0000 0000" \
     && ok "random bytes come from the CPU's RDRAND, and /dev/zero gives zeros" \
     || bad "random bytes come from the CPU's RDRAND, and /dev/zero gives zeros"
+type_line "dash -c 'timeout 1 sleep 9; echo TO\$?; timeout 5 false; echo TF\$?; timeout 5 nothere; echo TN\$?'"
+seen "TO124" && seen "TF1" && seen "TN127" \
+    && ok "timeout stops a command that runs too long, and passes on the status of one that ends" \
+    || bad "timeout stops a command that runs too long, and passes on the status of one that ends"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \
@@ -541,10 +545,10 @@ count "slop@" $((n + 1)) && type_line "dash -c 'echo K2 \$(cat /kept.txt)'" && h
 printf '\034' >&3                # the test image's disk brick breaks on Ctrl-\
 seen_re "brick disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
     && seen "linux: the disk is back, so every file is saved to it again" \
-    && type_line "dash -c 'echo back > /back.txt; sync; cat /proc/bricks'" \
+    && type_line "dash -c 'seq 12000 > /back.txt; sync; cat /proc/bricks'" \
     && seen_re "disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
     && n=$(lines | grep -c "slop@") && type_line reboot && count "slop@" $((n + 1)) \
-    && type_line "dash -c 'echo B2 \$(cat /back.txt)'" && has "B2 back" \
+    && type_line "dash -c 'echo B2 \$(tail -1 /back.txt)'" && has "B2 12000" \
     && ok "a disk brick that breaks is started again, and the files are saved to it again" \
     || bad "a disk brick that breaks is started again, and the files are saved to it again"
 printf '\034\034\034\034' >&3    # broken four times: after three restarts it stays out
@@ -556,7 +560,8 @@ seen_re "brick disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
 type_line poweroff
 for _ in $(seq 100); do kill -0 $Q 2>/dev/null || break; sleep 0.1; done
 kill -0 $Q 2>/dev/null && bad "poweroff switches the machine off" || ok "poweroff switches the machine off"
-# a save cut short: /back.txt's entry on the disk makes no sense now; /kept.txt, saved before it, stays
+# a save cut short: /back.txt's entry on the disk makes no sense now; /kept.txt, saved before it, stays.
+# /back.txt is 59 KB, too big for a hole a deleted file left before /kept.txt, so it comes after it.
 python3 -c '
 import sys
 d = open(sys.argv[1], "r+b"); b = d.read(1026 << 20)

@@ -10311,6 +10311,7 @@ lx_uname_f:
         LXF EXE, "/bin/yes", "build/yes"
         LXF EXE, "/bin/xargs", "build/xargs"
         LXF EXE, "/bin/dd", "build/dd"
+        LXF EXE, "/bin/timeout", "build/timeout"
         LXF EXE, "/bin/cmp", "programs/cmp"
         LXF EXE, "/bin/diff", "programs/diff"
         LXF EXE, "/bin/du", "programs/du"

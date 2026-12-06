@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.81 (2026-12-06)
+
+- New tool in asm: `timeout`. It runs a command and stops it with
+  SIGTERM when it runs too long (5, 0.5, 2m, 1h, 1d; 0 for no limit).
+  Exit status 124 when the time ran out, else the command's own, 127
+  when it is not there. A second child sleeps the time, and whichever
+  child ends first decides, so nothing wakes up in between to look.
+- New check: timeout stops sleep 9 after a second, and passes on the
+  status of false and of a command that is not there.
+
 ## 0.0.80 (2026-12-06)
 
 - Fixed: getrandom, /dev/urandom and the 16 bytes each new program gets
