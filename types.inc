@@ -10,7 +10,8 @@ RESUME  equ 6   ; the linux brick runs its program a bit further (it sends this 
 SIZE    equ 7   ; how much text the screen fits: n = columns, a = rows
 TICK    equ 8   ; the timer ticked: a = milliseconds since boot
 SCAN    equ 9   ; n = a raw scan code from the PS/2 keyboard (set 1)
-DISPLAY equ 10  ; n = 1: a program draws the whole screen; n = 0: it gave it back
+PICTURE equ 10  ; show a picture: n = bytes per line, a = where (physical, one block), b =
+                ; width, then height (dd each). Lent while shown; the screen draws no text
 MOUSE   equ 11  ; the PS/2 mouse: n = buttons held (1 left, 2 right, 4 middle),
                 ; a = steps right, b = steps down, c = wheel steps up
 DONE    equ 12  ; a disk did what DISK asked: n = 0 if it went well, a = which disk
@@ -33,3 +34,5 @@ WIRE    equ 18  ; send a frame: n = bytes, a = where (physical), lent until SENT
 SENT    equ 19  ; a network card sent n of the frames WIRE lent, in the order lent. At START
                 ; it says it is there, with n = the frames it takes at once, a = its MAC
 NET_BUFS equ 16 ; the frames a network card takes at once
+POINTER equ 20  ; the pointer over the picture: n = bytes per line, a = its ARGB picture
+                ; (physical, 0 hides it), b = x, then y, c = width, then height (dd each)

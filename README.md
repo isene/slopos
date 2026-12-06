@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.33-blue)
+![Version](https://img.shields.io/badge/version-0.0.34-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -43,8 +43,8 @@ The whole design fits in six lines:
    Only the linux brick hands out memory, to the programs it runs.
 3. **One message shape.** 32 bytes: a type, a number `n`, and three data
    words. Text rides inside the message, 24 bytes at a time. A disk,
-   sound or network request lends its memory by address instead, until
-   the answer. A frame that comes in is lent until its message has
+   sound or network request, or a picture to show, lends its memory by
+   address instead, until the answer. A frame that comes in is lent until its message has
    passed every brick, so the network brick comes last.
 4. **One rule.** Every brick hears every message. It acts on the types it
    knows and ignores the rest. No brick knows another brick exists.
@@ -66,7 +66,7 @@ as a map to click through, with the plan to split the linux brick.
 | Brick | What it does |
 |-------|--------------|
 | serial   | Prints `TEXT` to the first serial port; turns bytes from it into `KEY`s |
-| screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines; reads terminal codes; steps aside while a program draws the screen |
+| screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines; reads terminal codes; shows the pictures `PICTURE` lends it, with the pointer from `POINTER` |
 | keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout), and passes each raw code on as `SCAN`; turns the PS/2 mouse's moves into `MOUSE` |
 | usb      | Drives the USB chip (xHCI): turns what USB keyboards and mice report into the same `SCAN`, `KEY` and `MOUSE`; answers `DISK` for one USB stick, writing in the background; finds them behind USB 2 hubs too, and when they are plugged in later |
 | timer    | Ticks 100 times a second and sends `TICK` (comes with the linux brick) |
@@ -90,7 +90,7 @@ as a map to click through, with the plan to split the linux brick.
 | `SIZE`  | How much text the screen fits: `n` columns, the first data word rows |
 | `TICK`  | The timer ticked: the first data word is milliseconds since boot |
 | `SCAN`  | `n` is a raw scan code (PS/2 set 1), from the PS/2 or a USB keyboard |
-| `DISPLAY` | `n` is 1 while a program draws the whole screen, 0 when it gives it back |
+| `PICTURE` | Show a picture in place of the text: `n` is the bytes per row, the data words where it is and its width and height (lent until the next `PICTURE`) |
 | `MOUSE` | A mouse moved: `n` is the buttons held, the data words the steps right, down and up on the wheel |
 | `DISK`  | Read or write a disk: `n` is the disk times 2, plus 1 to write; the data words the first sector, the memory (lent until `DONE`) and the bytes |
 | `DONE`  | A disk did what `DISK` asked: `n` is 0 if it went well, the first data word which disk |
@@ -100,6 +100,7 @@ as a map to click through, with the plan to split the linux brick.
 | `FRAME` | A network frame came in: `n` is the bytes, the first data word where it is (lent until the message has passed every brick) |
 | `WIRE`  | Send a network frame: `n` is the bytes, the first data word where it is (lent until `SENT`) |
 | `SENT`  | The network card sent `n` of the lent frames; at start, it is there, takes `n` at once, and the first data word is its MAC address |
+| `POINTER` | Draw the mouse pointer on the picture: `n` is its bytes per row, the data words where it is (0 for none), where it goes, and its size |
 
 New types go in `types.inc`.
 

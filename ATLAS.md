@@ -2,7 +2,7 @@
 
 A map of SlopOS: its parts, how a key press travels through them, how it
 compares with Linux and BSD, and where each file lives. It is kept up to
-date with each release (this is 0.0.33). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
+date with each release (this is 0.0.34). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
 is the same map to click through, with the plan to split the linux brick.
 
 ## The picture
@@ -48,19 +48,19 @@ the table).
 | Brick | Lines | What it owns |
 |-------|------:|--------------|
 | serial | 72 | the first serial port: `TEXT` out, `KEY` in |
-| screen | 615 | the screen UEFI handed over: draws `TEXT` in the 8x13 font |
+| screen | 761 | the screen UEFI handed over: draws `TEXT` in the 8x13 font, and the pictures and pointer frame lends with `PICTURE` and `POINTER` |
 | keyboard | 187 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
 | usb | 1,712 | the xHCI USB chip: keyboards, mice, hubs, one stick |
 | timer | 26 | the PIT chip: a `TICK` 100 times a second |
 | disk | 199 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 141 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 261 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 8,730 | Linux programs, and the screen device they draw on (below) |
+| linux | 8,686 | Linux programs (below) |
 | net | 290 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 8 | breaks on purpose, so `make test` can watch the base unplug it |
 
-The base and the bricks come to 12,918 lines of assembly. The linux brick is
-68% of them.
+The base and the bricks come to 13,020 lines of assembly. The linux brick is
+67% of them.
 
 ### A key press, step by step
 
@@ -80,7 +80,7 @@ an X11 key event to glass over a Unix socket, glass writes it into a terminal
 (`/dev/ptmx`), and bare reads it there.
 
 bare's answer goes back the same way. frame shows the new picture through
-`/dev/dri/card0`, and the linux brick copies it to the real screen.
+`/dev/dri/card0`; the linux brick lends it to the screen brick with `PICTURE`.
 
 ### Running is a message too
 
@@ -98,21 +98,21 @@ loop, and a busy program cannot keep the keyboard brick from hearing keys.
 | Running programs | `RESUME`, switching between programs, the 10 ms turn | 685 |
 | System calls | the table: 130 Linux calls, by Linux's own numbers | 909 |
 | Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1091 |
-| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1514 |
-| Time | the clocks, `nanosleep` | 2636 |
-| Open files | the table of open files each program has | 2723 |
-| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 2980 |
-| Reading and writing | `read` and `write` for each kind of file | 3677 |
-| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4018 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 4641 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 5031 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 5368 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 5845 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 6139 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 6260 |
-| Waiting on many files | `poll` and `epoll` | 7534 |
-| Device settings | `ioctl` for terminals, the screen and input | 7855 |
-| `/dev/dri/card0` | one screen, one mode, pictures copied to the real screen | 8092 |
+| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1549 |
+| Time | the clocks, `nanosleep` | 2671 |
+| Open files | the table of open files each program has | 2758 |
+| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 3015 |
+| Reading and writing | `read` and `write` for each kind of file | 3712 |
+| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4053 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 4678 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 5068 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 5405 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 5882 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 6176 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 6297 |
+| Waiting on many files | `poll` and `epoll` | 7571 |
+| Device settings | `ioctl` for terminals, the screen and input | 7892 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 8129 |
 
 ## Memory
 
@@ -130,14 +130,13 @@ touches a part of its room.
 ## Where the Lego rules bend
 
 The README says no brick knows another exists, and that bricks never share
-memory. Four places bend that:
+memory. Three places bend that:
 
-- **A driver inside the linux brick.** The screen device lives in the
-  linux brick, since only Linux programs use it.
-- **Lent memory.** `DISK`, `SOUND`, `WIRE` and `FRAME` messages carry an
-  address: 2 MiB to read or write, 4 KiB of samples, or a network frame. The
-  brick that gets it uses it until `DONE`, `ROOM` or `SENT`. A `FRAME` is
-  lent until it has passed every brick, so the net brick sits after linux.
+- **Lent memory.** `DISK`, `SOUND`, `WIRE`, `FRAME`, `PICTURE` and `POINTER`
+  messages carry an address: 2 MiB to read or write, 4 KiB of samples, a
+  network frame, or a picture. The brick that gets it uses it until `DONE`,
+  `ROOM` or `SENT`, and a picture while it is shown. A `FRAME` is lent until
+  it has passed every brick, so the net brick sits after linux.
 - **The base's insides.** The linux brick hooks the timer (`tick_hook`) and
   page faults (`pf_hook`), and edits the base's page tables.
 - **No walls around programs.** Programs run in the CPU's most trusted mode,

@@ -260,7 +260,7 @@ marker#arrow-legacy path { fill: var(--ink-muted); }
         <circle class="dot" cx="24" cy="20" r="2.1"/>
       </svg></span>
       <div><div class="crumbs"></div>
-      <h1>SlopOS Atlas<small>bricks, messages and the linux brick, 0.0.33</small></h1></div>
+      <h1>SlopOS Atlas<small>bricks, messages and the linux brick, 0.0.34</small></h1></div>
     <nav id="tabs" aria-label="Views">
       <button data-view="system" aria-pressed="true">System map</button>
       <button data-view="linux" aria-pressed="false">Inside linux</button>
@@ -305,7 +305,7 @@ marker#arrow-legacy path { fill: var(--ink-muted); }
 // =====================================================================
 // ==== DATA BLOCK ====
 // atlas.py drops a system's own data in here. See DATA-FORMAT.md.
-// SlopOS 0.0.33, from the source: slopos.asm, bricks/*.asm, bricks.inc, types.inc.
+// SlopOS 0.0.34, from the source: slopos.asm, bricks/*.asm, bricks.inc, types.inc.
 const PART_BODIES = {};
 
 const T = (head, rows) => `<table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>` +
@@ -326,12 +326,12 @@ const SYSTEM = {
       title: 'Saved files', sub: "disk.img, or the stick's second part",
       body: `<p>Files programs make live in memory (the top GiB) and are saved here. A QEMU run uses
         <code>disk.img</code>; a USB stick keeps them in its second partition.</p>` },
-    { id: 'devices', kind: 'part', x: 40, y: 300, w: 340, h: 96, kicker: '3,242 lines · eight bricks',
+    { id: 'devices', kind: 'part', x: 40, y: 300, w: 340, h: 96, kicker: '3,388 lines · eight bricks',
       title: 'Device bricks', sub: 'serial · screen · keyboard · usb · timer · disk · sound · net',
       body: `<p>Each owns one piece of hardware and turns it into messages.</p>` +
         T(['Brick', 'Lines', 'What it does', 'Sends', 'Acts on'], [
           ['serial', '72', 'the first serial port', 'KEY', 'TEXT, IRQ 4'],
-          ['screen', '615', 'draws text on the screen UEFI handed over, 8x13 font', 'SIZE', 'TEXT, CLEAR, DISPLAY'],
+          ['screen', '761', 'draws text, and frame\'s pictures and pointer, on the screen UEFI handed over', 'SIZE', 'TEXT, CLEAR, PICTURE, POINTER'],
           ['keyboard', '187', 'the PS/2 chip', 'SCAN, KEY, MOUSE', 'IRQ 1, 12'],
           ['usb', '1,712', 'xHCI: keyboards, mice, hubs, one stick', 'SCAN, KEY, MOUSE, DRIVE, DONE', 'IRQ, DISK'],
           ['timer', '26', 'the PIT chip', 'TICK, 100 a second', 'IRQ 0'],
@@ -339,11 +339,11 @@ const SYSTEM = {
           ['sound', '141', 'the AC97 sound card', 'ROOM', 'SOUND, TICK'],
           ['net', '290', "QEMU's virtio network card, after linux", 'FRAME, SENT', 'IRQ, WIRE, its own FRAME'],
         ]) },
-    { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '8,730 lines · make bare, make desk',
-      title: 'linux brick', sub: '130 Linux system calls, files, and one driver',
-      body: `<p>Makes SlopOS look like Linux to a program. It is 68% of all SlopOS code.</p>
+    { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '8,686 lines · make bare, make desk',
+      title: 'linux brick', sub: '130 Linux system calls and files, no driver',
+      body: `<p>Makes SlopOS look like Linux to a program. It is 67% of all SlopOS code.</p>
         <p>It acts on START, KEY, RESUME, SIZE, TICK, SCAN, MOUSE, DRIVE, DONE, ROOM, FRAME and SENT, and
-        sends TEXT, DISPLAY, DISK, SOUND, WIRE, and RESUME and DRIVE (to itself).</p>`,
+        sends TEXT, PICTURE, POINTER, DISK, SOUND, WIRE, and RESUME and DRIVE (to itself).</p>`,
       link: { view: 'linux', id: 'l-calls' } },
     { id: 'shell', kind: 'part', x: 1100, y: 300, w: 340, h: 96, kicker: '261 lines · plain make',
       title: 'shell brick', sub: 'in place of linux: help, bricks, mem',
@@ -373,7 +373,7 @@ const SYSTEM = {
     ['you', 'programs', 'types, clicks, watches', 'people'],
     ['programs', 'linux', 'system calls'],
     ['linux', 'saved', 'saves changed files, by DISK', 'call', { from: 'right', to: 'left' }],
-    ['base', 'devices', 'IRQ · TEXT · DISK · SOUND · WIRE', 'call', { at: 0.45 }],
+    ['base', 'devices', 'IRQ · TEXT · PICTURE · DISK · SOUND · WIRE', 'call', { at: 0.45 }],
     ['base', 'linux', 'KEY · SCAN · TICK · DONE · ROOM · FRAME · SENT'],
     ['base', 'shell', 'KEY · FAULT', 'call', { at: 0.55 }],
     ['hw', 'base', 'interrupts'],
@@ -396,10 +396,10 @@ const LINUX = {
       body: T(['Part', 'Line', 'What it does'], [
         ['Start', '392', 'finds memory, sets up the call entry, starts the first program'],
         ['Running', '685', 'RESUME, switching programs, the 10 ms turn (lx_preempt)'],
-        ['Programs', '1514', 'fork, execve, the ELF loader, ld.so, threads'],
-        ['Time', '2636', 'the clocks, nanosleep'],
+        ['Programs', '1549', 'fork, execve, the ELF loader, ld.so, threads'],
+        ['Time', '2671', 'the clocks, nanosleep'],
       ]) },
-    { id: 'l-mem', kind: 'part', x: 400, y: 310, w: 320, h: 96, kicker: '423 lines · line 1091',
+    { id: 'l-mem', kind: 'part', x: 400, y: 310, w: 320, h: 96, kicker: '458 lines · line 1091',
       title: 'Memory', sub: '2 MiB pieces, given on first touch',
       body: `<p>Each program has its own page tables for the low 64 GiB. A piece is handed out the first time
         the program touches it (the base's <code>pf_hook</code>). <code>mmap</code> and <code>munmap</code>
@@ -407,37 +407,37 @@ const LINUX = {
     { id: 'l-files', kind: 'part', x: 760, y: 310, w: 320, h: 96, kicker: '1,532 lines',
       title: 'Files', sub: 'open, read, write, /proc, ioctl',
       body: T(['Part', 'Line', 'What it does'], [
-        ['Open files', '2723', 'the table of open files each program has'],
-        ['Built-in files', '2980', 'paths, open, stat, getdents64, files programs make'],
-        ['Reading and writing', '3677', 'read and write for each kind of file'],
-        ['/proc', '4326', 'meminfo, stat, loadavg, uptime, written at each read'],
-        ['Device settings', '7855', 'ioctl for terminals, the screen and input'],
+        ['Open files', '2758', 'the table of open files each program has'],
+        ['Built-in files', '3015', 'paths, open, stat, getdents64, files programs make'],
+        ['Reading and writing', '3712', 'read and write for each kind of file'],
+        ['/proc', '4363', 'meminfo, stat, loadavg, uptime, written at each read'],
+        ['Device settings', '7892', 'ioctl for terminals, the screen and input'],
       ]) },
     { id: 'l-talk', kind: 'part', x: 1120, y: 310, w: 320, h: 96, kicker: '2,148 lines',
       title: 'Between programs', sub: 'pipes, terminals, sockets, poll',
       body: T(['Part', 'Line', 'What it does'], [
-        ['eventfd, memfd', '4018', 'counts to wait on, memory to share'],
-        ['Channels', '4641', '64 KiB rings of bytes under pipes, sockets and terminals'],
-        ['Terminals', '5031', '/dev/ptmx and /dev/pts/N'],
-        ['Line mode', '5171', 'Enter and Backspace before a program reads'],
-        ['Sockets', '5368', 'Unix sockets; TCP and UDP through the network part'],
-        ['Waiting', '7534', 'poll and epoll'],
+        ['eventfd, memfd', '4053', 'counts to wait on, memory to share'],
+        ['Channels', '4678', '64 KiB rings of bytes under pipes, sockets and terminals'],
+        ['Terminals', '5068', '/dev/ptmx and /dev/pts/N'],
+        ['Line mode', '5208', 'Enter and Backspace before a program reads'],
+        ['Sockets', '5405', 'Unix sockets; TCP and UDP through the network part'],
+        ['Waiting', '7571', 'poll and epoll'],
       ]) },
-    { id: 'l-scr', kind: 'ops', x: 40, y: 480, w: 320, h: 88, kicker: '364 lines · line 8092',
-      title: '/dev/dri/card0', sub: 'one mode; copies pictures to the screen',
-      body: `<p>frame draws into it. The brick sends <code>DISPLAY</code> so the screen brick stops drawing
-        text, then copies each picture to the real screen itself (<code>lx_show</code>, the base's
-        <code>fb_base</code>).</p>` },
-    { id: 'l-snd', kind: 'part', x: 400, y: 480, w: 320, h: 88, kicker: '121 lines · line 6139',
+    { id: 'l-scr', kind: 'part', x: 40, y: 480, w: 320, h: 88, kicker: '284 lines · line 8129',
+      title: '/dev/dri/card0', sub: 'one mode; lends pictures to the screen brick',
+      body: `<p>frame draws into a picture: memory in one block, shared with frame. When frame shows it,
+        the brick lends it to the screen brick with <code>PICTURE</code>, and the pointer with
+        <code>POINTER</code>.</p>` },
+    { id: 'l-snd', kind: 'part', x: 400, y: 480, w: 320, h: 88, kicker: '121 lines · line 6176',
       title: 'Sound', sub: '/dev/dsp, played by the sound brick',
       body: `<p>16-bit stereo at 48 kHz. A full 4 KiB buffer is lent with <code>SOUND</code>;
         <code>ROOM</code> gives it back and wakes a writer that waits.</p>` },
-    { id: 'l-disk', kind: 'part', x: 760, y: 480, w: 320, h: 88, kicker: '294 lines · line 5845',
+    { id: 'l-disk', kind: 'part', x: 760, y: 480, w: 320, h: 88, kicker: '294 lines · line 5882',
       title: 'Saved files', sub: 'loads and saves them by DISK',
       body: `<p>At start it reads the saved files back; once a second it saves the pieces that changed. It
         asks with <code>DISK</code>, lending the piece, and goes on when <code>DONE</code> comes. Programs
         run on meanwhile.</p>` },
-    { id: 'l-net', kind: 'part', x: 1120, y: 480, w: 320, h: 88, kicker: '1,274 lines · line 6260',
+    { id: 'l-net', kind: 'part', x: 1120, y: 480, w: 320, h: 88, kicker: '1,274 lines · line 6297',
       title: 'The network', sub: 'ARP, IPv4, TCP, UDP over the net brick',
       body: T(['Part', 'Lines', 'What it does'], [
         ['frames', 'about 100', 'lx_frame, lx_sent, net_txbuf, net_send: FRAME in, WIRE out'],
@@ -467,7 +467,7 @@ const LEGO = {
       title: 'files brick', sub: 'paths, \\files, saved files',
       body: `<p>About 1,500 lines. Each <code>open</code> and <code>stat</code> becomes a message and an
         answer, and the program waits in between; a <code>read</code> needs none.</p>` },
-    { id: 'g-linux', kind: 'part', x: 480, y: 150, w: 520, h: 88, kicker: 'about 8,500 lines, from 8,730',
+    { id: 'g-linux', kind: 'part', x: 480, y: 150, w: 520, h: 88, kicker: '8,686 lines, no driver left',
       title: 'linux brick', sub: 'programs, memory, files, pipes, terminals, sockets',
       body: `<p>What stays is what makes it Linux to a program. It asks the drivers by message and
         never calls another brick.</p><p>About 7,000 lines once TCP/IP leaves too.</p>` },
@@ -495,11 +495,11 @@ const LEGO = {
       body: `<p>Sends <code>FRAME</code> for each frame that comes in, takes <code>WIRE</code> to send one, and
         gives sent ones back with <code>SENT</code>. A different card later means a different brick, with
         the same messages.</p>` },
-    { id: 'g-scr', kind: 'part', x: 940, y: 480, w: 260, h: 96, kicker: 'next · gains about 160 lines',
+    { id: 'g-scr', kind: 'part', x: 940, y: 480, w: 260, h: 96, kicker: 'done in 0.0.34 · 146 lines',
       title: 'screen brick', sub: 'also shows frame\'s pictures',
-      body: `<p>Takes <code>PICTURE</code> (a lent picture and the rows that changed) and copies it to the
-        screen it already owns, with the pointer. linux keeps the <code>/dev/dri/card0</code> calls
-        and stops writing to the base's <code>fb_base</code>.</p>` },
+      body: `<p>Takes <code>PICTURE</code> (a lent picture) and <code>POINTER</code>, and copies them to
+        the screen it already owns. linux keeps the <code>/dev/dri/card0</code> calls and no longer
+        writes to the screen.</p>` },
     { id: 'g-usb', kind: 'part', x: 1240, y: 480, w: 200, h: 96, kicker: 'done in 0.0.31',
       title: 'usb brick', sub: 'the stick answers DISK',
       body: `<p>linux no longer calls <code>us_rw</code>, <code>us_sblk</code> or <code>us_wstart</code>;
@@ -513,7 +513,7 @@ const LEGO = {
     ['g-bus', 'g-disk', 'DISK', 'call', { at: 0.75, to: 'top' }],
     ['g-bus', 'g-snd', 'SOUND', 'call', { at: 0.75, to: 'top' }],
     ['g-bus', 'g-nic', 'WIRE, FRAME', 'call', { at: 0.75, to: 'top' }],
-    ['g-bus', 'g-scr', 'PICTURE', 'call', { at: 0.75, to: 'top' }],
+    ['g-bus', 'g-scr', 'PICTURE, POINTER', 'call', { at: 0.75, to: 'top' }],
     ['g-bus', 'g-usb', 'DISK', 'call', { at: 0.75, to: 'top' }],
   ]
 };
@@ -544,7 +544,7 @@ const FLOWS = {
       step('f-3-3', 'web', 'X11 key event to glass', null, `<p>frame sends it over a Unix socket.</p>`),
       step('f-3-4', 'web', 'Into the terminal', null, `<p>glass writes it into <code>/dev/ptmx</code>; bare reads it from its <code>/dev/pts/N</code>.</p>`),
       step('f-3-5', 'web', 'glass draws the answer', null, `<p>bare's answer goes back the same road; frame composes the picture.</p>`),
-      step('f-3-6', 'part', 'Copied to the screen', 'linux', `<p>frame shows it through <code>/dev/dri/card0</code>; <code>lx_show</code> copies it to the real screen.</p>`),
+      step('f-3-6', 'part', 'Copied to the screen', 'screen', `<p>frame shows it through <code>/dev/dri/card0</code>; linux lends it with <code>PICTURE</code>, and the screen brick copies it.</p>`),
     ]},
     { id: 'f-4', title: 'A file saved', sub: 'about a second later', steps: [
       step('f-4-1', 'web', 'Program writes a file', null, `<p>The file lives in memory, in the top GiB.</p>`),
@@ -573,13 +573,8 @@ const FLOWS = {
 
 const TRAPS = {
   flows: [
-    { id: 't-1', title: 'A driver inside linux', sub: 'card0', steps: [
-      step('t-1-1', 'check', 'One driver in the brick', null, `<p>The screen copy: about 160 lines.</p>`),
-      step('t-1-2', 'fix', 'Only programs used it', null, `<p>It was added when frame first needed it.</p>`),
-      step('t-1-3', 'verify', 'Move it out', null, `<p>See the proposed bricks tab.</p>`),
-    ]},
-    { id: 't-2', title: 'Lent memory', sub: 'DISK, SOUND, WIRE, FRAME pass an address', steps: [
-      step('t-2-1', 'check', 'Two bricks touch a buffer', null, `<p>linux lends a disk piece, a sound buffer or a frame out; the brick that drives the card reads or writes it. The net brick lends linux each frame in.</p>`),
+    { id: 't-2', title: 'Lent memory', sub: 'DISK, SOUND, WIRE, FRAME, PICTURE pass an address', steps: [
+      step('t-2-1', 'check', 'Two bricks touch a buffer', null, `<p>linux lends a disk piece, a sound buffer, a frame out or a picture; the brick that drives the card reads or writes it. The net brick lends linux each frame in.</p>`),
       step('t-2-2', 'fix', 'Messages carry 24 bytes', null, `<p>A 2 MiB piece cannot ride in a message.</p>`),
       step('t-2-3', 'verify', 'Hands off until the answer', null, `<p>The sender leaves the memory alone until <code>DONE</code>, <code>ROOM</code> or <code>SENT</code>. A <code>FRAME</code> comes back once it has passed every brick.</p>`),
     ]},
@@ -591,7 +586,7 @@ const TRAPS = {
     { id: 't-4', title: 'No walls', sub: 'programs in ring 0', steps: [
       step('t-4-1', 'check', 'Programs reach the base', null, `<p>They run in the CPU's most trusted mode, as the base does.</p>`),
       step('t-4-2', 'fix', 'Walls never built', null, `<p>A program that faults in its own memory is ended; one that writes over the base is not stopped.</p>`),
-      step('t-4-3', 'verify', 'Walls next', null, `<p>Once the screen copy leaves linux, programs move to user mode (ring 3), apart from the base and the bricks.</p>`),
+      step('t-4-3', 'verify', 'Walls next', null, `<p>Now that linux has no driver, programs move to user mode (ring 3), apart from the base and the bricks.</p>`),
     ]},
   ]
 };
@@ -602,7 +597,7 @@ const PART_NODE = { 'The base': 'base', linux: 'linux', keyboard: 'devices', scr
 const LEGENDS = {
   system: [['l-person', 'You'], ['l-web', 'Programs'], ['l-part', 'Brick'], ['l-shared', 'Storage'],
            ['l-ext', 'Hardware'], ['l-ai', 'Bends the Lego rule']],
-  linux: [['l-web', 'Programs'], ['l-part', 'Part of the brick'], ['l-ops', 'Driver inside the brick']],
+  linux: [['l-web', 'Programs'], ['l-part', 'Part of the brick']],
   lego: [['l-web', 'Programs'], ['l-part', 'Brick that exists'], ['l-legacy', 'Proposed brick']],
   flows: [['l-person', 'You'], ['l-web', 'A program'], ['l-part', 'A brick'], ['l-ai', 'The base'], ['l-ops', 'Timer or firmware']],
   traps: [['l-check', 'What you see'], ['l-fix', 'Why'], ['l-verify', 'What to do']],

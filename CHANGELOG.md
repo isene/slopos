@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.34 (2026-12-06)
+
+- The screen brick shows frame's pictures. The linux brick lends each
+  flipped picture with `PICTURE` (it replaces `DISPLAY`), and the
+  pointer with `POINTER`; the screen brick copies the picture and draws
+  the pointer over it, as the linux brick did before.
+- A picture's memory is now shared memory in one block of 2 MiB pieces,
+  side by side, so the screen brick reads it by one physical address.
+  frame maps it as it maps a memfd.
+- The linux brick has no driver any more, and no longer writes to the
+  screen.
+
 ## 0.0.33 (2026-12-06)
 
 - The net brick: QEMU's virtio network card left the linux brick for a

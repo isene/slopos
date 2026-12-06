@@ -159,8 +159,8 @@ LS_Q     equ 8                  ; 8 queued connections (their server-side files)
 LS_NAME  equ 72                 ; 108 bytes: the name
 LS_SIZE  equ 184
 
-DB_ADDR  equ 0                  ; a picture: dq where frame mapped it, dq its size
-DB_SIZEB equ 8
+DB_MO    equ 0                  ; a picture: dq its memory (an MO_ entry, shared with frame),
+DB_PHYS  equ 8                  ; dq where that is: one block, physical
 DB_PITCH equ 16                 ; dd bytes per line, dd width, dd height, dd in use
 DB_W     equ 20
 DB_H     equ 24
@@ -1122,6 +1122,46 @@ lx_chunk:
         pop rdi
         ret
 
+; lx_block: ecx = a number of 2 MiB pieces. rax = the first of that many free pieces side
+; by side, zeroed (its physical address), or 0. A picture lives in one, so the screen
+; brick reads it as one block. Changes rax rcx rdx.
+lx_block:
+        push rdi
+        push rsi
+        mov esi, ecx            ; how many
+        xor edx, edx            ; the first one tried
+.try:   xor ecx, ecx            ; how many are free from there
+.c:     lea eax, [rdx + rcx]
+        cmp eax, 32768
+        jae .no
+        bt [lx_free], eax
+        jnc .skip
+        inc ecx
+        cmp ecx, esi
+        jb .c
+        mov eax, edx            ; enough: take them
+.t:     btr [lx_free], eax
+        inc eax
+        dec ecx
+        jnz .t
+        mov rdi, rdx
+        shl rdi, 21
+        push rdi
+        mov rax, PHYS
+        add rdi, rax
+        mov ecx, esi
+        shl rcx, 21 - 3
+        xor eax, eax
+        rep stosq
+        pop rax
+        jmp .r
+.skip:  lea edx, [rax + 1]
+        jmp .try
+.no:    xor eax, eax
+.r:     pop rsi
+        pop rdi
+        ret
+
 ; lx_slot: rdi = an address in the current program's room. rax = where the page entry
 ; of its 2 MiB piece is, or 0 if that GiB has no page directory. Changes rax rcx.
 lx_slot:
@@ -1425,14 +1465,9 @@ lx_mmap:                        ; mmap(addr, n, prot, flags, fd, offset)
         lea rdx, [lx_dumb + r9]
         cmp dword [rdx + DB_USED], 0
         je lx_einval
-        push rdx
-        mov rsi, [rdx + DB_SIZEB]
-        call lx_take
-        pop rdx
-        cmp rax, -4096
-        ja .r
-        mov [rdx + DB_ADDR], rax
-        ret
+        mov r8, [rdx + DB_MO]
+        xor r9d, r9d
+        jmp lx_shmo
 
 ; lx_mfixed: mmap at a given address. A loader for shared libraries takes room for a
 ; whole library first, then puts each piece over it this way.
@@ -4199,6 +4234,8 @@ lx_shmap:
         test r9d, 0x1FFFFF
         jnz lx_einval
         mov r8, [rax + F_A]
+; lx_shmo: the same for r8 = a MO_ entry, such as a picture's memory.
+lx_shmo:
         call lx_owner           ; it changes rax rcx rdx
         mov rax, [rcx + P_BRK]
         add rax, 0x1FFFFF
@@ -8089,7 +8126,7 @@ lx_kbdread:                     ; whole input events, 24 bytes each
         pop rbx
         ret
 
-; ---- /dev/dri/card0: one screen, one mode, pictures copied to the real screen ----
+; ---- /dev/dri/card0: one screen, one mode, pictures the screen brick shows ----
 
 lx_drm: lea r11, [lx_drmcalls]
 .find:  mov ecx, [r11]
@@ -8225,14 +8262,48 @@ lx_dcreate:                     ; CREATE_DUMB: height, width, bpp in; handle, pi
         imul rax, r8
         add rax, 0xFFF
         and rax, -0x1000
-        mov [rdi + DB_SIZEB], rax
-        mov qword [rdi + DB_ADDR], 0
+        lea r8, [lx_mems]       ; its memory: shared, so frame maps it, and in one
+        mov r9d, LX_MEMS        ; block, so the screen brick copies it in one go
+.m:     cmp dword [r8 + MO_REFS], 0
+        je .mo
+        add r8, MO_LEN
+        dec r9d
+        jnz .m
+        jmp .nomem
+.mo:    push rdx
+        push rcx
+        push rax
+        lea rcx, [rax + 0x1FFFFF]
+        shr rcx, 21             ; in 2 MiB pieces
+        cmp ecx, MO_N
+        ja .none
+        mov r9d, ecx
+        call lx_block
+        test rax, rax
+        jz .none
+        mov [rdi + DB_PHYS], rax
+        mov [rdi + DB_MO], r8
+        mov dword [r8 + MO_REFS], 1     ; the picture's own hold on it
+        mov rdx, [rsp]
+        mov [r8 + MO_SIZE], rdx
+        xor edx, edx
+.pc:    mov [r8 + MO_PC + rdx * 8], rax
+        add rax, 0x200000
+        inc edx
+        cmp edx, r9d
+        jb .pc
+        pop rax
+        pop rcx
+        pop rdx
         mov dword [rdi + DB_USED], 1
         mov [rdx + 16], ecx
         mov r8d, [rdi + DB_PITCH]
         mov [rdx + 20], r8d
         mov [rdx + 24], rax
         jmp lx_zero
+.none:  add rsp, 24
+.nomem: mov rax, -12
+        ret
 
 lx_dmap:                        ; MAP_DUMB: the offset mmap wants for it
         mov eax, [rdx]
@@ -8249,166 +8320,52 @@ lx_daddfb:                      ; ADDFB: a picture's framebuffer number is its h
         mov [rdx], eax
         jmp lx_zero
 
-; lx_show: edi = a picture. Copy it to the screen; the screen brick steps aside.
+; lx_show: edi = a picture. The screen brick shows it, lent with PICTURE.
 lx_show:
         lea eax, [edi - 1]
         cmp eax, LX_DUMBS
         jae lx_zero
         imul eax, edi, DB_SIZE
         lea rsi, [lx_dumb + rax]
-        mov rcx, [rsi + DB_ADDR]
-        test rcx, rcx
-        jz lx_zero
+        cmp dword [rsi + DB_USED], 0
+        je lx_zero
         mov [lx_fbshown], edi
-        cmp byte [lx_drawing], 0
-        jne .copy
-        mov byte [lx_drawing], 1
-        push rsi
-        push rcx
-        mov edi, DISPLAY
-        mov esi, 1
+        mov rdx, [rsi + DB_PHYS]
+        mov rcx, [rsi + DB_W]   ; and its height
+        mov esi, [rsi + DB_PITCH]
+        mov edi, PICTURE
         call send
-        pop rcx
-        pop rsi
-.copy:  push rbx
-        push r12
-        mov r8d, [rsi + DB_H]
-        cmp r8d, [fb_h]
-        cmova r8d, [fb_h]
-        mov r9d, [rsi + DB_W]
-        cmp r9d, [fb_w]
-        cmova r9d, [fb_w]
-        mov r10d, [rsi + DB_PITCH]
-        mov r11d, [fb_pitch]
-        shl r11, 2
-        mov rbx, rcx
-        mov r12, [fb_base]
-.row:   test r8d, r8d
-        jz .done
-        mov rsi, rbx
-        mov rdi, r12
-        mov ecx, r9d
-        rep movsd
-        add rbx, r10
-        add r12, r11
-        dec r8d
-        jmp .row
-.done:  pop r12
-        pop rbx
-        mov r9d, 1              ; the pointer over the new picture
-        call lx_curpaint
         jmp lx_zero
 
 ; CURSOR: the pointer's picture (a 64x64 dumb buffer, flag 1) or its place (flag 2).
-; The brick draws it over the screen, as a graphics card's cursor plane would.
+; The screen brick draws it over the picture, as a graphics card's cursor plane would.
 lx_dcursor:
-        push rdx
-        xor r9d, r9d            ; put back what is under its old place
-        call lx_curpaint
-        pop rdx
         test dword [rdx], 1
         jz .mv
         mov eax, [rdx + 24]     ; 0 hides it
         mov [lx_curbo], eax
 .mv:    test dword [rdx], 2
-        jz .draw
+        jz .say
         mov eax, [rdx + 8]
         mov [lx_curx], eax
         mov eax, [rdx + 12]
         mov [lx_cury], eax
-.draw:  mov r9d, 1
-        call lx_curpaint
-        jmp lx_zero
-
-; lx_curpaint: r9d = 1: draw the pointer on the screen; 0: put back the shown
-; picture where it is. Its picture is ARGB with the colours already times alpha.
-lx_curpaint:
-        cmp byte [lx_drawing], 0
-        je .ret
+.say:   xor edx, edx            ; no picture: hidden
         mov eax, [lx_curbo]
         lea ecx, [eax - 1]
         cmp ecx, LX_DUMBS
-        jae .ret                ; hidden
+        jae .go
         imul eax, eax, DB_SIZE
-        lea r10, [lx_dumb + rax]
-        mov r11, [r10 + DB_ADDR]
-        test r11, r11
-        jz .ret
-        mov eax, [lx_fbshown]
-        lea ecx, [eax - 1]
-        cmp ecx, LX_DUMBS
-        jae .ret
-        imul eax, eax, DB_SIZE
-        lea r8, [lx_dumb + rax]
-        push rbx
-        push r12
-        push r13
-        push r14
-        push r15
-        mov rbx, [r8 + DB_ADDR]
-        xor r12d, r12d          ; its row
-.row:   mov eax, [lx_cury]
-        add eax, r12d           ; the screen's row
-        cmp eax, [fb_h]
-        jae .nrow               ; off the screen (a negative row too)
-        xor r13d, r13d          ; its column
-.col:   mov ecx, [lx_curx]
-        add ecx, r13d
-        cmp ecx, [fb_w]
-        jae .next
-        mov edx, [fb_pitch]
-        imul edx, eax
-        add edx, ecx
-        mov rdi, [fb_base]
-        lea rdi, [rdi + rdx * 4]
-        test r9d, r9d
-        jnz .draw
-        xor edx, edx            ; the shown picture's pixel, or black past its edge
-        cmp ecx, [r8 + DB_W]
-        jae .put
-        cmp eax, [r8 + DB_H]
-        jae .put
-        mov edx, [r8 + DB_PITCH]
-        imul edx, eax
-        add rdx, rbx
-        mov edx, [rdx + rcx * 4]
-        jmp .put
-.draw:  mov edx, [r10 + DB_PITCH]
-        imul edx, r12d
-        add rdx, r11
-        mov edx, [rdx + r13 * 4]
-        mov ecx, edx
-        shr ecx, 24             ; alpha
-        jz .next
-        cmp ecx, 255
-        je .put
-        neg ecx
-        add ecx, 256
-        mov r14d, [rdi]         ; what shows through: red and blue, then green
-        mov r15d, r14d
-        and r14d, 0x00FF00FF
-        and r15d, 0x0000FF00
-        imul r14, rcx
-        imul r15, rcx
-        shr r14, 8
-        shr r15, 8
-        and r14d, 0x00FF00FF
-        and r15d, 0x0000FF00
-        add edx, r14d
-        add edx, r15d
-.put:   mov [rdi], edx
-.next:  inc r13d
-        cmp r13d, [r10 + DB_W]
-        jb .col
-.nrow:  inc r12d
-        cmp r12d, [r10 + DB_H]
-        jb .row
-        pop r15
-        pop r14
-        pop r13
-        pop r12
-        pop rbx
-.ret:   ret
+        lea rax, [lx_dumb + rax]
+        cmp dword [rax + DB_USED], 0
+        je .go
+        mov rdx, [rax + DB_PHYS]
+        mov esi, [rax + DB_PITCH]
+        mov r8, [rax + DB_W]    ; and its height
+.go:    mov rcx, [lx_curx]      ; and lx_cury
+        mov edi, POINTER
+        call send
+        jmp lx_zero
 
 ; lx_mode: write the one mode (struct drm_mode_modeinfo, 68 bytes) at rdi.
 lx_mode:
@@ -8701,7 +8658,6 @@ lx_mx:          resd 1
 lx_rpend:       resb 1          ; a RESUME is on its way
 lx_last:        resb 1          ; the last byte written to the console
 lx_e0:          resb 1          ; the last scan code was 0xE0
-lx_drawing:     resb 1          ; frame has the screen
 lx_crlf:        resb 2
 lx_down:        resb 16         ; keys held down
 lx_kb:          resb 256        ; typed keys for the console

@@ -12,8 +12,10 @@ screen:
         cmp qword [fb_base], 0
         je .done                ; no screen
         mov eax, [rdi]
-        cmp eax, DISPLAY
-        je .display
+        cmp eax, PICTURE
+        je sc_picture
+        cmp eax, POINTER
+        je sc_pointer
         cmp byte [sc_off], 0
         jne .done               ; a program draws the screen now
         cmp eax, TEXT
@@ -62,12 +64,6 @@ screen:
         mov [sc_fg], eax
         mov [sc_paper], ecx
         jmp screen_clear
-.display:
-        mov eax, [rdi + 4]
-        mov [sc_off], al
-        test eax, eax
-        jz screen_redraw        ; the screen is ours again
-        ret
 .text:  push rbx
         push r12
         lea rbx, [rdi + 8]
@@ -514,6 +510,145 @@ screen_scroll:
         mov ecx, [sc_cols]
         mov eax, [sc_ink]
         rep stosd
+; sc_picture: a PICTURE message. Copy the picture it lends to the screen, and the
+; pointer over it. From then on a program draws the screen, so text stays away.
+sc_picture:
+        mov byte [sc_off], 1
+        mov rax, [rdi + 8]
+        mov [sc_pic], rax
+        mov rax, [rdi + 16]
+        mov [sc_picw], rax      ; and its height
+        mov eax, [rdi + 4]
+        mov [sc_picp], eax
+        push rbx
+        push r12
+        mov r8d, [sc_pich]
+        cmp r8d, [fb_h]
+        cmova r8d, [fb_h]
+        mov r9d, [sc_picw]
+        cmp r9d, [fb_w]
+        cmova r9d, [fb_w]
+        mov r10d, [sc_picp]
+        mov r11d, [fb_pitch]
+        shl r11, 2
+        mov rbx, PHYS
+        add rbx, [sc_pic]
+        mov r12, [fb_base]
+        cld
+.row:   test r8d, r8d
+        jz .done
+        mov rsi, rbx
+        mov rdi, r12
+        mov ecx, r9d
+        rep movsd
+        add rbx, r10
+        add r12, r11
+        dec r8d
+        jmp .row
+.done:  pop r12
+        pop rbx
+        mov r9d, 1
+        jmp sc_paint
+
+; sc_pointer: a POINTER message. Put back what is under the pointer, then draw its
+; new picture at its new place.
+sc_pointer:
+        push rdi
+        xor r9d, r9d
+        call sc_paint
+        pop rdi
+        mov rax, [rdi + 8]
+        mov [sc_ptr], rax
+        mov eax, [rdi + 4]
+        mov [sc_ptrp], eax
+        mov rax, [rdi + 16]
+        mov [sc_ptrx], rax      ; and y
+        mov rax, [rdi + 24]
+        mov [sc_ptrw], rax      ; and its height
+        mov r9d, 1
+        ; on into sc_paint
+
+; sc_paint: r9d = 1: draw the pointer on the screen; 0: put back the picture under it.
+; The pointer's picture is ARGB with the colours already times alpha.
+sc_paint:
+        cmp qword [sc_pic], 0
+        je .ret                 ; no picture to draw it on
+        mov r11, [sc_ptr]
+        test r11, r11
+        jz .ret                 ; hidden
+        mov rax, PHYS
+        add r11, rax
+        push rbx
+        push r12
+        push r13
+        push r14
+        push r15
+        mov rbx, [sc_pic]
+        add rbx, rax
+        xor r12d, r12d          ; its row
+.row:   mov eax, [sc_ptry]
+        add eax, r12d           ; the screen's row
+        cmp eax, [fb_h]
+        jae .nrow               ; off the screen (a negative row too)
+        xor r13d, r13d          ; its column
+.col:   mov ecx, [sc_ptrx]
+        add ecx, r13d
+        cmp ecx, [fb_w]
+        jae .next
+        mov edx, [fb_pitch]
+        imul edx, eax
+        add edx, ecx
+        mov rdi, [fb_base]
+        lea rdi, [rdi + rdx * 4]
+        test r9d, r9d
+        jnz .draw
+        xor edx, edx            ; the picture's pixel, or black past its edge
+        cmp ecx, [sc_picw]
+        jae .put
+        cmp eax, [sc_pich]
+        jae .put
+        mov edx, [sc_picp]
+        imul edx, eax
+        add rdx, rbx
+        mov edx, [rdx + rcx * 4]
+        jmp .put
+.draw:  mov edx, [sc_ptrp]
+        imul edx, r12d
+        add rdx, r11
+        mov edx, [rdx + r13 * 4]
+        mov ecx, edx
+        shr ecx, 24             ; alpha
+        jz .next
+        cmp ecx, 255
+        je .put
+        neg ecx
+        add ecx, 256
+        mov r14d, [rdi]         ; what shows through: red and blue, then green
+        mov r15d, r14d
+        and r14d, 0x00FF00FF
+        and r15d, 0x0000FF00
+        imul r14, rcx
+        imul r15, rcx
+        shr r14, 8
+        shr r15, 8
+        and r14d, 0x00FF00FF
+        and r15d, 0x0000FF00
+        add edx, r14d
+        add edx, r15d
+.put:   mov [rdi], edx
+.next:  inc r13d
+        cmp r13d, [sc_ptrw]
+        jb .col
+.nrow:  inc r12d
+        cmp r12d, [sc_ptrh]
+        jb .row
+        pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop rbx
+.ret:   ret
+
 screen_redraw:                  ; draw every cell again
         push rbx
         push r12
@@ -612,4 +747,15 @@ sc_alt_text:    resb SC_COLS * SC_ROWS  ; what screen_away kept, in the same ord
                 resd 2
 sc_alt:         resb 1          ; on the other screen
 sc_off:         resb 1          ; a program draws the screen: draw nothing
+                alignb 8
+sc_pic:         resq 1          ; the picture shown (physical), 0 for none
+sc_picw:        resd 1          ; its width, height and bytes per line
+sc_pich:        resd 1
+sc_picp:        resd 1
+sc_ptrp:        resd 1          ; the pointer's bytes per line
+sc_ptr:         resq 1          ; the pointer's picture (physical), 0 for hidden
+sc_ptrx:        resd 1          ; where its corner is
+sc_ptry:        resd 1
+sc_ptrw:        resd 1          ; its width and height
+sc_ptrh:        resd 1
 section .text
