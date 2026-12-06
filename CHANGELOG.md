@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.45 (2026-12-06)
+
+- With nothing to do, the CPU now sleeps by `MWAIT` at the deepest
+  C-state it lists, the way Linux's idle loop does, instead of `HLT`,
+  which only lets it nap (C1). A CPU without `MWAIT` still uses `HLT`.
+  The console says at boot which one runs. On this laptop's CPU it is
+  `MWAIT 0x60`. The watts it saves on a real laptop are not measured yet.
+- `/proc/stat` counts idle time on both paths.
+- New check: the first boot sleeps by `HLT` (QEMU hides `MWAIT`); a boot
+  where KVM passes `MWAIT` on sleeps by it, and `/proc/stat` still counts
+  idle time.
+
 ## 0.0.44 (2026-12-06)
 
 - A new brick, quiet, puts the PCI cards no brick drives to sleep at

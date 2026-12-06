@@ -2,7 +2,7 @@
 
 A map of SlopOS: its parts, how a key press travels through them, how it
 compares with Linux and BSD, and where each file lives. It is kept up to
-date with each release (this is 0.0.43). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
+date with each release (this is 0.0.45). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
 is the same map to click through, with the plan to split the linux brick.
 
 ## The picture
@@ -28,13 +28,14 @@ is the same map to click through, with the plan to split the linux brick.
 
 ### The base
 
-`slopos.asm` (680 lines) does five jobs and nothing else:
+`slopos.asm` (763 lines) does five jobs and nothing else:
 
 1. Boots as a UEFI program, takes the screen and the memory map, and leaves UEFI.
 2. Builds its own page tables and moves itself to `0xFFFFFFFF80000000`.
 3. Turns every hardware interrupt into an `IRQ` message.
-4. Runs the loop: take the oldest message, hand it to each brick in turn, halt
-   the CPU when the queue is empty.
+4. Runs the loop: take the oldest message, hand it to each brick in turn, and
+   put the CPU to sleep when the queue is empty: as deep as `MWAIT` goes on a
+   CPU that has it, else `HLT`.
 5. Unplugs a brick that crashes the CPU, and tells the others with `FAULT`.
 
 It also offers bricks a few helpers: `send`, `print`, `irq_on` and `power`.
@@ -60,8 +61,8 @@ the table).
 | net | 290 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 8 | breaks on purpose, so `make test` can watch the base unplug it |
 
-The base and the bricks come to 14,577 lines of assembly. The linux brick is
-68% of them.
+The base and the bricks come to 14,660 lines of assembly. The linux brick is
+67% of them.
 
 ### A key press, step by step
 

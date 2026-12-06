@@ -260,7 +260,7 @@ marker#arrow-legacy path { fill: var(--ink-muted); }
         <circle class="dot" cx="24" cy="20" r="2.1"/>
       </svg></span>
       <div><div class="crumbs"></div>
-      <h1>SlopOS Atlas<small>bricks, messages and the linux brick, 0.0.43</small></h1></div>
+      <h1>SlopOS Atlas<small>bricks, messages and the linux brick, 0.0.45</small></h1></div>
     <nav id="tabs" aria-label="Views">
       <button data-view="system" aria-pressed="true">System map</button>
       <button data-view="linux" aria-pressed="false">Inside linux</button>
@@ -305,7 +305,7 @@ marker#arrow-legacy path { fill: var(--ink-muted); }
 // =====================================================================
 // ==== DATA BLOCK ====
 // atlas.py drops a system's own data in here. See DATA-FORMAT.md.
-// SlopOS 0.0.43, from the source: slopos.asm, bricks/*.asm, bricks.inc, types.inc.
+// SlopOS 0.0.45, from the source: slopos.asm, bricks/*.asm, bricks.inc, types.inc.
 const PART_BODIES = {};
 
 const T = (head, rows) => `<table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>` +
@@ -342,7 +342,7 @@ const SYSTEM = {
         ]) },
     { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '9,891 lines · make bare, make desk',
       title: 'linux brick', sub: '133 Linux system calls and files, no driver',
-      body: `<p>Makes SlopOS look like Linux to a program. It is 68% of all SlopOS code.</p>
+      body: `<p>Makes SlopOS look like Linux to a program. It is 67% of all SlopOS code.</p>
         <p>It acts on START, KEY, RESUME, SIZE, TICK, SCAN, MOUSE, DRIVE, DONE, ROOM, FRAME and SENT, and
         sends TEXT, PICTURE, POINTER, DISK, SOUND, WIRE, and RESUME and DRIVE (to itself).</p>`,
       link: { view: 'linux', id: 'l-calls' } },
@@ -350,12 +350,12 @@ const SYSTEM = {
       title: 'shell brick', sub: 'in place of linux: help, bricks, mem',
       body: `<p>A tiny shell for the 20 KB image: <code>help bricks mem echo clear reboot off</code>.
         It also prints the FAULT message when a brick breaks.</p>` },
-    { id: 'base', kind: 'gateway', x: 40, y: 470, w: 1400, h: 88, kicker: 'slopos.asm · 680 lines',
+    { id: 'base', kind: 'gateway', x: 40, y: 470, w: 1400, h: 88, kicker: 'slopos.asm · 763 lines',
       title: 'The base', sub: 'interrupts become messages; one loop hands each message to every brick, in bricks.inc order',
       body: `<p>Five jobs: boot from UEFI, build page tables, turn each interrupt into an <code>IRQ</code>
         message, run the loop, and unplug a brick that crashes.</p>
-        <p>A message is 32 bytes: a type, a number and three data words. With an empty queue the CPU halts
-        until the next interrupt.</p>`,
+        <p>A message is 32 bytes: a type, a number and three data words. With an empty queue the CPU sleeps
+        until the next interrupt, by <code>MWAIT</code> at its deepest C-state when it has one, else <code>HLT</code>.</p>`,
       link: { view: 'flows', id: 'f-1-4' } },
     { id: 'uefi', kind: 'external', x: 1100, y: 620, w: 340, h: 88, kicker: 'firmware',
       title: 'UEFI', sub: 'loads slopos.efi, hands over screen and memory',

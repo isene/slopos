@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.44-blue)
+![Version](https://img.shields.io/badge/version-0.0.45-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -49,8 +49,9 @@ The whole design fits in six lines:
 4. **One rule.** Every brick hears every message. It acts on the types it
    knows and ignores the rest. No brick knows another brick exists.
 5. **One loop.** Take the oldest message and hand it to each brick in
-   turn. When no message waits, the CPU halts until an interrupt. An
-   interrupt does nothing but post an `IRQ` message.
+   turn. When no message waits, the CPU sleeps until an interrupt: by
+   `MWAIT` in the deepest C-state it lists, or by `HLT` on a CPU without
+   `MWAIT`. An interrupt does nothing but post an `IRQ` message.
 6. **A broken brick is unplugged.** If a brick crashes the CPU, the base
    takes it out, reports it, and the rest runs on.
 
@@ -374,8 +375,9 @@ USB only for keyboards, mice and one stick, straight into the computer or throug
 USB 2 hubs (a USB 3 hub's USB 3 half is skipped). The files stay on the disk or stick
 found at boot: one plugged in later is not used for them. No disk but QEMU's own (virtio) or that stick, and
 no sound card but QEMU's AC97. Ctrl-C in a
-terminal stops nothing: it reaches the program as a key. No power saving beyond
-halting the CPU between interrupts.
+terminal stops nothing: it reaches the program as a key. Power saving is the CPU's
+deep sleep between interrupts and the quiet brick's sleeping cards; neither is
+measured on a laptop yet.
 
 ## License
 

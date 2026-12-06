@@ -208,16 +208,83 @@ start:                          ; rcx = our handle, rdx = UEFI's system table
         je .nofb                ; get the low addresses as their own
         mov rax, PHYS
         add [fb_base], rax
-.nofb:  call idt_setup
+.nofb:  call mw_setup
+        call idt_setup
         call pic_setup
         mov dword [current], -1
         mov edi, START
         xor esi, esi
         call send
+        call mw_say
         jmp bus_loop
 .fail:  add rsp, 48
         pop rbx
         ret                     ; rax = the error, for UEFI
+
+; mw_setup: HLT lets the CPU nap lightly (C1). MWAIT with the deepest C-state the CPU
+; lists in CPUID 5 lets it sleep deeply between interrupts, as Linux's idle loop does.
+mw_setup:
+        push rbx
+        mov eax, 1
+        cpuid
+        bt ecx, 3               ; MONITOR and MWAIT
+        jnc .r
+        mov eax, 5
+        cpuid
+        shr edx, 4              ; past C0: four bits per C-state, its sub-states
+        xor ecx, ecx
+        xor esi, esi            ; the hint for the deepest one with sub-states
+.c:     mov eax, edx
+        and eax, 15
+        jz .n
+        dec eax
+        mov esi, ecx
+        shl esi, 4
+        or esi, eax
+        mov byte [mw_on], 1
+.n:     shr edx, 4
+        inc ecx
+        cmp ecx, 7
+        jb .c
+        mov [mw_hint], esi
+.r:     pop rbx
+        ret
+
+; mw_say: say once at boot how the CPU sleeps when there is nothing to do.
+mw_say: lea rsi, [mw_txt]
+        lea rdi, [mw_line]
+        mov ecx, mw_txt_end - mw_txt
+        cld
+        rep movsb
+        cmp byte [mw_on], 0
+        jne .mw
+        mov rax, 'HLT, a l'
+        stosq
+        mov rax, 'ight one'
+        stosq
+        jmp .say
+.mw:    mov rax, 'MWAIT 0x'
+        stosq
+        mov eax, [mw_hint]
+        mov edx, eax
+        shr eax, 4
+        add al, '0'             ; C-states go up to 7: one digit each
+        stosb
+        mov eax, edx
+        and eax, 15             ; the sub-state
+        add al, '0'
+        cmp al, '9'
+        jbe .d
+        add al, 'a' - '9' - 1
+.d:     stosb
+.say:   mov al, 10
+        stosb
+        lea rsi, [mw_line]
+        mov rdx, rdi
+        sub rdx, rsi
+        jmp print
+mw_txt: db "idle: the CPU sleeps by "
+mw_txt_end:
 
 ; ---- The loop: take the oldest message and hand it to every brick ----
 bus_loop:
@@ -225,8 +292,18 @@ bus_loop:
         mov eax, [q_head]
         cmp eax, [q_tail]
         jne .take
+        cmp byte [mw_on], 0
+        je .hlt
+        lea rax, [q_tail]       ; nothing to do: sleep as deep as the CPU can,
+        xor ecx, ecx            ; until an interrupt
+        xor edx, edx
+        monitor
+        mov eax, [mw_hint]
         sti
-        hlt                     ; nothing to do: sleep until an interrupt
+        mwait                   ; the timer counts idle by where it wakes
+.mwnap: jmp bus_loop
+.hlt:   sti
+        hlt                     ; a CPU without MWAIT: a light sleep
 .nap:   jmp bus_loop
 .take:  shl eax, 5
         lea rsi, [queue + rax]
@@ -447,9 +524,12 @@ irq:    push rax
         jnz .back
         inc qword [cpu_ticks]
         lea rax, [bus_loop.nap]
-        cmp [rsp + 88], rax     ; asleep in the loop
+        cmp [rsp + 88], rax     ; asleep in the loop, after HLT
+        je .idle
+        lea rax, [bus_loop.mwnap]
+        cmp [rsp + 88], rax     ; or after MWAIT
         jne .u
-        inc qword [cpu_idle]
+.idle:  inc qword [cpu_idle]
 .u:     test byte [rsp + 95], 0x80      ; in a program: a low address, not the base's
         jnz .h
         inc qword [cpu_user]
@@ -659,6 +739,9 @@ img_phys:       resq 1          ; the physical address of image
 cpu_ticks:      resq 1          ; timer ticks (10 ms) since boot,
 cpu_idle:       resq 1          ; those that found the CPU asleep,
 cpu_user:       resq 1          ; and those that found it in a program
+mw_hint:        resd 1          ; what MWAIT is told: the deepest C-state
+mw_on:          resb 1          ; 1 when the CPU has MWAIT
+mw_line:        resb 48         ; what mw_say says
 tss:            resb 104
         alignb 4096
 pml4:           resq 512        ; our page tables

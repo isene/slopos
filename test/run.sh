@@ -159,6 +159,8 @@ trap 'kill $Q $E 2>/dev/null; rm -rf "$T"' EXIT
 printf SLOPDISK > "$T/disk.img"        # a disk for the files programs make
 truncate -s 1026M "$T/disk.img"
 truncate -s 1M "$T/nv.img"
+nap=; has "idle: the CPU sleeps by HLT, a light one" && nap=1   # QEMU hides MWAIT
+[ -z "${PM:-}" ] && [ -w /dev/kvm ] && PM="-overcommit cpu-pm=on"  # unless KVM passes it on
 HP=$((20000 + RANDOM % 20000))        # this machine's port for port 7 in SlopOS
 # a sound card whose sound QEMU writes to tone.wav, and cards no brick drives
 CARDS="-device e1000e -device bochs-display -drive if=none,id=nv,format=raw,file=$T/nv.img -device nvme,serial=slop,drive=nv" \
@@ -326,8 +328,8 @@ type_line "pwd > /README.md"
 type_line exit
 has "[bare has ended]" && ok "exit ends bare" || bad "exit ends bare"
 sleep 2                 # the brick writes the files that changed to the disk once a second
-DISK="$T/disk.img" boot "$T/bare.efi"
-has "slop@"
+CARDS="$PM" DISK="$T/disk.img" boot "$T/bare.efi"     # no screen checks: with MWAIT on,
+has "slop@"                                         # QEMU's screen dumps sometimes go stale
 type_line "show /new.txt"
 has "/new.txt  L1-1/1" && printf q >&3 && type_line "show /note" && has "/note  L1-3/3" \
     && ok "the files bare and scribe made are there after a restart, from the disk" \
@@ -343,6 +345,11 @@ has "show: cannot open file: /bin/bigmem" && type_line "show /bin/stripconf" \
     && has "show: cannot open file: /bin/stripconf" \
     && ok "a built-in file that was deleted or moved stays gone after a restart" \
     || bad "a built-in file that was deleted or moved stays gone after a restart"
+type_line "dash -c 'read l < /proc/stat; echo \"S \$l\"'"
+[ -n "$nap" ] && seen_re "S cpu  [0-9]+ 0 [0-9]+ [1-9][0-9]* 0 0 0 0 0 0" \
+    && { [ -z "$PM" ] || seen_re "idle: the CPU sleeps by MWAIT 0x[0-9a-f]{2}"; } \
+    && ok "an idle CPU sleeps by MWAIT when it has it, else by HLT, and /proc/stat counts both" \
+    || bad "an idle CPU sleeps by MWAIT when it has it, else by HLT, and /proc/stat counts both"
 # the first bare has ended, so QEMU has written all it played: 1 s of a 440 Hz wave from
 # tone, and 1 s more through aplay
 r=$(python3 -c '
