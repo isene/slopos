@@ -189,12 +189,15 @@ file; `q` brings bare back.
 The everyday tools are there too: `ls`, `cat`, `echo`, `head`, `tail`,
 `wc`, `grep`, `sort`, `uniq`, `cut`, `tr`, `tee`, `seq`, `find`, `which`,
 `basename`, `dirname`, `cp`, `mv`, `rm`, `rmdir`, `touch`, `ps`, `free`,
-`uptime`, `date`, `sleep`, `true` and `false`. They are written in
+`uptime`, `date`, `sleep`, `diff`, `cmp`, `du`, `nl`, `rev`, `whoami`,
+`true` and `false`. They are written in
 [Simpler](https://github.com/isene/simpler) (`userland/`) and use the
 glibc that `\files` brings along; `make userland` builds them again.
-`mkdir` and `kill` are small asm programs, since Simpler has no call
-that makes a folder or sends a signal. `ps` reads `/proc/ps`, a line per
-program with the memory it uses.
+`mkdir`, `kill`, `env`, `uname` (and `hostname`), `xargs`, `yes`,
+`clear`, `reboot` and `poweroff` are small asm programs, since Simpler
+has no call for their jobs. `ps` reads `/proc/ps`, a line per program
+with the memory it uses. `reboot` and `poweroff` save the files that
+changed first, so a file written a moment before is not lost.
 
 ![show on SlopOS](img/show.png)
 

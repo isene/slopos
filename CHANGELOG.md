@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.0.49 (2026-12-06)
+
+- `reboot` and `poweroff` start the machine again or switch it off from
+  bare or any program. The linux brick now answers the reboot system
+  call: it saves the files that changed, waits until the disk has them,
+  and only then hands over to the firmware. A file written a moment
+  before is kept, where the save each second would have missed it.
+- Twelve more tools in `/bin`. In Simpler: `diff`, `cmp`, `du` (`-s`),
+  `nl`, `rev` and `whoami`. In asm, since Simpler has no call for them:
+  `env`, `uname` (`-snrvma`; called as `hostname` it prints the
+  machine's name), `xargs`, `yes` and `clear`. The machine's name is
+  now `slopos`, in `uname` and in `/etc/hostname`, so bare's prompt
+  reads `slop@slopos`.
+- `head` read all its input before it printed, so `yes | head -2` never
+  ended. It now reads a line at a time and stops when it has enough.
+  `head -2` and `tail -2` are short for `-n 2`, as elsewhere.
+- The console said "SlopOS 0.0.35" at start, thirteen releases late.
+- New checks: the new tools in pipes; `reboot` right after a file is
+  written, with the file there after the restart; `poweroff`; and the
+  version the console says against the newest one in this file. Each
+  fails on 0.0.48.
+
 ## 0.0.48 (2026-12-06)
 
 - Each brick has a manifest: three lines at its top that name the

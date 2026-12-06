@@ -1,0 +1,39 @@
+// nl: each line of the files named, or of what comes in, with its number in front.
+// Empty lines get no number.
+reads args
+
+number(text : Str) : List[Str] {
+  lines = text.split("\n")
+  if text.endsWith("\n") {
+    lines.remove(lines.length - 1)
+  }
+  out : List[Str] = []
+  n = 0
+  for l in lines {
+    if l == "" {
+      out.push("       ")
+    } else {
+      n = n + 1
+      out.push(n.toStr.padLeft(6) + "\t" + l)
+    }
+  }
+  out
+}
+
+example number("a\n\nb\n") == ["     1\ta", "       ", "     2\tb"]
+
+main(sys) {
+  text = ""
+  if sys.args.length == 0 {
+    text = sys.stdin
+  }
+  for f in sys.args {
+    if !sys.files.exists(f) {
+      fail("nl: no such file: " + f)
+    }
+    text = text + sys.files.read(f)?
+  }
+  for l in number(text) {
+    sys.screen.print(l)
+  }
+}

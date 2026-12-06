@@ -1,0 +1,67 @@
+// cmp: says where two files first differ, with nothing printed when they are the same.
+// Exit status: 0 the same, 1 they differ, 2 a file cannot be read.
+reads args
+
+// the first place (from 0) where a and b differ, or -1 when they are the same
+firstDiff(a : List[Int], b : List[Int]) : Int {
+  n = a.length
+  if b.length < n {
+    n = b.length
+  }
+  for i in 0..n {
+    if a.at(i) != b.at(i) {
+      return i
+    }
+  }
+  if a.length == b.length {
+    return -1
+  }
+  n
+}
+
+example firstDiff([1, 2, 3], [1, 2, 3]) == -1
+example firstDiff([1, 2, 3], [1, 5, 3]) == 1
+example firstDiff([1, 2], [1, 2, 3]) == 2
+
+main(sys) {
+  if sys.args.length != 2 {
+    sys.screen.error("usage: cmp file1 file2")
+    exit(2)
+  }
+  an = sys.args.at(0)
+  bn = sys.args.at(1)
+  for f in sys.args {
+    if !sys.files.exists(f) {
+      sys.screen.error("cmp: no such file: " + f)
+      exit(2)
+    }
+  }
+  ab = sys.files.readBytes(an)
+  bb = sys.files.readBytes(bn)
+  a : List[Int] = []
+  for i in 0..ab.length {
+    a.push(ab.at(i))
+  }
+  b : List[Int] = []
+  for i in 0..bb.length {
+    b.push(bb.at(i))
+  }
+  d = firstDiff(a, b)
+  if d < 0 {
+    exit(0)
+  }
+  line = 1
+  for i in 0..d {
+    if a.at(i) == 10 {
+      line = line + 1
+    }
+  }
+  if d == a.length {
+    sys.screen.print("cmp: EOF on " + an + " after byte " + d.toStr + ", line " + (line - 1).toStr)
+  } else if d == b.length {
+    sys.screen.print("cmp: EOF on " + bn + " after byte " + d.toStr + ", line " + (line - 1).toStr)
+  } else {
+    sys.screen.print(an + " " + bn + " differ: byte " + (d + 1).toStr + ", line " + line.toStr)
+  }
+  exit(1)
+}

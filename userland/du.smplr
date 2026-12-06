@@ -1,0 +1,60 @@
+// du: how much room each folder takes, in KiB, with all below it counted; the named
+// folder (this one when none) comes last. -s prints only that last line.
+reads "/", "./", "../"
+
+kib(bytes : Int) : Int {
+  (bytes + 1023) / 1024
+}
+
+example kib(0) == 0
+example kib(1) == 1
+example kib(2048) == 2
+
+// the bytes the files in path and below take; prints each folder's KiB unless quiet
+walk(files : Files, out : Screen, path : Str, quiet : Bool) : Int !IO {
+  total = 0
+  for n in files.list(path) {
+    p = path + "/" + n
+    if path.endsWith("/") {
+      p = path + n
+    }
+    if n.endsWith("/") {
+      total = total + walk(files, out, p.slice(0, p.length - 1), quiet)
+    } else {
+      total = total + files.readBytes(p).length
+    }
+  }
+  if !quiet {
+    out.print(kib(total).toStr + "\t" + path)
+  }
+  total
+}
+
+main(sys) {
+  quiet = false
+  dirs : List[Str] = []
+  for a in sys.args {
+    if a == "-s" {
+      quiet = true
+    } else if a.startsWith("-") {
+      fail("usage: du [-s] [folder ...]")
+    } else {
+      dirs.push(a)
+    }
+  }
+  if dirs.length == 0 {
+    dirs.push(".")
+  }
+  for d in dirs {
+    if !sys.files.exists(d) {
+      fail("du: no such folder: " + d)
+    }
+    if sys.files.list(d).length == 0 {
+      sys.screen.print(kib(sys.files.readBytes(d).length).toStr + "\t" + d)
+    } else if quiet {
+      sys.screen.print(kib(walk(sys.files, sys.screen, d, true)).toStr + "\t" + d)
+    } else {
+      walk(sys.files, sys.screen, d, false)
+    }
+  }
+}

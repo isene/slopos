@@ -1,0 +1,35 @@
+// rev: each line of the files named, or of what comes in, back to front.
+reads args
+
+back(l : Str) : Str {
+  out = ""
+  i = l.length - 1
+  while i >= 0 {
+    out = out + l.at(i)
+    i = i - 1
+  }
+  out
+}
+
+example back("abc") == "cba"
+example back("") == ""
+
+main(sys) {
+  text = ""
+  if sys.args.length == 0 {
+    text = sys.stdin
+  }
+  for f in sys.args {
+    if !sys.files.exists(f) {
+      fail("rev: no such file: " + f)
+    }
+    text = text + sys.files.read(f)?
+  }
+  lines = text.split("\n")
+  if text.endsWith("\n") {
+    lines.remove(lines.length - 1)
+  }
+  for l in lines {
+    sys.screen.print(back(l))
+  }
+}

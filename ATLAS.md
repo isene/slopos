@@ -2,7 +2,7 @@
 
 A map of SlopOS: its parts, how a key press travels through them, how it
 compares with Linux and BSD, and where each file lives. It is kept up to
-date with each release (this is 0.0.48). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
+date with each release (this is 0.0.49). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
 is the same map to click through, with the plan to split the linux brick.
 
 ## The picture
@@ -60,12 +60,12 @@ table). The base hands it only the types it hears.
 | disk | 203 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 146 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 265 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 9,946 | Linux programs (below) |
+| linux | 10,015 | Linux programs (below) |
 | net | 294 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 
-The base and the bricks come to 14,978 lines of assembly. The linux brick is
-66% of them.
+The base and the bricks come to 15,047 lines of assembly. The linux brick is
+67% of them.
 
 ### A key press, step by step
 
@@ -104,29 +104,33 @@ group: that is how a log-out ends the bar, astro and every glass at once.
 When a glass closes, the bare inside it gets `SIGHUP`, saves its history
 and ends.
 
+`reboot` and `poweroff` make the reboot system call. The linux brick saves
+the files that changed, waits for the disk's `DONE`, and only then calls the
+base's `power`.
+
 ## Inside the linux brick
 
 | Part | What it does | Starts at line |
 |------|--------------|---------------:|
-| Start | finds memory, sets up the system call entry, starts the first program | 413 |
-| Running programs | `RESUME`, switching between programs, the 10 ms turn | 737 |
-| System calls | the table: 133 Linux calls, by Linux's own numbers; signals and their handlers | 965 |
-| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1395 |
-| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1873 |
-| Time | the clocks, `nanosleep` | 3230 |
-| Open files | the table of open files each program has | 3321 |
-| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 3640 |
-| Reading and writing | `read` and `write` for each kind of file | 4457 |
-| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4835 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 5715 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 6102 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 6446 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 6923 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 7222 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 7343 |
-| Waiting on many files | `poll` and `epoll` | 8617 |
-| Device settings | `ioctl` for terminals, the screen and input | 8946 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 9193 |
+| Start | finds memory, sets up the system call entry, starts the first program | 419 |
+| Running programs | `RESUME`, switching between programs, the 10 ms turn | 743 |
+| System calls | the table: 134 Linux calls, by Linux's own numbers; signals and their handlers | 971 |
+| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1402 |
+| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1880 |
+| Time | the clocks, `nanosleep` | 3319 |
+| Open files | the table of open files each program has | 3410 |
+| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 3729 |
+| Reading and writing | `read` and `write` for each kind of file | 4546 |
+| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4924 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 5804 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 6191 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 6535 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 7012 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 7315 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 7436 |
+| Waiting on many files | `poll` and `epoll` | 8710 |
+| Device settings | `ioctl` for terminals, the screen and input | 9039 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 9286 |
 
 ## Memory
 
@@ -196,7 +200,7 @@ slopos/
 ├── font.inc       the 8x13 font (tools/font.py writes it)
 ├── bricks/        one file per brick
 ├── programs/      Linux programs built into the image, and the desktop's settings
-├── userland/      the tools in /bin, in Simpler (`make userland` rebuilds them); mkdir, kill, aplay in asm
+├── userland/      the tools in /bin, in Simpler (`make userland` rebuilds them); mkdir, kill, env, uname, xargs, yes, clear, reboot, poweroff, aplay in asm
 ├── files.list     Debian programs to bring along as \files (dash, zenity ...)
 ├── web.list       what `make web` adds (WebKit, Mesa)
 ├── tools/         mkfiles (builds \files), mkstick (a bootable USB stick), font.py
@@ -212,7 +216,7 @@ The paths follow Linux and Debian, so programs find what they expect.
 
 ```
 /bin          bare (/bin/sh too, unless \files brings dash), show, scribe, pointer, the configurators,
-              the tools in Simpler (ls, cat, cp, mv, rm, sort, find, ps, free ...), mkdir and kill;
+              the tools in Simpler (ls, cat, cp, mv, rm, sort, find, diff, ps ...), mkdir, kill, xargs, reboot ...;
               on the desktop also frame, tile, tile-strip, glass, tock, astro, launch, bits-*
 /dev          null, urandom, random, tty, ptmx, pts/N, dsp, dri/card0, input/event0
 /proc         self/maps, meminfo, stat, loadavg, uptime, ps; a folder N for each program,

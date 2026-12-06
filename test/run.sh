@@ -111,7 +111,9 @@ at = [i // 3 for i in range(0, len(p) - 2, 3) if p[i:i + 3] == c]
 print(min(a % w for a in at), min(a // w for a in at)) if at else print("none")' "$1" "$2"
 }
 
-seen "slop> " && ok "boots to a prompt" || bad "boots to a prompt"
+v=$(grep -m1 -oE '^## [0-9.]+' CHANGELOG.md); v=${v#\#\# }
+seen "slop> " && seen "SlopOS $v" && ok "boots to a prompt and says its version, the CHANGELOG's latest" \
+    || bad "boots to a prompt and says its version, the CHANGELOG's latest"
 type_line help
 seen "help bricks mem echo clear reboot off" && ok "help lists the commands" || bad "help lists the commands"
 type_line "echo hello slop"
@@ -292,6 +294,14 @@ type_line "dash -c 'echo R \$(find /tmp/k); sleep 100 & kill \$!; wait \$!; echo
 has "R /tmp/k /tmp/k/t" && has "K 143" \
     && ok "mkdir -p makes folders, rmdir takes an empty one away, and kill ends a program" \
     || bad "mkdir -p makes folders, rmdir takes an empty one away, and kill ends a program"
+type_line "seq 4 > /tmp/k/a"
+type_line "seq 4 | tr 3 x > /tmp/k/b"
+type_line "dash -c 'echo D \$(diff /tmp/k/a /tmp/k/b) \$(cmp /tmp/k/a /tmp/k/b) \$(nl /tmp/k/a | head -1) \$(echo abc | rev)'"
+type_line "dash -c 'echo X \$(seq 3 | xargs echo n) \$(yes | head -2) \$(whoami) \$(hostname) \$(uname -sm) \$(du -s /tmp/k) \$(env | grep USER=)'"
+has "D 3c3 < 3 --- > x /tmp/k/a /tmp/k/b differ: byte 5, line 3 1 1 cba" \
+    && has "X n 1 2 3 y y slop slopos Linux x86_64 1 /tmp/k USER=slop" \
+    && ok "diff, cmp, nl, rev, xargs, yes, whoami, hostname, uname, du and env work, and yes stops when head has enough" \
+    || bad "diff, cmp, nl, rev, xargs, yes, whoami, hostname, uname, du and env work, and yes stops when head has enough"
 type_line "share"
 has "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd, eventfd, line mode, unlink and rename work" \
     && ok "vfork waits, threads share fds, a spinning thread lets others run, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket" \
@@ -379,6 +389,14 @@ has "timer: the PIT stands still, so the HPET ticks" \
     && python3 -c 'import sys; s, h = map(float, sys.argv[1:3]); sys.exit(abs(s - h) > 0.5)' $r \
     && ok "with no PIT the HPET ticks, at the right speed ($r: SlopOS's seconds, then this machine's)" \
     || bad "with no PIT the HPET ticks, at the right speed ($r: SlopOS's seconds, then this machine's)"
+n=$(lines | grep -c "slop@")
+type_line "echo kept > /kept.txt && reboot"     # at once: no time for the save each second
+count "slop@" $((n + 1)) && type_line "dash -c 'echo K2 \$(cat /kept.txt)'" && has "K2 kept" \
+    && ok "reboot saves the files that changed, then starts the machine again" \
+    || bad "reboot saves the files that changed, then starts the machine again"
+type_line poweroff
+for _ in $(seq 100); do kill -0 $Q 2>/dev/null || break; sleep 0.1; done
+kill -0 $Q 2>/dev/null && bad "poweroff switches the machine off" || ok "poweroff switches the machine off"
 # the first bare has ended, so QEMU has written all it played: 1 s of a 440 Hz wave from
 # tone, and 1 s more through aplay
 r=$(python3 -c '

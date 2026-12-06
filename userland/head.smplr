@@ -1,4 +1,5 @@
 // head: the first lines of each file named, or of what comes in (-n how many, 10).
+// What comes in is read a line at a time, so head stops when it has enough.
 reads args
 uses "opts"
 
@@ -16,15 +17,38 @@ first(text : Str, n : Int) : List[Str] {
 example first("a\nb\nc\n", 2) == ["a", "b"]
 example first("a\n", 5) == ["a"]
 
+// -5 is short for -n 5
+short(args : List[Str]) : List[Str] {
+  out : List[Str] = []
+  for a in args {
+    if a.length > 1 && a.startsWith("-") && a.slice(1).isInt {
+      out.push("-n")
+      out.push(a.slice(1))
+    } else {
+      out.push(a)
+    }
+  }
+  out
+}
+
+example short(["-2", "f"]) == ["-n", "2", "f"]
+example short(["-n", "3"]) == ["-n", "3"]
+
 main(sys) {
-  o = opts.parse(sys.args, "", "n|lines")
+  o = opts.parse(short(sys.args), "", "n|lines")
   if o.bad != "" || !opts.get(o, "n", "10").isInt {
     fail("usage: head [-n lines] [file ...]")
   }
   n = opts.get(o, "n", "10").toInt
   if o.rest.length == 0 {
-    for l in first(sys.stdin, n) {
-      sys.screen.print(l)
+    i = 0
+    while i < n {
+      line = sys.stdinLine
+      if line == "" {
+        break
+      }
+      sys.screen.part(line)
+      i = i + 1
     }
   }
   for f in o.rest {

@@ -1,0 +1,9 @@
+// whoami: the name of the one using this machine.
+
+main(sys) {
+  u = sys.env.var("USER")
+  if u == "" {
+    fail("whoami: no USER setting")
+  }
+  sys.screen.print(u)
+}

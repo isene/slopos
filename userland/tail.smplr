@@ -16,8 +16,25 @@ last(text : Str, n : Int) : List[Str] {
 example last("a\nb\nc\n", 2) == ["b", "c"]
 example last("a\n", 5) == ["a"]
 
+// -5 is short for -n 5
+short(args : List[Str]) : List[Str] {
+  out : List[Str] = []
+  for a in args {
+    if a.length > 1 && a.startsWith("-") && a.slice(1).isInt {
+      out.push("-n")
+      out.push(a.slice(1))
+    } else {
+      out.push(a)
+    }
+  }
+  out
+}
+
+example short(["-2", "f"]) == ["-n", "2", "f"]
+example short(["-n", "3"]) == ["-n", "3"]
+
 main(sys) {
-  o = opts.parse(sys.args, "", "n|lines")
+  o = opts.parse(short(sys.args), "", "n|lines")
   if o.bad != "" || !opts.get(o, "n", "10").isInt {
     fail("usage: tail [-n lines] [file ...]")
   }
