@@ -62,13 +62,24 @@ P_FILES  equ P_CLOEX + LX_FDS   ; dq: the slot whose P_FD and P_CLOEX it uses; t
 P_CWD    equ P_FILES + 8        ; 256 bytes: its folder
 P_NAME   equ P_CWD + 256        ; 16 bytes: its name, for messages
 P_EXE    equ P_NAME + 16        ; 64 bytes: the path of its program, for /proc/self/exe
-P_FS     equ P_EXE + 64         ; dq: its FS base, where musl keeps thread-local data
+P_SIGH   equ P_EXE + 64         ; 31 x 24 bytes: each signal's handler, flags and
+                                ; restorer, as rt_sigaction set them for all its threads
+P_SIGM   equ P_SIGH + 31 * 24   ; dq: the signals it blocks
+P_FS     equ P_SIGM + 8         ; dq: its FS base, where musl keeps thread-local data
 P_FUTEX  equ P_FS + 8           ; dq: the futex word it waits on, 0 once woken
 P_CTID   equ P_FUTEX + 8        ; dq: its tid word, zeroed when the thread ends
 P_FX     equ (P_CTID + 8 + 63) / 64 * 64       ; FX_SIZE: its SSE and AVX registers while
 P_TGID   equ P_FX + FX_SIZE     ; it waits. dd: its program's pid; a thread has its own P_PID
 P_KTOP   equ P_TGID + 8         ; dq: the top of its kernel stack, where its system calls run
-P_SIZE   equ (P_TGID + 16 + 63) / 64 * 64
+P_SIGP   equ P_KTOP + 8         ; dq: signals sent to it whose handler has not run yet
+P_SIZE   equ (P_SIGP + 8 + 63) / 64 * 64
+; A signal's frame on a program's stack, as Linux lays it out (rt_sigframe): the
+; restorer's address, the ucontext (its registers at +40, its mask at +296), a siginfo
+SF_UC    equ 8
+SF_SC    equ SF_UC + 40
+SF_MASK  equ SF_UC + 296
+SF_INFO  equ SF_UC + 304
+SF_SIZE  equ SF_INFO + 128
 KST      equ 16384              ; a kernel stack: 16 KiB for each slot
 FX_SIZE  equ 1024               ; XSAVE with x87, SSE and AVX takes 832 bytes
 
@@ -978,7 +989,10 @@ lx_syscall:
 .efault: mov rax, -14           ; EFAULT
         jmp .back
 .nosys: mov rax, -38            ; ENOSYS: not here
-.back:  pop r10
+.back:  mov rcx, [lx_cur]       ; a signal waits: its handler may run first
+        cmp qword [rcx + P_SIGP], 0
+        jne .sig
+.ret:   pop r10
         pop r9
         pop r8
         pop rdx
@@ -989,6 +1003,186 @@ lx_syscall:
         pop rcx                 ; where it goes on
         pop rsp                 ; its own stack
         o64 sysret              ; back to ring 3
+.sig:   call lx_sigdo
+        jmp .ret
+
+; lx_sigdo: on the way back from a system call, a signal waits for this thread. If
+; it does not block it, a frame on the program's stack keeps where the call returns
+; and every register, in Linux's layout, and the call returns into the handler:
+; rdi = the signal, rsi = its siginfo, rdx = its ucontext, the restorer as its
+; return address. rax = what the program gets. Changes rcx rdx rsi rdi r8 to r11.
+lx_sigdo:
+        mov r10, rax            ; r10 = what the call returned
+        mov rcx, [lx_cur]
+        mov rdx, [rcx + P_SIGM]
+        not rdx
+        and rdx, [rcx + P_SIGP]
+        jz .r                   ; blocked: it waits
+        bsf r8, rdx             ; r8 = the signal - 1
+        btr [rcx + P_SIGP], r8
+        imul r9, r8, 24
+        lea r9, [rcx + P_SIGH + r9]     ; r9 = its handler
+        mov rdx, [r9]
+        cmp rdx, 1
+        jbe .r                  ; set back to SIG_DFL or SIG_IGN since: dropped
+        cmp rdx, [lx_utop]
+        jae .bad                ; sysret to it would fault in ring 0
+        mov rsi, [rsp + 72]     ; the program's stack, past its red zone
+        sub rsi, 128 + 512      ; and room for the SSE registers
+        and rsi, -64
+        mov r11, rsi            ; r11 = where they go
+        sub rsi, SF_SIZE
+        and rsi, -16
+        sub rsi, 8              ; rsi = the frame: the handler starts as if called
+        mov rdx, LX_VIRT
+        cmp rsi, rdx
+        jb .bad
+        lea rdx, [r11 + 512]
+        cmp rdx, [lx_utop]
+        ja .bad
+        push rcx
+        mov rdi, rsi
+        xor eax, eax
+        mov ecx, SF_SIZE / 8
+        cld
+        rep stosq
+        pop rcx
+        fxsave64 [r11]
+        mov rdx, [r9 + 16]
+        mov [rsi], rdx          ; the restorer, which calls rt_sigreturn
+        mov byte [rsi + SF_UC + 24], 2  ; uc_stack.ss_flags: SS_DISABLE
+        mov rdx, [rsp + 24]
+        mov [rsi + SF_SC], rdx          ; r8
+        mov rdx, [rsp + 16]
+        mov [rsi + SF_SC + 8], rdx      ; r9
+        mov rdx, [rsp + 8]
+        mov [rsi + SF_SC + 16], rdx     ; r10
+        mov rdx, [rsp + 56]
+        mov [rsi + SF_SC + 24], rdx     ; r11
+        mov [rsi + SF_SC + 136], rdx    ; eflags
+        mov [rsi + SF_SC + 32], r12
+        mov [rsi + SF_SC + 40], r13
+        mov [rsi + SF_SC + 48], r14
+        mov [rsi + SF_SC + 56], r15
+        mov rdx, [rsp + 48]
+        mov [rsi + SF_SC + 64], rdx     ; rdi
+        mov rdx, [rsp + 40]
+        mov [rsi + SF_SC + 72], rdx     ; rsi
+        mov [rsi + SF_SC + 80], rbp
+        mov [rsi + SF_SC + 88], rbx
+        mov rdx, [rsp + 32]
+        mov [rsi + SF_SC + 96], rdx     ; rdx
+        mov [rsi + SF_SC + 104], r10    ; rax
+        mov rdx, [rsp + 64]
+        mov [rsi + SF_SC + 112], rdx    ; rcx, as syscall left it
+        mov [rsi + SF_SC + 128], rdx    ; rip
+        mov rdx, [rsp + 72]
+        mov [rsi + SF_SC + 120], rdx    ; rsp
+        mov rdx, 0x002B000000000033     ; cs, gs, fs, ss
+        mov [rsi + SF_SC + 144], rdx
+        mov rdx, [rcx + P_SIGM]
+        mov [rsi + SF_SC + 168], rdx    ; oldmask
+        mov [rsi + SF_MASK], rdx
+        mov [rsi + SF_SC + 184], r11    ; fpstate
+        lea edx, [r8 + 1]
+        mov [rsi + SF_INFO], edx        ; si_signo; si_code 0 is SI_USER
+        mov [rsp + 48], rdx             ; the handler's rdi
+        lea rdx, [rsi + SF_INFO]
+        mov [rsp + 40], rdx             ; rsi
+        lea rdx, [rsi + SF_UC]
+        mov [rsp + 32], rdx             ; rdx
+        mov rdx, [r9]
+        mov [rsp + 64], rdx             ; where sysret goes
+        mov [rsp + 72], rsi             ; on the frame
+        and qword [rsp + 56], ~0x500    ; no DF, no TF
+        mov rdx, [r9 + 8]               ; its flags
+        bt edx, 30                      ; SA_NODEFER
+        jc .nd
+        bts [rcx + P_SIGM], r8          ; else it is blocked while its handler runs
+.nd:    bt edx, 31                      ; SA_RESETHAND: back to SIG_DFL
+        jnc .go
+        mov qword [r9], 0
+.go:    xor eax, eax
+        ret
+.r:     mov rax, r10
+        ret
+.bad:   mov esi, 11             ; no room for a frame: as if killed by SIGSEGV
+        jmp lx_die
+
+; rt_sigreturn: the restorer calls it as a handler returns, its stack on the
+; ucontext lx_sigdo wrote. Every register comes back from there, as the handler may
+; have changed them; a frame that points outside the program ends it instead.
+lx_sigret:
+        mov rsi, [rsp + 72]     ; the ucontext
+        mov rdx, LX_VIRT
+        cmp rsi, rdx
+        jb .bad
+        lea rdx, [rsi + SF_SIZE]
+        cmp rdx, [lx_utop]
+        ja .bad
+        mov rcx, [lx_cur]
+        mov rdx, [rsi + SF_MASK - SF_UC]
+        btr rdx, 8              ; SIGKILL and SIGSTOP are never blocked
+        btr rdx, 18
+        mov [rcx + P_SIGM], rdx
+        add rsi, SF_SC - SF_UC  ; the registers
+        mov rdx, [rsi + 128]    ; where it goes on
+        cmp rdx, [lx_utop]
+        jae .bad
+        mov [rsp + 64], rdx
+        mov rdx, [rsi + 184]    ; the SSE registers
+        test rdx, rdx
+        jz .nofp
+        test dl, 15
+        jnz .bad
+        mov rcx, LX_VIRT
+        cmp rdx, rcx
+        jb .bad
+        lea rcx, [rdx + 512]
+        cmp rcx, [lx_utop]
+        ja .bad
+        test dword [rdx + 24], 0xFFFF0000       ; MXCSR bits fxrstor faults on
+        jnz .bad
+        fxrstor64 [rdx]
+.nofp:  mov rdx, [rsi + 136]
+        and edx, 0x40CD5        ; the flags a program may set
+        or edx, 0x202
+        mov [rsp + 56], rdx
+        mov rdx, [rsi + 120]
+        mov [rsp + 72], rdx     ; its stack
+        mov rdx, [rsi]
+        mov [rsp + 24], rdx     ; r8
+        mov rdx, [rsi + 8]
+        mov [rsp + 16], rdx     ; r9
+        mov rdx, [rsi + 16]
+        mov [rsp + 8], rdx      ; r10
+        mov r12, [rsi + 32]
+        mov r13, [rsi + 40]
+        mov r14, [rsi + 48]
+        mov r15, [rsi + 56]
+        mov rdx, [rsi + 64]
+        mov [rsp + 48], rdx     ; rdi
+        mov rdx, [rsi + 72]
+        mov [rsp + 40], rdx     ; rsi
+        mov rbp, [rsi + 80]
+        mov rbx, [rsi + 88]
+        mov rdx, [rsi + 96]
+        mov [rsp + 32], rdx     ; rdx
+        mov rax, [rsi + 104]
+        ret
+.bad:   mov esi, 11
+        jmp lx_die
+
+; lx_sigready: ZF clear when a signal waits that this thread does not block. A call
+; that waits then ends with EINTR, and its handler runs on the way out. Changes rcx.
+lx_sigready:
+        push rax
+        mov rax, [lx_cur]
+        mov rcx, [rax + P_SIGM]
+        not rcx
+        and rcx, [rax + P_SIGP]
+        pop rax
+        ret
 
 ; lx_ustart: a program's first step, from lx_enter or execve: into ring 3 at its start
 ; (r15) on its stack (r14), with no register holding anything of ours.
@@ -1042,7 +1236,8 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 11, lx_munmap
         LXSYS 12, lx_zero      ; brk: none, so musl's malloc takes mmap
         LXSYS 13, lx_sigaction, 6
-        LXSYS 14, lx_zero      ; rt_sigprocmask
+        LXSYS 14, lx_sigmask, 6
+        LXSYS 15, lx_sigret
         LXSYS 16, lx_ioctl
         LXSYS 17, lx_pread, 2
         LXSYS 18, lx_pwrite, 2
@@ -1078,6 +1273,8 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 60, lx_exit
         LXSYS 61, lx_wait4, 10
         LXSYS 62, lx_kill
+        LXSYS 200, lx_kill     ; tkill(tid, signal)
+        LXSYS 234, lx_tgkill
         LXSYS 72, lx_fcntl
         LXSYS 79, lx_getcwd, 1
         LXSYS 73, lx_zero      ; flock: one program at a time anyway
@@ -1681,6 +1878,7 @@ lx_newproc:
         lea rcx, [lx_tstacks + KST]
         lea rax, [rcx + rax * 4]
         mov [rdx + P_KTOP], rax
+        mov qword [rdx + P_SIGP], 0
         inc dword [lx_nextpid]
         mov eax, [lx_nextpid]
         mov [rdx + P_PID], eax
@@ -2331,17 +2529,14 @@ lx_endgrp:
         pop rbx
         ret
 
-lx_kill:                        ; kill(pid, signal): any signal but these ends it
-        test esi, esi
-        jz lx_zero
-        cmp esi, 17             ; SIGCHLD, SIGCONT, SIGURG, SIGWINCH: ignored
-        je lx_zero
-        cmp esi, 18
-        je lx_zero
-        cmp esi, 23
-        je lx_zero
-        cmp esi, 28
-        je lx_zero
+lx_tgkill:                      ; tgkill(program, thread, signal)
+        mov edi, esi
+        mov esi, edx
+lx_kill:                        ; kill(pid, signal): the handler the program set runs at
+        test esi, esi           ; its next system call; with none, the four below are
+        jz lx_zero              ; ignored and any other ends it
+        cmp esi, 64
+        ja lx_einval
         test edi, edi
         jle lx_zero             ; groups of programs: not here
         push rsi
@@ -2349,31 +2544,122 @@ lx_kill:                        ; kill(pid, signal): any signal but these ends i
         pop rsi
         test rax, rax
         jz .srch
+        lea ecx, [rsi - 1]
+        cmp ecx, 31
+        jae .dfl                ; past 31 no handler is kept
+        imul edx, ecx, 24
+        mov rdx, [rax + P_SIGH + rdx]
+        cmp rdx, 1
+        je lx_zero              ; SIG_IGN
+        ja .catch
+.dfl:   cmp esi, 17             ; SIGCHLD, SIGCONT, SIGURG, SIGWINCH: ignored
+        je lx_zero
+        cmp esi, 18
+        je lx_zero
+        cmp esi, 23
+        je lx_zero
+        cmp esi, 28
+        je lx_zero
         cmp rax, [lx_cur]
         je lx_die
         mov rdi, rax
         call lx_endgrp
         xor eax, eax
         ret
+.catch: bts [rax + P_SIGP], rcx
+        cmp dword [rax + P_STATE], SLEEP        ; asleep: it wakes, and the wait it
+        jne lx_zero                             ; was in ends with EINTR
+        mov dword [rax + P_STATE], RUN
+        call lx_kick
+        jmp lx_zero
 .srch:  mov rax, -3             ; ESRCH
         ret
 
-lx_sigaction:                   ; rt_sigaction(signal, new, old): only SIG_IGN for SIGCHLD counts
-        test rdx, rdx
-        jz .new
-        mov qword [rdx], 0
-        mov qword [rdx + 8], 0
-        mov qword [rdx + 16], 0
-        mov qword [rdx + 24], 0
-.new:   cmp edi, 17
-        jne lx_zero
+lx_sigaction:                   ; rt_sigaction(signal, new, old): the handler, set for
+        lea eax, [rdi - 1]      ; every thread of the program. Past 31 none is kept
+        cmp eax, 63
+        ja lx_einval
         test rsi, rsi
+        jz .ok
+        cmp edi, 9              ; SIGKILL and SIGSTOP cannot be caught
+        je lx_einval
+        cmp edi, 19
+        je lx_einval
+.ok:    mov rcx, [lx_cur]
+        cmp eax, 31
+        jb .kept
+        test rdx, rdx           ; musl and glibc set 32 and 33 for themselves
         jz lx_zero
-        mov rcx, [lx_cur]
+        xor eax, eax
+        mov [rdx], rax
+        mov [rdx + 8], rax
+        mov [rdx + 16], rax
+        mov [rdx + 24], rax
+        ret
+.kept:  imul eax, eax, 24
+        add eax, P_SIGH         ; rax = where in a slot
+        test rsi, rsi
+        jz .old
+        mov r8, [rsi]           ; read the new one first: old may be the same place
+        mov r9, [rsi + 8]
+        mov r10, [rsi + 16]
+.old:   test rdx, rdx
+        jz .new
+        mov r11, [rcx + rax]
+        mov [rdx], r11
+        mov r11, [rcx + rax + 8]
+        mov [rdx + 8], r11
+        mov r11, [rcx + rax + 16]
+        mov [rdx + 16], r11
+        mov qword [rdx + 24], 0
+.new:   test rsi, rsi
+        jz lx_zero
+        mov r11d, [rcx + P_TGID]
+        lea rdx, [lx_procs]
+.t:     cmp dword [rdx + P_STATE], 0
+        je .tn
+        cmp [rdx + P_TGID], r11d
+        jne .tn
+        mov [rdx + rax], r8
+        mov [rdx + rax + 8], r9
+        mov [rdx + rax + 16], r10
+.tn:    add rdx, P_SIZE
+        lea rsi, [lx_procs + LX_PROCS * P_SIZE]
+        cmp rdx, rsi
+        jb .t
+        cmp edi, 17             ; SIGCHLD set to SIG_IGN: its children leave no zombie
+        jne lx_zero
         and dword [rcx + P_FLAGS], ~1
-        cmp qword [rsi], 1      ; SIG_IGN
+        cmp r8, 1
         jne lx_zero
         or dword [rcx + P_FLAGS], 1
+        jmp lx_zero
+
+lx_sigmask:                     ; rt_sigprocmask(how, set, old): the signals this thread
+        mov rcx, [lx_cur]       ; blocks; SIGKILL and SIGSTOP never are
+        mov rax, [rcx + P_SIGM]
+        test rsi, rsi
+        jz .old
+        mov r8, [rsi]
+        cmp edi, 1
+        jb .blk
+        je .unb
+        cmp edi, 2
+        jne lx_einval
+        mov r9, r8              ; SIG_SETMASK
+        jmp .put
+.blk:   mov r9, rax             ; SIG_BLOCK
+        or r9, r8
+        jmp .put
+.unb:   mov r9, r8              ; SIG_UNBLOCK
+        not r9
+        and r9, rax
+.put:   btr r9, 8
+        btr r9, 18
+        mov [rcx + P_SIGM], r9
+.old:   test rdx, rdx
+        jz lx_zero
+        mov [rdx], rax
         jmp lx_zero
 
 lx_signalfd:
@@ -2564,6 +2850,15 @@ lx_load:
         mov eax, [rsi + 20]
         lea rbx, [rsi + rax]    ; the ELF file
         lea rsi, [rsi + 24]     ; its path, kept whole for /proc/self/exe
+        mov rdi, [lx_cur]       ; handlers pointed into the old program: SIG_DFL
+        lea rdi, [rdi + P_SIGH] ; again, but SIG_IGN stays, as on Linux
+        mov ecx, 31
+.sr:    cmp qword [rdi], 1
+        jbe .sk
+        mov qword [rdi], 0
+.sk:    add rdi, 24
+        dec ecx
+        jnz .sr
         push rsi
         mov rdi, [lx_cur]
         add rdi, P_EXE
@@ -2882,7 +3177,11 @@ lx_sleepfor:                    ; rdi = a timespec, r9 = ms to take off it
         jae .done
         mov rax, rbx
         call lx_nap
-        jmp .w
+        call lx_sigready
+        jz .w
+        pop rbx
+        mov rax, -4             ; EINTR: a signal came
+        ret
 .done:  pop rbx
         xor eax, eax
         ret
@@ -3850,10 +4149,49 @@ lx_getdents:
         add rbp, [rbp]
         jmp .walk
 .full:  cmp r13, r9
-        jne .end
+        jne .done
         mov rax, -22            ; EINVAL: not even one name fits
         jmp .out
-.end:   mov [r15 + F_POS], rbx
+.end:   cmp r8d, 5              ; /proc: a folder for each program too, named by its pid
+        jne .done
+        cmp dword [r12 + 24], "/pro"
+        jne .done
+        cmp byte [r12 + 28], "c"
+        jne .done
+        lea rbp, [lx_procs]
+.pp:    cmp rbx, [r15 + F_POS]
+        jb .pn
+        cmp dword [rbp + P_STATE], 0
+        je .pn
+        mov eax, [rbp + P_PID]
+        cmp eax, [rbp + P_TGID]
+        jne .pn                 ; a thread
+        lea rdi, [lx_dname]
+        call lx_dec
+        mov byte [rdi], 0
+        lea rsi, [lx_dname]
+        mov rdx, rdi
+        sub rdx, rsi            ; the name's length
+        lea eax, [edx + 20 + 7]
+        and eax, -8
+        lea rdi, [r13 + rax]
+        cmp rdi, r14
+        ja .full
+        mov [r13], rbp          ; d_ino
+        lea rdi, [rbx + 1]
+        mov [r13 + 8], rdi      ; d_off
+        mov [r13 + 16], ax      ; d_reclen
+        mov byte [r13 + 18], 4  ; DT_DIR
+        lea rdi, [r13 + 19]
+        lea ecx, [edx + 1]
+        rep movsb
+        add r13, rax
+.pn:    inc rbx
+        add rbp, P_SIZE
+        lea rax, [lx_procs + LX_PROCS * P_SIZE]
+        cmp rbp, rax
+        jb .pp
+.done:  mov [r15 + F_POS], rbx
         mov rax, r13
         sub rax, r9
 .out:   pop r15
@@ -4643,8 +4981,9 @@ lx_procread:
         pop rbx
         ret
 lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup, lx_pps, lx_ppcomm, lx_ppstat, lx_ppcmd
+        dq lx_ppstatus, lx_pmodes
 
-; /proc/N/comm, stat and cmdline, N a pid or self: written at each read from
+; /proc/N/comm, stat, status and cmdline, N a pid or self: written at each read from
 ; the program's slot. launch reads them to find its window and wait for it.
 ; lx_ppfind: lx_pbuf = a path under /proc/ that no entry has. rax = the entry
 ; for that kind of file, with lx_pppid = N, or 0. Changes rcx rdx rsi rdi.
@@ -4671,17 +5010,23 @@ lx_ppfind:
 .end:   cmp byte [rsi], '/'
         jne .no
         inc rsi
-        xor edx, edx            ; which: 0 comm, 1 stat, 2 cmdline
+        xor edx, edx            ; which: 0 comm, 1 stat, 2 cmdline, 3 status
         cmp dword [rsi], "comm"
         je .four
         inc edx
         cmp dword [rsi], "stat"
-        je .four
+        je .st
         inc edx
         cmp dword [rsi], "cmdl"
         jne .no
         cmp dword [rsi + 4], "ine"      ; with its 0
         jne .no
+        jmp .ok
+.st:    cmp word [rsi + 4], "us"
+        jne .four
+        cmp byte [rsi + 6], 0
+        jne .no
+        mov edx, 3              ; status
         jmp .ok
 .four:  cmp byte [rsi + 4], 0
         jne .no
@@ -4694,7 +5039,7 @@ lx_ppfind:
 .r:     ret
 .no:    xor eax, eax
         ret
-lx_ppes: dq lx_ppe5, lx_ppe6, lx_ppe7
+lx_ppes: dq lx_ppe5, lx_ppe6, lx_ppe7, lx_ppe8
 
 lx_ppget:                       ; rax = the slot of the program the open file rbx
         push rdi                ; names, or 0 once it has gone
@@ -4754,6 +5099,72 @@ lx_ppstat:                      ; /proc/N/stat: pid (name) state ppid pgid, then
 .r:     pop r12
         ret
 lx_pzero: db " 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0", 10, 0
+
+lx_ppstatus:                    ; /proc/N/status: its name, pids, and in SigCgt the
+        push r12                ; signals it has a handler for. astro looks there
+        call lx_ppget           ; before it signals frame
+        test rax, rax
+        jz .r
+        mov r12, rax
+        lea rsi, [lx_pstn]
+        call lx_cat
+        lea rsi, [r12 + P_NAME]
+        call lx_cat
+        lea rsi, [lx_pstt]
+        call lx_cat
+        mov eax, [r12 + P_TGID]
+        call lx_dec
+        lea rsi, [lx_pstp]
+        call lx_cat
+        mov eax, [r12 + P_PID]
+        call lx_dec
+        lea rsi, [lx_pstpp]
+        call lx_cat
+        mov eax, [r12 + P_PPID]
+        call lx_dec
+        lea rsi, [lx_pstc]
+        call lx_cat
+        xor edx, edx            ; a bit for each signal with a handler
+        lea rsi, [r12 + P_SIGH]
+        xor ecx, ecx
+.h:     cmp qword [rsi], 1
+        jbe .hn
+        bts edx, ecx
+.hn:    add rsi, 24
+        inc ecx
+        cmp ecx, 31
+        jb .h
+        mov ecx, 16             ; in 16 hex digits
+.x:     rol rdx, 4
+        mov eax, edx
+        and eax, 15
+        add al, '0'
+        cmp al, '9'
+        jbe .d
+        add al, 'a' - '9' - 1
+.d:     stosb
+        dec ecx
+        jnz .x
+        mov al, 10
+        stosb
+.r:     pop r12
+        ret
+lx_pstn:  db "Name:", 9, 0
+lx_pstt:  db 10, "Tgid:", 9, 0
+lx_pstp:  db 10, "Pid:", 9, 0
+lx_pstpp: db 10, "PPid:", 9, 0
+lx_pstc:  db 10, "SigCgt:", 9, 0
+
+lx_pmodes:                      ; /sys/class/drm/card0-eDP-1/modes: the screen's mode,
+        mov eax, [fb_w]         ; as 1280x800
+        call lx_dec
+        mov al, 'x'
+        stosb
+        mov eax, [fb_h]
+        call lx_dec
+        mov al, 10
+        stosb
+        ret
 lx_dashp: db "/bin/dash", 0
 
 lx_pmem:                        ; /proc/meminfo, in kB (a piece is 2048 kB); no swap
@@ -8053,6 +8464,7 @@ lx_epwait:                      ; epoll_wait(epfd, events, max, ms): a poll over
         call lx_poll
         test eax, eax
         jz .done
+        js .done                ; EINTR
         xor eax, eax            ; eax = events handed back
         lea r8, [rbx + F_EP]
         mov r9, rsp
@@ -8161,7 +8573,10 @@ lx_poll:                        ; poll(fds, n, ms)
         jbe .nap
 .tm:    mov rax, r15
 .nap:   call lx_nap
-        jmp .look
+        call lx_sigready
+        jz .look
+        mov rax, -4             ; EINTR: a signal came, and its handler runs
+        jmp .out
 .yield: call lx_yield           ; nothing ready: let the others run first
         xor eax, eax
 .out:   pop r15
@@ -8926,6 +9341,7 @@ lx_boot_len     equ $ - lx_boot
 lx_ppe5: LXDEV FT_PROC + 5 * 256, "/proc/N/comm"        ; what lx_ppfind finds; not in
 lx_ppe6: LXDEV FT_PROC + 6 * 256, "/proc/N/stat"        ; the list, so never listed
 lx_ppe7: LXDEV FT_PROC + 7 * 256, "/proc/N/cmdline"
+lx_ppe8: LXDEV FT_PROC + 8 * 256, "/proc/N/status"
 lx_files:
         LXF DIR, "/"
         LXF DIR, "/bin"
@@ -8964,6 +9380,7 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXF EXE, "/bin/tone", "build/tone"      ; a test of sound: 1 s of 440 Hz
         LXF EXE, "/bin/wall", "build/wall"      ; a test of the wall around programs
         LXF EXE, "/bin/churn", "build/churn"    ; a test of room a deleted file gives back
+        LXF EXE, "/bin/sig", "build/sig"        ; a test of signal handlers
 %endif
 %ifdef DESK
         LXF EXE, "/bin/frame", "programs/frame"
@@ -8996,6 +9413,12 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXDEV FT_PROC + 2 * 256, "/proc/loadavg"
         LXDEV FT_PROC + 3 * 256, "/proc/uptime"
         LXDEV FT_PROC + 4 * 256, "/proc/ps"
+        LXF DIR, "/sys"                 ; the one screen, which astro sizes the wallpaper to
+        LXF DIR, "/sys/class"
+        LXF DIR, "/sys/class/drm"
+        LXF DIR, "/sys/class/drm/card0-eDP-1"
+        LXTXT "/sys/class/drm/card0-eDP-1/status", {"connected", 10}
+        LXDEV FT_PROC + 9 * 256, "/sys/class/drm/card0-eDP-1/modes"
         LXTXT "/etc/hosts", {"127.0.0.1 localhost", 10, "::1 localhost", 10}
         LXTXT "/etc/nsswitch.conf", {"hosts: files dns", 10}
         LXTXT "/etc/resolv.conf", {"nameserver 10.0.2.3", 10}   ; QEMU's name server
@@ -9039,6 +9462,7 @@ lx_xsave:       resb 1          ; 1: the CPU has XSAVE, and AVX is on if it has 
         alignb 8
 lx_ofiles:      resb LX_FILES * F_SIZE
 lx_ram_used:    resq 1
+lx_dname:       resb 16         ; a pid as a name, for getdents of /proc
 lx_nent:        resb RAM_HDR    ; a new entry, before it has a place
                 alignb 4096
 lx_rampd:       resq 512        ; the page directory of lx_ram

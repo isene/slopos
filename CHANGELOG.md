@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.0.40 (2026-12-06)
+
+- The live wallpaper: tile starts `astro --wall`, which draws the sky
+  over you, the Moon in its phase and, with a network, the forecast into
+  `~/.astro/wall.bgrx` each hour. frame shows it wherever no window is.
+- Signals with handlers: `sigaction` with a handler, `rt_sigreturn`,
+  `kill`, `tkill` and `tgkill`, and `sigprocmask` to hold a signal back.
+  A signal runs its handler when the program comes back from a system
+  call, and wakes a program asleep in `poll`, `epoll_wait` or
+  `nanosleep` with `EINTR`. astro tells frame a new picture is ready
+  this way.
+- `/proc` lists a folder for each program, `/proc/N/status` gives its
+  name, parent and the signals it catches, and
+  `/sys/class/drm/card0-eDP-1` tells the screen's size.
+- glass 0.3.110: with astro starting beside it, glass came up with no
+  text in 3 boots of 4. An event that came before a reply at its start
+  put every later reply one behind.
+- New checks: `sig` (a handler keeps every register, a blocked signal
+  waits, a signal ends `poll`); the desk counts three starts and finds
+  the wallpaper on workspace 2.
+
 ## 0.0.39 (2026-12-06)
 
 - Games: Esc, then Funkeys in launch's new Games group, shows funkey's

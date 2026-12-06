@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/files build/bigmem build/share build/net build/tone build/wall build/churn build/aplay || exit 1
+make -s build/files build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/aplay || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -274,6 +274,10 @@ type_line "churn"
 has "churn: 300 files of 4 MiB came and went, and a write past the end left zeros" \
     && ok "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), and a write past the end leaves zeros" \
     || bad "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), and a write past the end leaves zeros"
+type_line "sig"
+has "sig: a handler ran and kept every register, a blocked signal waited, poll ended with EINTR, and /proc lists this program" \
+    && ok "a signal handler runs and gives back every register, a blocked signal waits, and a signal ends poll with EINTR" \
+    || bad "a signal handler runs and gives back every register, a blocked signal waits, and a signal ends poll with EINTR"
 type_line "net"
 has "net: 256 KiB went to cat and came back in order" \
     && ok "a TCP connection carries 256 KiB to a program outside and back" \
@@ -404,8 +408,9 @@ exec 3>&- 4>&-
 USB="-device qemu-xhci -device usb-kbd -device usb-mouse" boot "$T/desk.efi" 2048
 has "frame: first PAGE_FLIP rc=0" && ok "frame, the CHasm display server, takes the screen" \
     || bad "frame, the CHasm display server, takes the screen"
-# two starts; frame's own lines may land inside tile's, so only the start of each counts
-count "tile: fork-exec: " 2 && ok "tile starts the status bar and glass" || bad "tile starts the status bar and glass"
+# three starts; frame's own lines may land inside tile's, so only the start of each counts
+count "tile: fork-exec: " 3 && ok "tile starts the status bar, astro's live wallpaper and glass" \
+    || bad "tile starts the status bar, astro's live wallpaper and glass"
 sleep 3
 clock=$(ink "$T/f.ppm" cc99cc 22)       # LCARS blocks: a colour for each segment
 [ "$clock" -gt 1500 ] && ok "the status bar draws the clock in its block ($clock pixels)" \
@@ -490,5 +495,12 @@ o2=$(ink "$T/p.ppm" ff9900 -778)
 [ "$o1" -gt $((o0 + 20000)) ] && [ "$o2" -lt $((o1 - 20000)) ] \
     && ok "Esc opens launch, the Fe2O3 launcher, and Esc again closes it ($o0 -> $o1 -> $o2 orange pixels)" \
     || bad "Esc opens launch, the Fe2O3 launcher, and Esc again closes it ($o0 -> $o1 -> $o2 orange pixels)"
+keys meta_l-2                           # an empty workspace: only the wallpaper
+sleep 2
+plain=$(ink "$T/q.ppm" 102030 -778)     # frame's plain colour, there without a wallpaper
+black=$(ink "$T/q.ppm" 000000 -778)     # glass's, there when the workspace never changed
+[ "$plain" -lt 1000 ] && [ "$black" -lt 1000 ] \
+    && ok "an empty workspace shows astro's live wallpaper ($plain plain, $black black pixels)" \
+    || bad "an empty workspace shows astro's live wallpaper ($plain plain, $black black pixels)"
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; tail -c 800 "$T/serial"; }
 exit $fails

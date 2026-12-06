@@ -1,5 +1,6 @@
-# tile on SlopOS: the status bar and one terminal at start
+# tile on SlopOS: the status bar, the live wallpaper and one terminal at start
 exec tile-strip
+exec astro --wall
 exec glass
 bind Mod4+Return        exec glass
 bind F12                exec launch     # the launcher: frame sends the Esc key as F12

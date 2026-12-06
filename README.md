@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.39-blue)
+![Version](https://img.shields.io/badge/version-0.0.40-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -197,8 +197,10 @@ key, a byte from another program, a child) the next one runs.
 
 `make desk` boots the CHasm desktop. The linux brick starts frame, the
 CHasm X11 display server, and tile, the window manager. tile starts its
-status bar and glass, the terminal, and glass starts bare. All of them
-are the files Linux runs.
+status bar, astro and glass, the terminal, and glass starts bare. All of
+them are the files Linux runs. astro draws frame's wallpaper each hour:
+the sky over you, the Moon in its phase and, with a network, the
+forecast. Mod4+2 shows it on an empty workspace.
 
 The brick plays the parts of Linux they use:
 
@@ -211,6 +213,8 @@ The brick plays the parts of Linux they use:
 - terminals (`/dev/ptmx`), so glass can run bare, and line mode, where
   a typed line waits for Enter and Backspace takes back a byte;
 - pipes, `poll`, the clock, and word when a child program ends;
+- signals with handlers (`sigaction`, `kill`): astro signals frame when
+  a new wallpaper is ready, and frame reads it;
 - `/proc/stat`, `/proc/meminfo`, `/proc/loadavg` and `/proc/uptime`,
   written afresh at each read, for the status bar's CPU and memory
   segments (`bits-cpu` and `bits-mem` from chasm-bits);
