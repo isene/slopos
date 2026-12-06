@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.64 (2026-12-06)
+
+- The sound brick is started again when it breaks, as the disk, keyboard
+  and usb bricks are. The linux brick forgets the buffers the old one had,
+  and the new one's ROOM gives the whole ring back, so a program playing
+  sound goes on.
+- Broken a fourth time, the sound brick stays out: /dev/dsp no longer
+  opens, a writer that waits for room gets EIO, and poll says POLLERR,
+  where before they waited for good.
+- Each brick has its number at build time (`sound_id`), so the linux
+  brick knows which FAULT is the sound brick's.
+- New checks: the sound brick breaks on Ctrl-^ in the test image and the
+  card plays a second more; broken four times, `tone` fails at once.
+  Both fail on 0.0.63.
+
 ## 0.0.63 (2026-12-06)
 
 - Five new tools in Simpler: `tac` (lines last first), `xxd` (a file's

@@ -7370,6 +7370,10 @@ lx_doff:
 ; lx_fault: a brick broke; the base said so on the console. If it was the disk brick, the
 ; disk is lost, or comes back when the base started the brick again.
 lx_fault:
+%ifdef sound_id
+        cmp dword [rdi + 8], sound_id
+        je lx_sdfault
+%endif
         mov ecx, [lx_ddrive]
         test ecx, ecx
         jz linux.ret
@@ -7693,6 +7697,19 @@ lx_room:
         mov byte [lx_sdwait], 0
         jmp lx_wake
 
+; lx_sdfault: the sound brick broke, and the buffers lent to it went with it. Started
+; again, its ROOM gives the whole ring back. Out for good, /dev/dsp is gone, and a
+; writer that waits for room gets EIO.
+lx_sdfault:
+        mov dword [lx_sdfree], 0
+        cmp dword [rdi + 24], 0
+        jne linux.ret
+        mov byte [lx_sdon], 0
+        cmp byte [lx_sdwait], 0
+        je linux.ret
+        mov byte [lx_sdwait], 0
+        jmp lx_wake
+
 ; sd_queue: lend buffer lx_sdw, with what it has, to the sound brick.
 sd_queue:
         mov ecx, [lx_sdn]
@@ -7727,11 +7744,14 @@ lx_dspwrite:
         jae .done
         cmp dword [lx_sdfree], 0
         jne .fill
+        mov rax, -5             ; EIO: the sound brick is out for good
+        cmp byte [lx_sdon], 0
+        je .gone
         test dword [rbx + F_FLAGS], 0x800
         jz .wait
-        test r14, r14
-        jnz .done
         mov rax, -11
+.gone:  test r14, r14
+        jnz .done
         jmp .out
 .wait:  mov byte [lx_sdwait], 1
         call lx_sleep
@@ -9291,9 +9311,12 @@ lx_ptab: dq .none, .tty, .both, .pr, .pw, .sock, .lsn, .ptm, .pts, .drm, .kbd, .
         je .full
         mov eax, 4
         ret
-.full:  mov byte [lx_sdwait], 1 ; ROOM wakes it
+.full:  mov eax, 8              ; POLLERR: the sound brick is out for good
+        cmp byte [lx_sdon], 0
+        je .dspr
+        mov byte [lx_sdwait], 1 ; ROOM wakes it
         xor eax, eax
-        ret
+.dspr:  ret
 .none:  xor eax, eax
         ret
 .tim:   mov rcx, [rax + F_POS]  ; POLLIN once it fired

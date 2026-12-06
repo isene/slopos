@@ -20,6 +20,7 @@ MM_MAX  equ 65536               ; room for UEFI's memory map
 
 %assign NBRICKS 0               ; count the bricks
 %macro BRICK 1-2 0
+  %assign %1_id NBRICKS         ; its number, for a brick that must know another's
   %assign NBRICKS NBRICKS + 1
 %endmacro
 %include "bricks.inc"

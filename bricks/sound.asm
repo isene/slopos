@@ -6,10 +6,22 @@
 ; fill those again. Silent, it does nothing.
 
 ; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+%ifdef TEST
+sound_hears equ bit(START) | bit(TICK) | bit(SOUND) | bit(KEY)
+%else
 sound_hears equ bit(START) | bit(TICK) | bit(SOUND)
+%endif
 sound_sends equ bit(ROOM)
 sound_lines equ 0
 sound:  mov eax, [rdi]
+%ifdef TEST
+        cmp eax, KEY            ; test/run.sh breaks this brick with Ctrl-^
+        jne .real
+        cmp dword [rdi + 4], 0x1E
+        jne .real
+        ud2
+.real:
+%endif
         cmp eax, TICK
         je sd_tick
         cmp eax, SOUND

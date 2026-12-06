@@ -387,6 +387,16 @@ printf 'show ../RE\t\r' >&3
 has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" \
     || bad "tab completion reads the folder, and .. goes up"
 printf q >&3
+printf '\036' >&3                # the test image's sound brick breaks on Ctrl-^
+seen_re "brick sound broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+    && type_line "tone 0" && has "tone: 1 s of silence went to /dev/dsp" \
+    && ok "a sound brick that breaks is started again, and the card plays on" \
+    || bad "a sound brick that breaks is started again, and the card plays on"
+printf '\036\036\036' >&3        # broken four times: it stays out
+seen_re "brick sound broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
+    && type_line "tone 0" && has "tone: failed at o" \
+    && ok "with the sound brick out for good, /dev/dsp says so at once" \
+    || bad "with the sound brick out for good, /dev/dsp says so at once"
 type_line "pwd > /tmp/gone"
 type_line "pwd > /README.md"
 type_line "dash -c 'sync && echo SY\"\"NCED'"     # no wait after it: the restart below needs sync

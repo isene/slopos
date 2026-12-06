@@ -3,6 +3,7 @@
 ; takes at once, so the write must wait for the card to play some.
 ; `tone -` writes the second to its output instead, as 16-bit mono at 22050 Hz, the
 ; way funkey's games hand their sound to aplay: `tone - | aplay -r 22050 -c 1`.
+; `tone 0` plays a second of silence, which leaves the test's count of the wave alone.
 ; Build: nasm -f elf64 tone.asm -o tone.o && ld tone.o -o tone
 RATE    equ 48000
 HALF    equ RATE / 440 / 2              ; samples in half a wave
@@ -13,11 +14,15 @@ default rel
 section .text
 global _start
 _start:
+        mov r14d, 8000                  ; how loud
         cmp qword [rsp], 2
         jne .card
         mov rax, [rsp + 16]             ; argv[1]
         cmp word [rax], "-"             ; with its 0
         je mono
+        cmp word [rax], "0"
+        jne .card
+        xor r14d, r14d                  ; tone 0: silence
 .card:  mov r15b, 'o'
         mov eax, 2                      ; open("/dev/dsp", O_WRONLY)
         lea rdi, [dsp]
@@ -39,7 +44,7 @@ _start:
         lea rdi, [wave]                 ; a square wave, left and right alike
         xor ecx, ecx
         xor edx, edx                    ; samples into this half
-        mov ax, 8000
+        mov eax, r14d
 .w:     mov [rdi], ax
         mov [rdi + 2], ax
         add rdi, 4
@@ -64,7 +69,11 @@ _start:
         syscall
         lea rsi, [ok]
         mov edx, ok_len
-        xor ebx, ebx
+        test r14d, r14d
+        jnz .said
+        lea rsi, [oks]
+        mov edx, oks_len
+.said:  xor ebx, ebx
         jmp say
 
 ; set: ioctl esi on /dev/dsp with arg; it fails unless the card answers what was asked.
@@ -133,6 +142,8 @@ section .data
 dsp:    db "/dev/dsp", 0
 ok:     db "tone: 1 s of 440 Hz went to /dev/dsp", 10
 ok_len  equ $ - ok
+oks:    db "tone: 1 s of silence went to /dev/dsp", 10
+oks_len equ $ - oks
 okm:    db "tone: 1 s of 441 Hz went out at 22050 Hz", 10
 okm_len equ $ - okm
 no:     db "tone: failed at ?", 10
