@@ -430,6 +430,18 @@ lx_kev: mov r8d, [lx_kev_tail]
 ; ---- Start ----
 
 lx_start:
+        push rbx                ; random bytes come from the CPU's own maker (RDRAND)
+        mov eax, 1              ; when CPUID says it has one
+        cpuid
+        pop rbx
+        bt ecx, 30
+        setc byte [lx_hwrand]
+        lea rsi, [lx_rdyes]
+        mov edx, lx_rdyes_n
+        jc .rd
+        lea rsi, [lx_rdno]
+        mov edx, lx_rdno_n
+.rd:    call print
         cmp qword [files_n], 0  ; the files from the boot disk go after the built-in
         je .nof                 ; ones, before the ones programs make
         mov rdx, PHYS
@@ -2167,8 +2179,10 @@ lx_setfs:
         wrmsr
         ret
 
-lx_random:                      ; getrandom(buf, n, flags): xorshift bytes from the clock
-        mov rcx, rsi
+lx_random:                      ; getrandom(buf, n, flags): bytes from RDRAND, or on a CPU
+        mov rcx, rsi            ; without it xorshift bytes from the clock, which a
+        cmp byte [lx_hwrand], 0 ; watcher could guess
+        jne lx_hwrandom
         rdtsc
         shl rdx, 32
         or rax, rdx
@@ -2190,6 +2204,36 @@ lx_random:                      ; getrandom(buf, n, flags): xorshift bytes from 
 .d:     mov [lx_seed], rax
         mov rax, rsi
         ret
+
+lx_hwrandom:                    ; rcx bytes from RDRAND to rdi, 8 at a time
+        cmp rcx, 8
+        jb .tail
+        call lx_rdrand
+        stosq
+        sub rcx, 8
+        jmp lx_hwrandom
+.tail:  test rcx, rcx
+        jz .done
+        call lx_rdrand
+.b:     stosb
+        shr rax, 8
+        dec rcx
+        jnz .b
+.done:  mov rax, rsi
+        ret
+
+lx_rdrand:                      ; rax = 8 bytes from RDRAND. It may say "none yet" for a
+        mov edx, 10             ; moment, so ask up to 10 times, as Intel says
+.a:     rdrand rax
+        jc .r
+        dec edx
+        jnz .a
+        rdtsc                   ; still none: the clock, mixed with the last state
+        shl rdx, 32
+        or rax, rdx
+        xor rax, [lx_seed]
+        mov [lx_seed], rax
+.r:     ret
 
 lx_rmdir:                       ; rmdir(path): an empty folder goes, as unlink
         call lx_find
@@ -2380,7 +2424,14 @@ lx_sync:
 lx_randread:                    ; read /dev/urandom: the same bytes as getrandom
         mov rdi, rsi
         mov rsi, rdx
-        jmp lx_random
+        cmp qword [rax + F_A], 1
+        jne lx_random
+        mov rcx, rsi            ; /dev/zero: zeros
+        xor eax, eax
+        cld
+        rep stosb
+        mov rax, rsi
+        ret
 
 lx_fork:                        ; fork: a copy of the program, which gets 0
         call lx_newproc
@@ -4007,11 +4058,13 @@ lx_open:                        ; open(path, flags)
         je lx_enodev            ; no sound card
 .mk2:   cmp al, FT_PROC
         je .proc
+        cmp eax, 256            ; /dev/zero: FT_RAND + 256
+        jae .proc
         call lx_fnew
         jmp lx_install
 .proc:  mov ecx, eax            ; FT_PROC + 256 * which /proc file
         shr ecx, 8
-        mov eax, FT_PROC
+        movzx eax, al
         call lx_fnew
         test rax, rax
         jz lx_enfile
@@ -10106,6 +10159,10 @@ lx_nostart:     db "linux: cannot start a program", 10
 lx_nostart_len  equ $ - lx_nostart
 lx_pre:         db "linux: ", 0
 lx_broke:       db " broke: CPU fault ", 0
+lx_rdyes:       db "linux: random bytes come from the CPU (RDRAND)", 10
+lx_rdyes_n      equ $ - lx_rdyes
+lx_rdno:        db "linux: no RDRAND; random bytes come from the clock, which is weak", 10
+lx_rdno_n       equ $ - lx_rdno
 lx_greedy:      db " had half the memory, the most one program may have, and was ended", 0
 lx_nomem:       db " found no free memory and was ended", 0
 lx_ended:       db " has ended]", 10, 0
@@ -10318,6 +10375,7 @@ lx_uname_f:
         LXDEV FT_NULL, "/dev/null"
         LXDEV FT_RAND, "/dev/urandom"
         LXDEV FT_RAND, "/dev/random"
+        LXDEV FT_RAND + 256, "/dev/zero"
         LXDEV FT_DSP, "/dev/dsp"
         LXDEV FT_TTY, "/dev/tty"
         LXDEV FT_PTM, "/dev/ptmx"
@@ -10493,6 +10551,7 @@ lx_termios:     resb 36
 lx_pbuf:        resb 256        ; a whole path, made by lx_find
 lx_slash:       resb 1          ; lx_find's path ended in /
 lx_notdir:      resb 1          ; and named a file, which it then did not find
+lx_hwrand:      resb 1          ; 1: the CPU has RDRAND
 lx_nbuf:        resb 112        ; a socket name
 lx_line:        resb 128        ; a message being put together
         alignb 4096

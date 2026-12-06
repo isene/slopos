@@ -344,6 +344,10 @@ type_line "dash -c 'echo hello > /tmp/d1; dd if=/tmp/d1 of=/tmp/d2 bs=2 skip=1 c
 seen "2+0 records in" && seen "4 bytes copied" && seen "DDllo" && seen "DSbc" \
     && ok "dd copies blocks from a file and from a pipe, skipping some first" \
     || bad "dd copies blocks from a file and from a pipe, skipping some first"
+type_line "dash -c 'dd if=/dev/zero of=/tmp/z bs=4 count=1 status=none; xxd /tmp/z | cut -c1-19 | sed s/^/ZE/'"
+seen "linux: random bytes come from the CPU (RDRAND)" && seen "ZE00000000: 0000 0000" \
+    && ok "random bytes come from the CPU's RDRAND, and /dev/zero gives zeros" \
+    || bad "random bytes come from the CPU's RDRAND, and /dev/zero gives zeros"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \

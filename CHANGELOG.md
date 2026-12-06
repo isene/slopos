@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.80 (2026-12-06)
+
+- Fixed: getrandom, /dev/urandom and the 16 bytes each new program gets
+  (AT_RANDOM, which glibc and musl use to guard the stack) came from the
+  clock counter mixed by xorshift. Someone who knew roughly when a key
+  was made could guess it, so a TLS key in gaze was weak. They now come
+  from the CPU's RDRAND; on a CPU without it the old way stays, and
+  the boot log says which.
+- New: /dev/zero.
+- New check: the boot log names RDRAND, and /dev/zero gives zeros.
+
 ## 0.0.79 (2026-12-06)
 
 - New tool in asm: `dd`, with if=, of=, bs= (at most 1M), count=,

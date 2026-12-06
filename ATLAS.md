@@ -66,12 +66,12 @@ table). The base hands it only the types it hears.
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 10,509 | Linux programs (below) |
+| linux | 10,568 | Linux programs (below) |
 | net | 310 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 15,812 lines of assembly. The linux brick is
+The base and the bricks come to 15,871 lines of assembly. The linux brick is
 67% of them.
 
 ### A key press, step by step
@@ -121,24 +121,24 @@ when it ends. `reboot` and `poweroff` wait the same way, then call the base's
 | Part | What it does | Starts at line |
 |------|--------------|---------------:|
 | Start | finds memory, sets up the system call entry, starts the first program | 430 |
-| Running programs | `RESUME`, switching between programs, the 10 ms turn | 754 |
-| System calls | the table: 136 Linux calls, by Linux's own numbers; signals and their handlers | 991 |
-| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1426 |
-| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1906 |
-| Time | the clocks, `nanosleep` | 3413 |
-| Open files | the table of open files each program has | 3504 |
-| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 3827 |
-| Reading and writing | `read` and `write` for each kind of file | 4787 |
-| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 5165 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 6062 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 6449 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 6793 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 7270 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 7736 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 7873 |
-| Waiting on many files | `poll` and `epoll` | 9157 |
-| Device settings | `ioctl` for terminals, the screen and input | 9489 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 9736 |
+| Running programs | `RESUME`, switching between programs, the 10 ms turn | 766 |
+| System calls | the table: 136 Linux calls, by Linux's own numbers; signals and their handlers | 1003 |
+| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1438 |
+| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1918 |
+| Time | the clocks, `nanosleep` | 3464 |
+| Open files | the table of open files each program has | 3555 |
+| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 3878 |
+| Reading and writing | `read` and `write` for each kind of file | 4840 |
+| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 5218 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 6115 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 6502 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 6846 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 7323 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 7789 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 7926 |
+| Waiting on many files | `poll` and `epoll` | 9210 |
+| Device settings | `ioctl` for terminals, the screen and input | 9542 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 9789 |
 
 ## Memory
 
@@ -226,7 +226,7 @@ The paths follow Linux and Debian, so programs find what they expect.
 /bin          bare (/bin/sh too, unless \files brings dash), show, scribe, pointer, the configurators,
               the tools in Simpler (ls, cat, cp, mv, rm, sort, find, diff, ps ...), mkdir, kill, xargs, reboot ...;
               on the desktop also frame, tile, tile-strip, glass, tock, astro, launch, bits-*
-/dev          null, urandom, random, tty, ptmx, pts/N, dsp, dri/card0, input/event0
+/dev          null, zero, urandom, random, tty, ptmx, pts/N, dsp, dri/card0, input/event0
 /proc         self/maps, meminfo, stat, loadavg, uptime, ps; a folder N for each program,
               with comm, stat, status and cmdline
 /sys          class/drm/card0-eDP-1/status and modes: the screen's size, for astro

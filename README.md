@@ -317,7 +317,7 @@ RUSTFLAGS="-C relocation-model=static -C target-feature=+crt-static" \
 
 Rust needs a few calls the CHasm programs never make: `arch_prctl` (where
 each program keeps its thread-local data), `epoll` (to wait for keys),
-`getrandom`, `/dev/tty` meaning the program's own terminal, and threads
+`getrandom` (bytes from the CPU's RDRAND), `/dev/tty` meaning the program's own terminal, and threads
 (`clone` and `futex`). A program whose crates build C code, such as
 astro, also needs `CC_x86_64_unknown_linux_musl=clang`.
 
