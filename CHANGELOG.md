@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.90 (2026-12-06)
+
+- The code of the base and of every brick is read-only after boot, and
+  so is the data that never changes. Only the linux brick's data part
+  (the list of built-in files, which it changes) stays writable, on
+  pages of its own.
+- The segment table has its accessed bits set, so the CPU never writes
+  it once it is read-only.
+- New check: a brick that writes into the base's code breaks there and
+  is started again.
+
 ## 0.0.89 (2026-12-06)
 
 - The Simpler tools take the options scripts use most:

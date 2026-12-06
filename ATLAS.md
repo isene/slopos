@@ -47,6 +47,8 @@ is the same map to click through, with the plan to split the linux brick.
 6. Walls the bricks off from each other (`wall`): each brick's memory starts on a page of
    its own, and only the brick running may write its pages; the others are read-only.
    A write into another brick's memory is a page fault in the brick that made it.
+7. Makes the code read-only after boot, with the data that never changes; only the
+   linux brick's data part (its list of built-in files) stays writable.
 
 It also offers bricks a few helpers: `send`, `print`, `irq_on` and `power`. `print` also keeps
 the last 4 KiB of what the base and the bricks said, which `dmesg` reads from `/proc/log`.
@@ -62,19 +64,19 @@ table). The base hands it only the types it hears.
 |-------|------:|--------------|
 | serial | 82 | the first serial port: `TEXT` out, `KEY` in |
 | screen | 777 | the screen UEFI handed over: draws `TEXT` in the 8x13 font, and the pictures and pointer frame lends with `PICTURE` and `POINTER` |
-| keyboard | 206 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
+| keyboard | 209 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
 | usb | 1,732 | the xHCI USB chip: keyboards, mice, hubs, one stick |
 | timer | 119 | the PIT chip, or the HPET when the PIT stands still: a `TICK` 100 times a second |
 | quiet | 365 | cards no brick drives: asleep from the start; started again if it breaks |
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 10,882 | Linux programs (below) |
+| linux | 10,886 | Linux programs (below) |
 | net | 310 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 16,290 lines of assembly. The linux brick is
+The base and the bricks come to 16,322 lines of assembly. The linux brick is
 67% of them.
 
 ### A key press, step by step

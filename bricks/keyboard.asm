@@ -73,7 +73,10 @@ keyboard:
         cmp al, 0x57            ; with F11 it writes into the screen brick's memory,
         jne .f12                ; which the base's wall turns into a page fault
         inc byte [screen_mem]
-.f12:   cmp al, 0x58            ; test/run.sh breaks this brick with F12
+.f12:   cmp al, 0x44            ; with F10 it writes into the base's code, which is
+        jne .f12b               ; read-only
+        inc byte [image]
+.f12b:  cmp al, 0x58            ; test/run.sh breaks this brick with F12
         jne .key
         ud2
 .key:

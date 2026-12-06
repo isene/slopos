@@ -158,6 +158,15 @@ seen_re "brick keyboard broke: CPU fault 14 at 0xffffffff8[0-9a-f]+, started aga
     && keys e c h o spc k b 1 ret && seen "kb1" \
     && ok "a brick that writes into another brick's memory breaks there, and is started again" \
     || bad "a brick that writes into another brick's memory breaks there, and is started again"
+keys f10                        # and writes into the base's code on F10
+for _ in $(seq 200); do
+    [ "$(lines | grep -c 'brick keyboard broke: CPU fault 14 ')" -ge 2 ] && break
+    sleep 0.1
+done
+[ "$(lines | grep -c 'brick keyboard broke: CPU fault 14 ')" -ge 2 ] \
+    && keys e c h o spc k b 3 ret && seen "kb3" \
+    && ok "a brick that writes into the code breaks there, and is started again" \
+    || bad "a brick that writes into the code breaks there, and is started again"
 keys f12                        # the test image's keyboard brick breaks on F12
 seen_re "brick keyboard broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
     && keys e c h o spc k b 2 ret && seen "kb2" \

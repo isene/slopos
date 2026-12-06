@@ -236,6 +236,29 @@ start:                          ; rcx = our handle, rdx = UEFI's system table
         mov word [tss + 102], 104
         mov eax, 0x18
         ltr ax
+        lea rdi, [pt_high]      ; the code and the data that never change are read-only
+        xor ecx, ecx            ; from here on, so a stray write breaks where it is made
+        mov edx, code_end - image
+        shr edx, 12
+%ifdef LINUX
+        mov r8d, lx_data - image        ; but for the linux brick's data part, which
+        shr r8d, 12                     ; keeps the built-in files' list
+        mov r9d, lx_data_end - image
+        shr r9d, 12
+%else
+        xor r8d, r8d
+        xor r9d, r9d
+%endif
+.rx:    cmp ecx, r8d
+        jb .rxo
+        cmp ecx, r9d
+        jb .rxn
+.rxo:   and byte [rdi + rcx * 8], ~2
+.rxn:   inc ecx
+        cmp ecx, edx
+        jb .rx
+        mov rax, cr3
+        mov cr3, rax
         cmp qword [fb_base], 0  ; reach the screen through PHYS, since programs
         je .nofb                ; get the low addresses as their own
         mov rax, PHYS
@@ -1039,11 +1062,13 @@ gop_guid:
         db 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a
         align 16, db 0          ; a descriptor across a cache line makes the CPU's write of
 gdt:    dq 0                    ; its accessed bit a split lock, which KVM traps (0.0.48)
-        dq 0x00AF9A000000FFFF   ; 0x08: 64-bit code
-        dq 0x00CF92000000FFFF   ; 0x10: data
+        dq 0x00AF9B000000FFFF   ; 0x08: 64-bit code
+        dq 0x00CF93000000FFFF   ; 0x10: data
         dq 0, 0                 ; 0x18: the task segment, filled in at boot
-        dq 0x00CFF2000000FFFF   ; 0x28: programs' data, ring 3
-        dq 0x00AFFA000000FFFF   ; 0x30: programs' code, ring 3
+        dq 0x00CFF3000000FFFF   ; 0x28: programs' data, ring 3
+        dq 0x00AFFB000000FFFF   ; 0x30: programs' code, ring 3
+                                ; each accessed bit is set already, so the CPU never
+                                ; writes this table, which is read-only after boot
 gdtr:   dw 55
         dq gdt
 idtr:   dw 48 * 16 - 1

@@ -10447,6 +10447,8 @@ lx_mode:
         ret
 
 ; ---- Data ----
+        align 4096, db 0        ; the one part of the image the base leaves writable
+lx_data:
 
 lx_noroom:      db "linux: no memory for programs", 10
 lx_noroom_len   equ $ - lx_noroom
@@ -10754,6 +10756,8 @@ lx_uname_f:
         LXF TXT, "/README.md", "README.md"
 lx_fend: dq lx_ram - lx_fend    ; then the files from the boot disk, then the files made
         dq 0, 0, 0              ; with no name of its own
+        align 4096, db 0
+lx_data_end:
 
 section .bss
         alignb 64
