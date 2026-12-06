@@ -1,0 +1,2628 @@
+// awk: runs an awk program over the lines of the files named, or of what comes in. Each line
+// is split into fields $1, $2, ... by FS (spaces if not set). The program is rules: a pattern,
+// an action in { }, or both; BEGIN and END run before and after the lines. It has variables,
+// arrays, if, while, do, for, for (k in a), next, exit, functions, print and printf (also
+// > file and >> file), and the usual built-ins: length, substr, index, split, sub, gsub, match,
+// sprintf, toupper, tolower, int, sqrt, exp, log, sin, cos, rand, srand. -F sets FS, -v a=b
+// sets a, -f file reads the program from a file. Not here: getline from a file or a program,
+// print | program, system.
+reads args
+writes "/"
+uses "opts"
+
+example "a b c\nd e f\n", "b\ne\n", "{ print $2 }"
+example "1\n2\n3\n", "6\n", "{ s += $1 } END { print s }"
+example "x:y\n", "y x\n", "-F", ":", "{ print $2, $1 }"
+example "a\nb\na\n", "a 2\nb 1\n", "{ n[$1]++ } END { for (k in n) print k, n[k] }"
+example "", "3.14 007 ff\n", "BEGIN { printf \"%.2f %03d %x\\n\", 3.14159, 7, 255 }"
+example "hello world\n", "hellO wOrld 2\n", "{ n = gsub(/o/, \"O\"); print $0, n }"
+example "", "0.333333 1e+06 100\n", "BEGIN { print 1/3, 1e6 + 0.1, 10^2 }"
+
+// A value: none yet, a number, a text, or a text that came in (a field) and is a number when
+// it reads as one.
+V = type { U N(Float) S(Str) SN(Str) }
+
+Expr = type {
+  Num(Float)
+  Lit(Str)
+  Re(Str)
+  Var(Str)
+  Field(Expr)
+  Elem(Str, Expr)
+  Grp(List[Expr])
+  Assign(Expr, Str, Expr)
+  Cond(Expr, Expr, Expr)
+  Bin(Str, Expr, Expr)
+  And(Expr, Expr)
+  Or(Expr, Expr)
+  Not(Expr)
+  Neg(Expr)
+  Plus(Expr)
+  Incr(Expr, Float, Bool)
+  Has(Expr, Str)
+  Tilde(Bool, Expr, Expr)
+  Call(Str, List[Expr])
+  Getline(Bool, Expr)
+}
+
+Stmt = type {
+  Print(List[Expr], Str, Expr)
+  Printf(List[Expr], Str, Expr)
+  Do(Expr)
+  If(Expr, Stmt, Stmt)
+  While(Expr, Stmt)
+  DoWhile(Stmt, Expr)
+  For(Stmt, Expr, Stmt, Stmt)
+  ForIn(Str, Str, Stmt)
+  Block(List[Stmt])
+  Next
+  Exit(Expr)
+  Return(Expr)
+  Break
+  Continue
+  Delete(Str, List[Expr])
+  Nop
+}
+
+// A rule: kind 0 runs on every line, 1 where a is true, 2 from a line where a is true to one
+// where b is (on: inside that range). show: no action was given, so it prints the line.
+Rule = type {
+  kind : Int
+  a : Expr
+  b : Expr
+  body : Stmt
+  show : Bool
+  on : Bool
+}
+
+Fn = type { params : List[Str], body : Stmt }
+
+Prog = type {
+  begins : List[Stmt]
+  ends : List[Stmt]
+  rules : List[Rule]
+  funcs : Map[Fn]
+}
+
+Tok = type { k : Str, s : Str, n : Float, line : Int }
+
+// The parser: the tokens and where it is. noGt: inside print, where > sends to a file.
+// noIn: inside for ( ), where in belongs to the loop.
+P = type { toks : List[Tok], i : Int, noGt : Bool, noIn : Bool }
+
+// One call of a function of the program: its parameters, their values and arrays.
+Frame = type { names : List[Str], vars : Map[V], arrs : Map[Map[V]] }
+
+// Everything the program changes while it runs. flow: 0 on, 1 next, 2 exit, 3 break,
+// 4 continue, 5 return.
+St = type {
+  vars : Map[V]
+  arrs : Map[Map[V]]
+  frames : List[Frame]
+  rec : Str
+  fields : List[Str]
+  split : Bool
+  funcs : Map[Fn]
+  buf : List[Str]
+  files : Map[Str]
+  modes : Map[Str]
+  order : List[Str]
+  flow : Int
+  ret : V
+  code : Int
+  recs : List[Str]
+  ri : Int
+  seed : Int
+}
+
+// ---------------------------------------------------------------- tokens
+
+keywords() : List[Str] {
+  ["BEGIN", "END", "function", "func", "if", "else", "while", "for", "do", "break", "continue", "next", "exit", "return", "delete", "getline", "print", "printf", "in"]
+}
+
+builtins() : List[Str] {
+  ["length", "substr", "index", "split", "sub", "gsub", "match", "sprintf", "sin", "cos", "atan2", "exp", "log", "sqrt", "int", "rand", "srand", "tolower", "toupper", "system", "close", "fflush"]
+}
+
+has_item(xs : List[Str], x : Str) : Bool {
+  for y in xs {
+    if y == x {
+      return true
+    }
+  }
+  false
+}
+
+is_alpha(c : Str) : Bool {
+  (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_"
+}
+
+is_digit(c : Str) : Bool {
+  c >= "0" && c <= "9"
+}
+
+// Whether a / here starts a pattern rather than a division: it does unless the token
+// before ends a value.
+re_allowed(toks : List[Tok]) : Bool {
+  if toks.length == 0 {
+    return true
+  }
+  k = toks.at(toks.length - 1).k
+  !(k == "num" || k == "str" || k == "name" || k == "builtin" || k == ")" || k == "]" || k == "$" || k == "++" || k == "--")
+}
+
+// The escapes of an awk text: \n \t \r \\ \" \/ \a \b \f \v and \ooo.
+unescape(s : Str) : Str {
+  out = ""
+  i = 0
+  while i < s.length {
+    c = s.at(i)
+    if c != "\\" || i + 1 >= s.length {
+      out = out + c
+      i = i + 1
+      continue
+    }
+    n = s.at(i + 1)
+    i = i + 2
+    if n == "n" {
+      out = out + "\n"
+    } else if n == "t" {
+      out = out + "\t"
+    } else if n == "r" {
+      out = out + "\r"
+    } else if n == "a" {
+      out = out + 7.char
+    } else if n == "b" {
+      out = out + 8.char
+    } else if n == "f" {
+      out = out + 12.char
+    } else if n == "v" {
+      out = out + 11.char
+    } else if n >= "0" && n <= "7" {
+      v = n.toInt
+      k = 0
+      while k < 2 && i < s.length && s.at(i) >= "0" && s.at(i) <= "7" {
+        v = v * 8 + s.at(i).toInt
+        i = i + 1
+        k = k + 1
+      }
+      out = out + v.char
+    } else if n == "\\" || n == "\"" || n == "/" {
+      out = out + n
+    } else {
+      out = out + "\\" + n
+    }
+  }
+  out
+}
+
+example unescape("a\\tb\\n") == "a\tb\n"
+example unescape("\\101") == "A"
+
+lex(src : Str) : List[Tok] {
+  toks : List[Tok] = []
+  ops = ["**=", "+=", "-=", "*=", "/=", "%=", "^=", "==", "<=", ">=", "!=", "++", "--", "&&", "||", ">>", "!~", "**"]
+  line = 1
+  i = 0
+  while i < src.length {
+    c = src.at(i)
+    if c == " " || c == "\t" || c == "\r" {
+      i = i + 1
+    } else if c == "\\" && i + 1 < src.length && src.at(i + 1) == "\n" {
+      i = i + 2
+      line = line + 1
+    } else if c == "#" {
+      while i < src.length && src.at(i) != "\n" {
+        i = i + 1
+      }
+    } else if c == "\n" {
+      if toks.length > 0 && toks.at(toks.length - 1).k != "nl" {
+        toks.push(Tok(k = "nl", s = "new line", n = 0.0, line = line))
+      }
+      line = line + 1
+      i = i + 1
+    } else if c == "\"" {
+      j = i + 1
+      raw = ""
+      while j < src.length && src.at(j) != "\"" {
+        if src.at(j) == "\\" && j + 1 < src.length {
+          raw = raw + src.at(j) + src.at(j + 1)
+          j = j + 2
+        } else {
+          if src.at(j) == "\n" {
+            fail("awk: a text runs past the end of line " + line.toStr)
+          }
+          raw = raw + src.at(j)
+          j = j + 1
+        }
+      }
+      if j >= src.length {
+        fail("awk: a text has no closing \" on line " + line.toStr)
+      }
+      toks.push(Tok(k = "str", s = unescape(raw), n = 0.0, line = line))
+      i = j + 1
+    } else if c == "/" && re_allowed(toks) {
+      j = i + 1
+      raw = ""
+      inb = false
+      while j < src.length && (inb || src.at(j) != "/") {
+        d = src.at(j)
+        if d == "\n" {
+          fail("awk: a pattern has no closing / on line " + line.toStr)
+        }
+        if d == "\\" && j + 1 < src.length {
+          if src.at(j + 1) == "/" {
+            raw = raw + "/"
+          } else {
+            raw = raw + d + src.at(j + 1)
+          }
+          j = j + 2
+          continue
+        }
+        if d == "[" && !inb {
+          inb = true
+          raw = raw + d
+          j = j + 1
+          if j < src.length && src.at(j) == "^" {
+            raw = raw + "^"
+            j = j + 1
+          }
+          if j < src.length && src.at(j) == "]" {
+            raw = raw + "\\]"
+            j = j + 1
+          }
+          continue
+        }
+        if d == "[" && inb && j + 1 < src.length && src.at(j + 1) == ":" {
+          e = src.slice(j).find(":]")
+          if e > 0 {
+            raw = raw + src.slice(j, j + e + 2)
+            j = j + e + 2
+            continue
+          }
+        }
+        if d == "]" && inb {
+          inb = false
+        }
+        raw = raw + d
+        j = j + 1
+      }
+      if j >= src.length {
+        fail("awk: a pattern has no closing / on line " + line.toStr)
+      }
+      toks.push(Tok(k = "re", s = raw, n = 0.0, line = line))
+      i = j + 1
+    } else if is_digit(c) || (c == "." && i + 1 < src.length && is_digit(src.at(i + 1))) {
+      j = i
+      while j < src.length && (is_digit(src.at(j)) || src.at(j) == ".") {
+        j = j + 1
+      }
+      if j < src.length && (src.at(j) == "e" || src.at(j) == "E") {
+        k = j + 1
+        if k < src.length && (src.at(k) == "+" || src.at(k) == "-") {
+          k = k + 1
+        }
+        if k < src.length && is_digit(src.at(k)) {
+          j = k
+          while j < src.length && is_digit(src.at(j)) {
+            j = j + 1
+          }
+        }
+      }
+      t = src.slice(i, j)
+      toks.push(Tok(k = "num", s = t, n = to_num(t), line = line))
+      i = j
+    } else if is_alpha(c) {
+      j = i
+      while j < src.length && (is_alpha(src.at(j)) || is_digit(src.at(j))) {
+        j = j + 1
+      }
+      w = src.slice(i, j)
+      k = "name"
+      if has_item(keywords(), w) {
+        k = w
+      } else if has_item(builtins(), w) {
+        k = "builtin"
+      } else if j < src.length && src.at(j) == "(" {
+        k = "func"
+      }
+      toks.push(Tok(k = k, s = w, n = 0.0, line = line))
+      i = j
+    } else {
+      op = c
+      for o in ops {
+        if src.slice(i).startsWith(o) && op.length == 1 {
+          op = o
+        }
+      }
+      if op == "**" {
+        toks.push(Tok(k = "^", s = "^", n = 0.0, line = line))
+      } else if op == "**=" {
+        toks.push(Tok(k = "^=", s = "^=", n = 0.0, line = line))
+      } else if "{}()[];,+-*/%^!><|?:~$=".contains(op) || op.length > 1 {
+        toks.push(Tok(k = op, s = op, n = 0.0, line = line))
+      } else {
+        fail("awk: no such sign " + op + " on line " + line.toStr)
+      }
+      i = i + op.length
+    }
+  }
+  toks.push(Tok(k = "eof", s = "the end", n = 0.0, line = line))
+  toks
+}
+
+// ---------------------------------------------------------------- parsing
+
+tk(p : P) : Str {
+  p.toks.at(p.i).k
+}
+
+tok(p : P) : Tok {
+  p.toks.at(p.i)
+}
+
+adv(p : P) : Tok {
+  t = p.toks.at(p.i)
+  if p.i < p.toks.length - 1 {
+    p.i = p.i + 1
+  }
+  t
+}
+
+want(p : P, k : Str) : Tok {
+  if tk(p) != k {
+    t = tok(p)
+    fail("awk: " + k + " is missing before " + t.s + " on line " + t.line.toStr)
+  }
+  adv(p)
+}
+
+nls(p : P) {
+  while tk(p) == "nl" {
+    adv(p)
+  }
+}
+
+// Past ; and new lines between statements; a } or the end needs none.
+term(p : P) {
+  k = tk(p)
+  if k == ";" || k == "nl" {
+    while tk(p) == ";" || tk(p) == "nl" {
+      adv(p)
+    }
+  } else if k != "}" && k != "eof" {
+    t = tok(p)
+    fail("awk: unexpected " + t.s + " on line " + t.line.toStr)
+  }
+}
+
+is_lvalue(e : Expr) : Bool {
+  e.match {
+    Var(n) -> true
+    Field(x) -> true
+    Elem(n, k) -> true
+    Num(x) -> false
+    Lit(s) -> false
+    Re(s) -> false
+    Grp(xs) -> false
+    Assign(a, o, b) -> false
+    Cond(a, b, c) -> false
+    Bin(o, a, b) -> false
+    And(a, b) -> false
+    Or(a, b) -> false
+    Not(a) -> false
+    Neg(a) -> false
+    Plus(a) -> false
+    Incr(a, d, pre) -> false
+    Has(a, n) -> false
+    Tilde(n, a, b) -> false
+    Call(n, xs) -> false
+    Getline(h, t) -> false
+  }
+}
+
+expr(p : P) : Expr {
+  left = ternary(p)
+  k = tk(p)
+  if is_lvalue(left) && (k == "=" || k == "+=" || k == "-=" || k == "*=" || k == "/=" || k == "%=" || k == "^=") {
+    adv(p)
+    nls(p)
+    return Assign(left, k, expr(p))
+  }
+  left
+}
+
+ternary(p : P) : Expr {
+  c = orx(p)
+  if tk(p) == "?" {
+    adv(p)
+    nls(p)
+    a = ternary(p)
+    nls(p)
+    want(p, ":")
+    nls(p)
+    b = ternary(p)
+    return Cond(c, a, b)
+  }
+  c
+}
+
+orx(p : P) : Expr {
+  l = andx(p)
+  while tk(p) == "||" {
+    adv(p)
+    nls(p)
+    l = Or(l, andx(p))
+  }
+  l
+}
+
+andx(p : P) : Expr {
+  l = inx(p)
+  while tk(p) == "&&" {
+    adv(p)
+    nls(p)
+    l = And(l, inx(p))
+  }
+  l
+}
+
+inx(p : P) : Expr {
+  l = matchx(p)
+  while tk(p) == "in" && !p.noIn {
+    adv(p)
+    l = Has(l, want(p, "name").s)
+  }
+  l
+}
+
+matchx(p : P) : Expr {
+  l = rel(p)
+  while tk(p) == "~" || tk(p) == "!~" {
+    neg = tk(p) == "!~"
+    adv(p)
+    l = Tilde(neg, l, rel(p))
+  }
+  l
+}
+
+rel(p : P) : Expr {
+  l = concat(p)
+  k = tk(p)
+  while k == "<" || k == "<=" || k == "==" || k == "!=" || k == ">=" || (k == ">" && !p.noGt) {
+    adv(p)
+    l = Bin(k, l, concat(p))
+    k = tk(p)
+  }
+  l
+}
+
+concat(p : P) : Expr {
+  l = additive(p)
+  k = tk(p)
+  while k == "num" || k == "str" || k == "name" || k == "func" || k == "builtin" || k == "$" || k == "(" || k == "++" || k == "--" {
+    l = Bin(" ", l, additive(p))
+    k = tk(p)
+  }
+  l
+}
+
+additive(p : P) : Expr {
+  l = mult(p)
+  while tk(p) == "+" || tk(p) == "-" {
+    o = adv(p).k
+    l = Bin(o, l, mult(p))
+  }
+  l
+}
+
+mult(p : P) : Expr {
+  l = unary(p)
+  while tk(p) == "*" || tk(p) == "/" || tk(p) == "%" {
+    o = adv(p).k
+    l = Bin(o, l, unary(p))
+  }
+  l
+}
+
+unary(p : P) : Expr {
+  k = tk(p)
+  if k == "!" {
+    adv(p)
+    return Not(unary(p))
+  }
+  if k == "-" {
+    adv(p)
+    return Neg(unary(p))
+  }
+  if k == "+" {
+    adv(p)
+    return Plus(unary(p))
+  }
+  power(p)
+}
+
+power(p : P) : Expr {
+  b = postfix(p)
+  if tk(p) == "^" {
+    adv(p)
+    return Bin("^", b, unary(p))
+  }
+  b
+}
+
+postfix(p : P) : Expr {
+  e = primary(p)
+  if is_lvalue(e) && (tk(p) == "++" || tk(p) == "--") {
+    d = 1.0
+    if adv(p).k == "--" {
+      d = -1.0
+    }
+    return Incr(e, d, false)
+  }
+  e
+}
+
+// A name, a name with [ ], or $ and what follows: what ++, getline and $ act on.
+lvalue(p : P) : Expr {
+  if tk(p) == "$" {
+    adv(p)
+    return Field(field_of(p))
+  }
+  n = want(p, "name").s
+  if tk(p) == "[" {
+    return Elem(n, subscript(p))
+  }
+  Var(n)
+}
+
+// What follows a $: a number, a name, ( ), or ++/-- and a name.
+field_of(p : P) : Expr {
+  k = tk(p)
+  if k == "++" || k == "--" {
+    adv(p)
+    d = 1.0
+    if k == "--" {
+      d = -1.0
+    }
+    return Incr(lvalue(p), d, true)
+  }
+  if k == "-" {
+    adv(p)
+    return Neg(primary(p))
+  }
+  primary(p)
+}
+
+subscript(p : P) : Expr {
+  want(p, "[")
+  keep = p.noGt
+  p.noGt = false
+  ks : List[Expr] = [expr(p)]
+  while tk(p) == "," {
+    adv(p)
+    nls(p)
+    ks.push(expr(p))
+  }
+  want(p, "]")
+  p.noGt = keep
+  if ks.length == 1 {
+    return ks.at(0)
+  }
+  Grp(ks)
+}
+
+args_of(p : P) : List[Expr] {
+  want(p, "(")
+  keepGt = p.noGt
+  keepIn = p.noIn
+  p.noGt = false
+  p.noIn = false
+  xs : List[Expr] = []
+  nls(p)
+  if tk(p) != ")" {
+    xs.push(expr(p))
+    nls(p)
+    while tk(p) == "," {
+      adv(p)
+      nls(p)
+      xs.push(expr(p))
+      nls(p)
+    }
+  }
+  want(p, ")")
+  p.noGt = keepGt
+  p.noIn = keepIn
+  xs
+}
+
+primary(p : P) : Expr {
+  t = tok(p)
+  k = t.k
+  if k == "num" {
+    adv(p)
+    return Num(t.n)
+  }
+  if k == "str" {
+    adv(p)
+    return Lit(t.s)
+  }
+  if k == "re" {
+    adv(p)
+    return Re(posix_re(t.s))
+  }
+  if k == "$" {
+    adv(p)
+    return Field(field_of(p))
+  }
+  if k == "-" {
+    adv(p)
+    return Neg(unary(p))
+  }
+  if k == "+" {
+    adv(p)
+    return Plus(unary(p))
+  }
+  if k == "!" {
+    adv(p)
+    return Not(unary(p))
+  }
+  if k == "++" || k == "--" {
+    adv(p)
+    d = 1.0
+    if k == "--" {
+      d = -1.0
+    }
+    return Incr(lvalue(p), d, true)
+  }
+  if k == "(" {
+    adv(p)
+    keepGt = p.noGt
+    keepIn = p.noIn
+    p.noGt = false
+    p.noIn = false
+    nls(p)
+    e = expr(p)
+    nls(p)
+    if tk(p) == "," {
+      xs : List[Expr] = [e]
+      while tk(p) == "," {
+        adv(p)
+        nls(p)
+        xs.push(expr(p))
+        nls(p)
+      }
+      want(p, ")")
+      p.noGt = keepGt
+      p.noIn = keepIn
+      return Grp(xs)
+    }
+    want(p, ")")
+    p.noGt = keepGt
+    p.noIn = keepIn
+    return e
+  }
+  if k == "name" {
+    adv(p)
+    if tk(p) == "[" {
+      return Elem(t.s, subscript(p))
+    }
+    return Var(t.s)
+  }
+  if k == "func" {
+    adv(p)
+    return Call(t.s, args_of(p))
+  }
+  if k == "builtin" {
+    adv(p)
+    if tk(p) == "(" {
+      return Call(t.s, args_of(p))
+    }
+    if t.s != "length" {
+      fail("awk: " + t.s + " needs ( ) on line " + t.line.toStr)
+    }
+    xs : List[Expr] = []
+    return Call(t.s, xs)
+  }
+  if k == "getline" {
+    adv(p)
+    if tk(p) == "<" {
+      fail("awk: getline < file is not in this awk")
+    }
+    if tk(p) == "$" || tk(p) == "name" {
+      return Getline(true, lvalue(p))
+    }
+    return Getline(false, Num(0.0))
+  }
+  fail("awk: unexpected " + t.s + " on line " + t.line.toStr)
+  Num(0.0)
+}
+
+// The arguments of print and printf, and where they go: "" the screen, ">" or ">>" a file.
+print_args(p : P) : List[Expr] {
+  xs : List[Expr] = []
+  k = tk(p)
+  if k == ";" || k == "nl" || k == "}" || k == ">" || k == ">>" || k == "|" || k == "eof" {
+    return xs
+  }
+  keep = p.noGt
+  p.noGt = true
+  xs.push(expr(p))
+  while tk(p) == "," {
+    adv(p)
+    nls(p)
+    xs.push(expr(p))
+  }
+  p.noGt = keep
+  if xs.length == 1 {
+    one = xs.at(0)
+    inner = group_items(one)
+    if inner.length > 0 {
+      return inner
+    }
+  }
+  xs
+}
+
+group_items(e : Expr) : List[Expr] {
+  none : List[Expr] = []
+  e.match {
+    Grp(xs) -> xs
+    Num(x) -> none
+    Lit(s) -> none
+    Re(s) -> none
+    Var(n) -> none
+    Field(x) -> none
+    Elem(n, k) -> none
+    Assign(a, o, b) -> none
+    Cond(a, b, c) -> none
+    Bin(o, a, b) -> none
+    And(a, b) -> none
+    Or(a, b) -> none
+    Not(a) -> none
+    Neg(a) -> none
+    Plus(a) -> none
+    Incr(a, d, pre) -> none
+    Has(a, n) -> none
+    Tilde(n, a, b) -> none
+    Call(n, xs) -> none
+    Getline(h, t) -> none
+  }
+}
+
+stmt(p : P) : Stmt {
+  t = tok(p)
+  k = t.k
+  if k == "{" {
+    return block(p)
+  }
+  if k == ";" {
+    adv(p)
+    return Nop
+  }
+  if k == "if" {
+    adv(p)
+    want(p, "(")
+    c = expr(p)
+    want(p, ")")
+    nls(p)
+    a = stmt(p)
+    save = p.i
+    while tk(p) == ";" || tk(p) == "nl" {
+      adv(p)
+    }
+    if tk(p) == "else" {
+      adv(p)
+      nls(p)
+      return If(c, a, stmt(p))
+    }
+    p.i = save
+    return If(c, a, Nop)
+  }
+  if k == "while" {
+    adv(p)
+    want(p, "(")
+    c = expr(p)
+    want(p, ")")
+    if tk(p) == ";" {
+      adv(p)
+      return While(c, Nop)
+    }
+    nls(p)
+    return While(c, stmt(p))
+  }
+  if k == "do" {
+    adv(p)
+    nls(p)
+    body = stmt(p)
+    while tk(p) == ";" || tk(p) == "nl" {
+      adv(p)
+    }
+    want(p, "while")
+    want(p, "(")
+    c = expr(p)
+    want(p, ")")
+    term(p)
+    return DoWhile(body, c)
+  }
+  if k == "for" {
+    adv(p)
+    want(p, "(")
+    if tk(p) == "name" && p.toks.at(p.i + 1).k == "in" && p.toks.at(p.i + 2).k == "name" && p.toks.at(p.i + 3).k == ")" {
+      v = adv(p).s
+      adv(p)
+      a = adv(p).s
+      adv(p)
+      nls(p)
+      return ForIn(v, a, stmt(p))
+    }
+    init = Nop
+    if tk(p) != ";" {
+      p.noIn = true
+      init = Do(expr(p))
+      p.noIn = false
+    }
+    want(p, ";")
+    nls(p)
+    c = Num(1.0)
+    if tk(p) != ";" {
+      c = expr(p)
+    }
+    want(p, ";")
+    nls(p)
+    step = Nop
+    if tk(p) != ")" {
+      step = Do(expr(p))
+    }
+    want(p, ")")
+    if tk(p) == ";" {
+      adv(p)
+      return For(init, c, step, Nop)
+    }
+    nls(p)
+    return For(init, c, step, stmt(p))
+  }
+  s = simple(p)
+  term(p)
+  s
+}
+
+simple(p : P) : Stmt {
+  t = tok(p)
+  k = t.k
+  if k == "next" {
+    adv(p)
+    return Next
+  }
+  if k == "break" {
+    adv(p)
+    return Break
+  }
+  if k == "continue" {
+    adv(p)
+    return Continue
+  }
+  if k == "exit" || k == "return" {
+    adv(p)
+    e = Var("")
+    n = tk(p)
+    if n != ";" && n != "nl" && n != "}" && n != "eof" {
+      e = expr(p)
+    }
+    if k == "exit" {
+      return Exit(e)
+    }
+    return Return(e)
+  }
+  if k == "delete" {
+    adv(p)
+    n = want(p, "name").s
+    ks : List[Expr] = []
+    if tk(p) == "[" {
+      ks.push(subscript(p))
+    }
+    return Delete(n, ks)
+  }
+  if k == "print" || k == "printf" {
+    adv(p)
+    xs = print_args(p)
+    how = ""
+    dest = Lit("")
+    if tk(p) == ">" || tk(p) == ">>" {
+      how = adv(p).k
+      dest = concat(p)
+    } else if tk(p) == "|" {
+      fail("awk: print | program is not in this awk")
+    }
+    if k == "printf" {
+      if xs.length == 0 {
+        fail("awk: printf needs a format on line " + t.line.toStr)
+      }
+      return Printf(xs, how, dest)
+    }
+    return Print(xs, how, dest)
+  }
+  Do(expr(p))
+}
+
+block(p : P) : Stmt {
+  want(p, "{")
+  xs : List[Stmt] = []
+  while tk(p) == ";" || tk(p) == "nl" {
+    adv(p)
+  }
+  while tk(p) != "}" {
+    if tk(p) == "eof" {
+      fail("awk: a { has no }")
+    }
+    xs.push(stmt(p))
+    while tk(p) == ";" || tk(p) == "nl" {
+      adv(p)
+    }
+  }
+  want(p, "}")
+  Block(xs)
+}
+
+parse(src : Str) : Prog {
+  p = P(toks = lex(src), i = 0, noGt = false, noIn = false)
+  begins : List[Stmt] = []
+  ends : List[Stmt] = []
+  rules : List[Rule] = []
+  prog = Prog(begins = begins, ends = ends, rules = rules, funcs = Map[Fn]())
+  while tk(p) == ";" || tk(p) == "nl" {
+    adv(p)
+  }
+  while tk(p) != "eof" {
+    k = tk(p)
+    if k == "BEGIN" {
+      adv(p)
+      nls(p)
+      prog.begins.push(block(p))
+    } else if k == "END" {
+      adv(p)
+      nls(p)
+      prog.ends.push(block(p))
+    } else if k == "function" || k == "func" {
+      adv(p)
+      t = adv(p)
+      if t.k != "name" && t.k != "func" {
+        fail("awk: a function needs a name on line " + t.line.toStr)
+      }
+      want(p, "(")
+      ps : List[Str] = []
+      while tk(p) != ")" {
+        ps.push(want(p, "name").s)
+        if tk(p) == "," {
+          adv(p)
+          nls(p)
+        }
+      }
+      want(p, ")")
+      nls(p)
+      prog.funcs.set(t.s, Fn(params = ps, body = block(p)))
+    } else if k == "{" {
+      prog.rules.push(Rule(kind = 0, a = Num(1.0), b = Num(1.0), body = block(p), show = false, on = false))
+    } else {
+      a = expr(p)
+      kind = 1
+      b = Num(1.0)
+      if tk(p) == "," {
+        adv(p)
+        nls(p)
+        b = expr(p)
+        kind = 2
+      }
+      if tk(p) == "{" {
+        prog.rules.push(Rule(kind = kind, a = a, b = b, body = block(p), show = false, on = false))
+      } else {
+        prog.rules.push(Rule(kind = kind, a = a, b = b, body = Nop, show = true, on = false))
+      }
+    }
+    while tk(p) == ";" || tk(p) == "nl" {
+      adv(p)
+    }
+  }
+  prog
+}
+
+// POSIX classes such as [:alpha:] as the patterns here write them.
+posix_re(s : Str) : Str {
+  s.replace("[:alpha:]", "a-zA-Z").replace("[:digit:]", "0-9").replace("[:alnum:]", "a-zA-Z0-9").replace("[:upper:]", "A-Z").replace("[:lower:]", "a-z").replace("[:space:]", " \\t\\n\\r\\f\\v").replace("[:blank:]", " \\t").replace("[:xdigit:]", "0-9A-Fa-f").replace("[:punct:]", "!-/:-@\\[-`{-~").replace("[:print:]", " -~").replace("[:cntrl:]", "\\x00-\\x1f")
+}
+
+example posix_re("[[:digit:]]+") == "[0-9]+"
+
+// ---------------------------------------------------------------- numbers and texts
+
+// The number at the start of s, as awk reads it: "3x" is 3, "x" is 0.
+to_num(s : Str) : Float {
+  if s.length < 18 && s.isInt {
+    return s.toInt.toFloat
+  }
+  m = s.reFind("^[ \\t\\n]*([-+]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][-+]?[0-9]+)?)")
+  if m.length == 0 {
+    return 0.0
+  }
+  m.at(1).toFloat
+}
+
+example to_num(" 3.5x") == 3.5
+example to_num("abc") == 0.0
+example to_num("1e3") == 1000.0
+
+looks_num(s : Str) : Bool {
+  if s.length < 18 && s.isInt {
+    return true
+  }
+  s.reTest("^[ \\t\\n]*[-+]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][-+]?[0-9]+)?[ \\t\\n]*$")
+}
+
+pow10(k : Int) : Float {
+  10.0.pow(k.toFloat)
+}
+
+// The power of ten of a (a > 0): 2 for 345.0, -1 for 0.5.
+exp10(a : Float) : Int {
+  e = 0
+  while a >= 10.0 {
+    a = a / 10.0
+    e = e + 1
+  }
+  while a < 1.0 {
+    a = a * 10.0
+    e = e - 1
+  }
+  e
+}
+
+zeros(n : Int) : Str {
+  out = ""
+  for i in 0..n {
+    out = out + "0"
+  }
+  out
+}
+
+// a (not negative) with p digits after the point.
+fixed(a : Float, p : Int) : Str {
+  if a * pow10(p) >= 9000000000000000000.0 {
+    return a.toStr
+  }
+  s = (a * pow10(p)).round.toInt.toStr
+  if p == 0 {
+    return s
+  }
+  if s.length < p + 1 {
+    s = zeros(p + 1 - s.length) + s
+  }
+  s.slice(0, s.length - p) + "." + s.slice(s.length - p)
+}
+
+example fixed(3.14159, 2) == "3.14"
+example fixed(0.05, 3) == "0.050"
+
+// a (not negative) as d.ddde+XX with p digits after the point.
+expo(a : Float, p : Int, big : Bool) : Str {
+  e = 0
+  digits = 0
+  if a > 0.0 {
+    e = exp10(a)
+    digits = (a / pow10(e - p)).round.toInt
+    if digits.toStr.length > p + 1 {
+      e = e + 1
+      digits = (a / pow10(e - p)).round.toInt
+    }
+  }
+  s = digits.toStr
+  if s.length < p + 1 {
+    s = zeros(p + 1 - s.length) + s
+  }
+  out = s.slice(0, 1)
+  if p > 0 {
+    out = out + "." + s.slice(1)
+  }
+  mark = "e"
+  if big {
+    mark = "E"
+  }
+  sign = "+"
+  if e < 0 {
+    sign = "-"
+    e = -e
+  }
+  ee = e.toStr
+  if ee.length < 2 {
+    ee = "0" + ee
+  }
+  out + mark + sign + ee
+}
+
+example expo(123456.0, 2, false) == "1.23e+05"
+example expo(0.00012, 1, false) == "1.2e-04"
+
+// Trailing zeros after a point, and then the point, cut off.
+trim_zeros(s : Str) : Str {
+  if !s.contains(".") {
+    return s
+  }
+  while s.endsWith("0") {
+    s = s.slice(0, s.length - 1)
+  }
+  if s.endsWith(".") {
+    s = s.slice(0, s.length - 1)
+  }
+  s
+}
+
+// a (not negative) as %g with p significant digits.
+gfmt(a : Float, p : Int, big : Bool) : Str {
+  if p == 0 {
+    p = 1
+  }
+  if a == 0.0 {
+    return "0"
+  }
+  e = exp10(a)
+  if (a / pow10(e - p + 1)).round.toInt.toStr.length > p {
+    e = e + 1
+  }
+  if e < -4 || e >= p {
+    s = expo(a, p - 1, big)
+    k = s.find("e")
+    if big {
+      k = s.find("E")
+    }
+    return trim_zeros(s.slice(0, k)) + s.slice(k)
+  }
+  trim_zeros(fixed(a, p - 1 - e))
+}
+
+example gfmt(1.0 / 3.0, 6, false) == "0.333333"
+example gfmt(1000000.5, 6, false) == "1e+06"
+example gfmt(0.0001, 6, false) == "0.0001"
+example gfmt(123.456, 6, false) == "123.456"
+
+to_base(n : Int, base : Int, digits : Str) : Str {
+  if n == 0 {
+    return "0"
+  }
+  out = ""
+  while n > 0 {
+    out = digits.at(n % base) + out
+    n = n / base
+  }
+  out
+}
+
+// printf's format with the values it takes.
+format(st : St, f : Str, args : List[V]) : Str {
+  out = ""
+  i = 0
+  ai = 0
+  while i < f.length {
+    c = f.at(i)
+    if c != "%" {
+      out = out + c
+      i = i + 1
+      continue
+    }
+    i = i + 1
+    if i >= f.length {
+      out = out + "%"
+      break
+    }
+    if f.at(i) == "%" {
+      out = out + "%"
+      i = i + 1
+      continue
+    }
+    flags = ""
+    while i < f.length && "-+ #0".contains(f.at(i)) {
+      flags = flags + f.at(i)
+      i = i + 1
+    }
+    width = -1
+    if i < f.length && f.at(i) == "*" {
+      width = 0
+      if ai < args.length {
+        width = num(args.at(ai)).toInt
+      }
+      ai = ai + 1
+      if width < 0 {
+        flags = flags + "-"
+        width = -width
+      }
+      i = i + 1
+    } else {
+      w = ""
+      while i < f.length && is_digit(f.at(i)) {
+        w = w + f.at(i)
+        i = i + 1
+      }
+      if w.length > 0 {
+        width = w.toInt
+      }
+    }
+    prec = -1
+    if i < f.length && f.at(i) == "." {
+      i = i + 1
+      prec = 0
+      if i < f.length && f.at(i) == "*" {
+        if ai < args.length {
+          prec = num(args.at(ai)).toInt
+        }
+        ai = ai + 1
+        i = i + 1
+      } else {
+        w = ""
+        while i < f.length && is_digit(f.at(i)) {
+          w = w + f.at(i)
+          i = i + 1
+        }
+        if w.length > 0 {
+          prec = w.toInt
+        }
+      }
+    }
+    while i < f.length && "hlLqjzt".contains(f.at(i)) {
+      i = i + 1
+    }
+    if i >= f.length {
+      break
+    }
+    conv = f.at(i)
+    i = i + 1
+    if ai >= args.length && conv != "%" {
+      fail("awk: printf's format wants more values than it got")
+    }
+    v = args.at(ai)
+    ai = ai + 1
+    body = ""
+    sign = ""
+    numeric = true
+    if conv == "d" || conv == "i" {
+      x = trunc(num(v))
+      if x < 0.0 {
+        sign = "-"
+        x = -x
+      }
+      body = fixed(x, 0)
+      if prec >= 0 && body.length < prec {
+        body = zeros(prec - body.length) + body
+      }
+    } else if conv == "o" || conv == "x" || conv == "X" || conv == "u" {
+      n = trunc(num(v)).toInt
+      if n < 0 {
+        n = -n
+      }
+      if conv == "o" {
+        body = to_base(n, 8, "01234567")
+      } else if conv == "x" {
+        body = to_base(n, 16, "0123456789abcdef")
+      } else if conv == "X" {
+        body = to_base(n, 16, "0123456789ABCDEF")
+      } else {
+        body = n.toStr
+      }
+      if prec >= 0 && body.length < prec {
+        body = zeros(prec - body.length) + body
+      }
+    } else if conv == "e" || conv == "E" || conv == "f" || conv == "F" || conv == "g" || conv == "G" {
+      x = num(v)
+      if x < 0.0 {
+        sign = "-"
+        x = -x
+      }
+      odd = special(x)
+      p = prec
+      if p < 0 {
+        p = 6
+      }
+      if odd != "" {
+        body = odd
+      } else if conv == "f" || conv == "F" {
+        body = fixed(x, p)
+      } else if conv == "e" || conv == "E" {
+        body = expo(x, p, conv == "E")
+      } else {
+        body = gfmt(x, p, conv == "G")
+      }
+    } else if conv == "c" {
+      numeric = false
+      body = v.match {
+        N(x) -> x.toInt.char
+        U -> ""
+        S(s) -> s.slice(0, 1)
+        SN(s) -> s.slice(0, 1)
+      }
+    } else if conv == "s" {
+      numeric = false
+      body = str(st, v)
+      if prec >= 0 && body.length > prec {
+        body = body.slice(0, prec)
+      }
+    } else {
+      numeric = false
+      body = "%" + conv
+      ai = ai - 1
+    }
+    if sign == "" && numeric && conv != "o" && conv != "x" && conv != "X" && conv != "u" {
+      if flags.contains("+") {
+        sign = "+"
+      } else if flags.contains(" ") {
+        sign = " "
+      }
+    }
+    whole = sign + body
+    if width > whole.length {
+      if flags.contains("-") {
+        whole = whole + " ".padRight(width - whole.length)
+      } else if flags.contains("0") && numeric {
+        whole = sign + zeros(width - whole.length) + body
+      } else {
+        whole = " ".padRight(width - whole.length) + whole
+      }
+    }
+    out = out + whole
+  }
+  out
+}
+
+// "nan", "inf" or "-inf" for a number that is no finite one, else "".
+special(x : Float) : Str {
+  if x != x {
+    return "nan"
+  }
+  if x - x != 0.0 {
+    if x > 0.0 {
+      return "inf"
+    }
+    return "-inf"
+  }
+  ""
+}
+
+trunc(x : Float) : Float {
+  if x < 0.0 {
+    return x.ceil
+  }
+  x.floor
+}
+
+// A number as a text: a whole number as one, others by CONVFMT (or OFMT for print).
+num_str(st : St, x : Float, which : Str) : Str {
+  odd = special(x)
+  if odd != "" {
+    return odd
+  }
+  if x == x.floor && x.abs < 10000000000000000.0 {
+    return x.toInt.toStr
+  }
+  f = str(st, getv(st, which))
+  if f == "%.6g" {
+    if x < 0.0 {
+      return "-" + gfmt(-x, 6, false)
+    }
+    return gfmt(x, 6, false)
+  }
+  format(st, f, [N(x)])
+}
+
+str(st : St, v : V) : Str {
+  v.match {
+    U -> ""
+    N(x) -> num_str(st, x, "CONVFMT")
+    S(s) -> s
+    SN(s) -> s
+  }
+}
+
+out_str(st : St, v : V) : Str {
+  v.match {
+    U -> ""
+    N(x) -> num_str(st, x, "OFMT")
+    S(s) -> s
+    SN(s) -> s
+  }
+}
+
+num(v : V) : Float {
+  v.match {
+    U -> 0.0
+    N(x) -> x
+    S(s) -> to_num(s)
+    SN(s) -> to_num(s)
+  }
+}
+
+truth(v : V) : Bool {
+  v.match {
+    U -> false
+    N(x) -> x != 0.0
+    S(s) -> s != ""
+    SN(s) -> strnum_truth(s)
+  }
+}
+
+strnum_truth(s : Str) : Bool {
+  if looks_num(s) {
+    return to_num(s) != 0.0
+  }
+  s != ""
+}
+
+is_num(v : V) : Bool {
+  v.match {
+    U -> true
+    N(x) -> true
+    S(s) -> false
+    SN(s) -> looks_num(s)
+  }
+}
+
+// -1, 0 or 1: as numbers when both are, else as texts.
+compare(st : St, a : V, b : V) : Int {
+  if is_num(a) && is_num(b) {
+    x = num(a)
+    y = num(b)
+    if x < y {
+      return -1
+    }
+    if x > y {
+      return 1
+    }
+    return 0
+  }
+  s = str(st, a)
+  t = str(st, b)
+  if s < t {
+    return -1
+  }
+  if s > t {
+    return 1
+  }
+  0
+}
+
+// ---------------------------------------------------------------- variables, fields, arrays
+
+top_has(st : St, name : Str) : Bool {
+  if st.frames.length == 0 {
+    return false
+  }
+  has_item(st.frames.at(st.frames.length - 1).names, name)
+}
+
+getv(st : St, name : Str) : V {
+  if top_has(st, name) {
+    fr = st.frames.at(st.frames.length - 1)
+    if fr.vars.has(name) {
+      return fr.vars.get(name)
+    }
+    return U
+  }
+  if name == "NF" {
+    split_rec(st)
+    return N(st.fields.length.toFloat)
+  }
+  if st.vars.has(name) {
+    return st.vars.get(name)
+  }
+  U
+}
+
+setv(st : St, name : Str, v : V) {
+  if top_has(st, name) {
+    st.frames.at(st.frames.length - 1).vars.set(name, v)
+  } else if name == "NF" {
+    split_rec(st)
+    n = num(v).toInt
+    while st.fields.length > n && n >= 0 {
+      st.fields.remove(st.fields.length - 1)
+    }
+    while st.fields.length < n {
+      st.fields.push("")
+    }
+    rebuild(st)
+  } else {
+    st.vars.set(name, v)
+  }
+}
+
+arr(st : St, name : Str) : Map[V] {
+  if top_has(st, name) {
+    fr = st.frames.at(st.frames.length - 1)
+    if !fr.arrs.has(name) {
+      fr.arrs.set(name, Map[V]())
+    }
+    return fr.arrs.get(name)
+  }
+  if !st.arrs.has(name) {
+    st.arrs.set(name, Map[V]())
+  }
+  st.arrs.get(name)
+}
+
+// Whether name is an array where it is used now (so length(name) counts its items).
+is_arr(st : St, name : Str) : Bool {
+  if top_has(st, name) {
+    return st.frames.at(st.frames.length - 1).arrs.has(name)
+  }
+  st.arrs.has(name)
+}
+
+has_scalar(st : St, name : Str) : Bool {
+  if top_has(st, name) {
+    return st.frames.at(st.frames.length - 1).vars.has(name)
+  }
+  st.vars.has(name) || name == "NF"
+}
+
+// s split as FS splits a line: " " on runs of blanks, one other letter as it is, longer
+// as a pattern.
+split_by(s : Str, fs : Str, paragraph : Bool) : List[Str] {
+  none : List[Str] = []
+  if s == "" {
+    return none
+  }
+  if fs == " " {
+    return words(s)
+  }
+  if paragraph {
+    if fs.length == 1 && fs != "\\" {
+      return s.reSplit("\\n|" + re_quote(fs))
+    }
+    return s.reSplit("\\n|" + posix_re(fs))
+  }
+  if fs.length == 1 && fs != "\\" {
+    return s.split(fs)
+  }
+  s.reSplit(posix_re(fs))
+}
+
+// The runs of s between blanks (spaces, tabs, new lines).
+words(s : Str) : List[Str] {
+  out : List[Str] = []
+  i = 0
+  n = s.length
+  while i < n {
+    while i < n && (s.at(i) == " " || s.at(i) == "\t" || s.at(i) == "\n") {
+      i = i + 1
+    }
+    if i >= n {
+      break
+    }
+    j = i
+    while j < n && s.at(j) != " " && s.at(j) != "\t" && s.at(j) != "\n" {
+      j = j + 1
+    }
+    out.push(s.slice(i, j))
+    i = j
+  }
+  out
+}
+
+example words(" a  b\tc ").join("|") == "a|b|c"
+
+re_quote(c : Str) : Str {
+  if ".[]()*+?{}|^$\\/".contains(c) {
+    return "\\" + c
+  }
+  c
+}
+
+example split_by("  a  b c ", " ", false).join("|") == "a|b|c"
+example split_by("a:b::c", ":", false).join("|") == "a|b||c"
+example split_by("a1b22c", "[0-9]+", false).join("|") == "a|b|c"
+
+split_rec(st : St) {
+  if st.split {
+    return
+  }
+  st.fields = split_by(st.rec, str(st, getv(st, "FS")), str(st, getv(st, "RS")) == "")
+  st.split = true
+}
+
+rebuild(st : St) {
+  st.rec = st.fields.join(str(st, getv(st, "OFS")))
+}
+
+set_rec(st : St, s : Str) {
+  st.rec = s
+  st.split = false
+}
+
+field(st : St, n : Int) : V {
+  if n == 0 {
+    return SN(st.rec)
+  }
+  if n < 0 {
+    fail("awk: there is no field " + n.toStr)
+  }
+  split_rec(st)
+  if n <= st.fields.length {
+    return SN(st.fields.at(n - 1))
+  }
+  U
+}
+
+set_field(st : St, n : Int, s : Str) {
+  if n == 0 {
+    set_rec(st, s)
+    return
+  }
+  if n < 0 {
+    fail("awk: there is no field " + n.toStr)
+  }
+  split_rec(st)
+  while st.fields.length < n {
+    st.fields.push("")
+  }
+  st.fields.set(n - 1, s)
+  rebuild(st)
+}
+
+key(st : St, e : Expr) : Str {
+  items = group_items(e)
+  if items.length == 0 {
+    return str(st, ev(st, e))
+  }
+  parts : List[Str] = []
+  for x in items {
+    parts.push(str(st, ev(st, x)))
+  }
+  parts.join(str(st, getv(st, "SUBSEP")))
+}
+
+assign(st : St, target : Expr, v : V) {
+  target.match {
+    Var(n) -> setv(st, n, v)
+    Field(x) -> set_field(st, num(ev(st, x)).toInt, str(st, v))
+    Elem(n, k) -> arr(st, n).set(key(st, k), v)
+    Num(x) -> bad_target()
+    Lit(s) -> bad_target()
+    Re(s) -> bad_target()
+    Grp(xs) -> bad_target()
+    Assign(a, o, b) -> bad_target()
+    Cond(a, b, c) -> bad_target()
+    Bin(o, a, b) -> bad_target()
+    And(a, b) -> bad_target()
+    Or(a, b) -> bad_target()
+    Not(a) -> bad_target()
+    Neg(a) -> bad_target()
+    Plus(a) -> bad_target()
+    Incr(a, d, pre) -> bad_target()
+    Has(a, n) -> bad_target()
+    Tilde(n, a, b) -> bad_target()
+    Call(n, xs) -> bad_target()
+    Getline(h, t) -> bad_target()
+  }
+}
+
+bad_target() {
+  fail("awk: only a variable, a field or an array item can be set")
+}
+
+// ---------------------------------------------------------------- running
+
+arith(o : Str, x : Float, y : Float) : Float {
+  if o == "+" || o == "+=" {
+    return x + y
+  }
+  if o == "-" || o == "-=" {
+    return x - y
+  }
+  if o == "*" || o == "*=" {
+    return x * y
+  }
+  if o == "/" || o == "/=" {
+    if y == 0.0 {
+      fail("awk: division by zero")
+    }
+    return x / y
+  }
+  if o == "%" || o == "%=" {
+    if y == 0.0 {
+      fail("awk: division by zero in %")
+    }
+    return x - trunc(x / y) * y
+  }
+  x.pow(y)
+}
+
+// The text that marks "no pattern written here".
+no_re() : Str {
+  0.char
+}
+
+// The pattern of a /pattern/ written in the program, or no_re() for anything else.
+lit_re(e : Expr) : Str {
+  e.match {
+    Re(r) -> r
+    Num(x) -> no_re()
+    Lit(s) -> no_re()
+    Var(n) -> no_re()
+    Field(x) -> no_re()
+    Elem(n, k) -> no_re()
+    Grp(xs) -> no_re()
+    Assign(a, o, b) -> no_re()
+    Cond(a, b, c) -> no_re()
+    Bin(o, a, b) -> no_re()
+    And(a, b) -> no_re()
+    Or(a, b) -> no_re()
+    Not(a) -> no_re()
+    Neg(a) -> no_re()
+    Plus(a) -> no_re()
+    Incr(a, d, pre) -> no_re()
+    Has(a, n) -> no_re()
+    Tilde(n, a, b) -> no_re()
+    Call(n, xs) -> no_re()
+    Getline(h, t) -> no_re()
+  }
+}
+
+// The pattern e stands for: a /pattern/ as written, any other value read as one.
+re_of(st : St, e : Expr) : Str {
+  r = lit_re(e)
+  if r == no_re() {
+    return posix_re(str(st, ev(st, e)))
+  }
+  r
+}
+
+ev(st : St, e : Expr) : V {
+  e.match {
+    Num(x) -> N(x)
+    Lit(s) -> S(s)
+    Re(r) -> bool_v(st.rec.reTest(r))
+    Var(n) -> getv(st, n)
+    Field(x) -> field(st, num(ev(st, x)).toInt)
+    Elem(n, k) -> elem(st, n, k)
+    Grp(xs) -> S(key(st, e))
+    Assign(t, o, x) -> ev_assign(st, t, o, x)
+    Cond(c, a, b) -> ev_cond(st, c, a, b)
+    Bin(o, a, b) -> ev_bin(st, o, a, b)
+    And(a, b) -> bool_v(truth(ev(st, a)) && truth(ev(st, b)))
+    Or(a, b) -> bool_v(truth(ev(st, a)) || truth(ev(st, b)))
+    Not(a) -> bool_v(!truth(ev(st, a)))
+    Neg(a) -> N(-num(ev(st, a)))
+    Plus(a) -> N(num(ev(st, a)))
+    Incr(t, d, pre) -> ev_incr(st, t, d, pre)
+    Has(k, n) -> bool_v(arr(st, n).has(key(st, k)))
+    Tilde(neg, a, r) -> bool_v(str(st, ev(st, a)).reTest(re_of(st, r)) != neg)
+    Call(n, xs) -> call(st, n, xs)
+    Getline(h, t) -> getline(st, h, t)
+  }
+}
+
+bool_v(b : Bool) : V {
+  if b {
+    return N(1.0)
+  }
+  N(0.0)
+}
+
+elem(st : St, n : Str, k : Expr) : V {
+  m = arr(st, n)
+  ks = key(st, k)
+  if !m.has(ks) {
+    m.set(ks, U)
+    return U
+  }
+  m.get(ks)
+}
+
+ev_cond(st : St, c : Expr, a : Expr, b : Expr) : V {
+  if truth(ev(st, c)) {
+    return ev(st, a)
+  }
+  ev(st, b)
+}
+
+ev_assign(st : St, t : Expr, o : Str, x : Expr) : V {
+  v = ev(st, x)
+  if o != "=" {
+    v = N(arith(o, num(ev(st, t)), num(v)))
+  }
+  assign(st, t, v)
+  v
+}
+
+ev_incr(st : St, t : Expr, d : Float, pre : Bool) : V {
+  old = num(ev(st, t))
+  assign(st, t, N(old + d))
+  if pre {
+    return N(old + d)
+  }
+  N(old)
+}
+
+ev_bin(st : St, o : Str, a : Expr, b : Expr) : V {
+  if o == " " {
+    return S(str(st, ev(st, a)) + str(st, ev(st, b)))
+  }
+  if o == "<" || o == "<=" || o == "==" || o == "!=" || o == ">" || o == ">=" {
+    c = compare(st, ev(st, a), ev(st, b))
+    if o == "<" {
+      return bool_v(c < 0)
+    }
+    if o == "<=" {
+      return bool_v(c <= 0)
+    }
+    if o == "==" {
+      return bool_v(c == 0)
+    }
+    if o == "!=" {
+      return bool_v(c != 0)
+    }
+    if o == ">" {
+      return bool_v(c > 0)
+    }
+    return bool_v(c >= 0)
+  }
+  N(arith(o, num(ev(st, a)), num(ev(st, b))))
+}
+
+getline(st : St, h : Bool, t : Expr) : V {
+  if st.ri >= st.recs.length {
+    return N(0.0)
+  }
+  r = st.recs.at(st.ri)
+  st.ri = st.ri + 1
+  setv(st, "NR", N(num(getv(st, "NR")) + 1.0))
+  setv(st, "FNR", N(num(getv(st, "FNR")) + 1.0))
+  if h {
+    assign(st, t, SN(r))
+  } else {
+    set_rec(st, r)
+  }
+  N(1.0)
+}
+
+arg(st : St, xs : List[Expr], i : Int) : V {
+  if i < xs.length {
+    return ev(st, xs.at(i))
+  }
+  U
+}
+
+name_of(e : Expr) : Str {
+  e.match {
+    Var(n) -> n
+    Num(x) -> ""
+    Lit(s) -> ""
+    Re(s) -> ""
+    Field(x) -> ""
+    Elem(n, k) -> ""
+    Grp(xs) -> ""
+    Assign(a, o, b) -> ""
+    Cond(a, b, c) -> ""
+    Bin(o, a, b) -> ""
+    And(a, b) -> ""
+    Or(a, b) -> ""
+    Not(a) -> ""
+    Neg(a) -> ""
+    Plus(a) -> ""
+    Incr(a, d, pre) -> ""
+    Has(a, n) -> ""
+    Tilde(n, a, b) -> ""
+    Call(n, xs) -> ""
+    Getline(h, t) -> ""
+  }
+}
+
+// sub and gsub: the first match (or every one) of r in s replaced by to, where & is the
+// match and \& a &. Gives the new text and the count, as "count text".
+subst(s : Str, r : Str, to : Str, every : Bool) : List[Str] {
+  out = ""
+  at = 0
+  n = 0
+  lastEnd = -1
+  while at <= s.length {
+    pat = "(?s)^(.{" + at.toStr + "})(.*?)(" + r + ")"
+    m = s.reFind(pat)
+    if m.length == 0 {
+      break
+    }
+    start = at + m.at(2).length
+    hit = m.at(3)
+    if hit.length == 0 && start == lastEnd {
+      if start >= s.length {
+        break
+      }
+      out = out + s.slice(at, start + 1)
+      at = start + 1
+      continue
+    }
+    out = out + s.slice(at, start) + with_match(to, hit)
+    n = n + 1
+    at = start + hit.length
+    lastEnd = at
+    if hit.length == 0 {
+      if at < s.length {
+        out = out + s.at(at)
+      }
+      at = at + 1
+    }
+    if !every {
+      break
+    }
+  }
+  if at < s.length {
+    out = out + s.slice(at)
+  }
+  [n.toStr, out]
+}
+
+with_match(to : Str, hit : Str) : Str {
+  out = ""
+  i = 0
+  while i < to.length {
+    c = to.at(i)
+    if c == "\\" && i + 1 < to.length && (to.at(i + 1) == "&" || to.at(i + 1) == "\\") {
+      out = out + to.at(i + 1)
+      i = i + 2
+    } else if c == "&" {
+      out = out + hit
+      i = i + 1
+    } else {
+      out = out + c
+      i = i + 1
+    }
+  }
+  out
+}
+
+example subst("hello world", "o", "0", true).at(1) == "hell0 w0rld"
+example subst("aaa", "^a", "-", true).at(1) == "-aa"
+example subst("abc", "x*", "-", true).at(1) == "-a-b-c-"
+example subst("xxa", "x*", "-", true).at(1) == "-a-"
+example subst("ab", "b", "[&]", false).at(1) == "a[b]"
+
+ln(x : Float) : Float {
+  if x <= 0.0 {
+    fail("awk: log of a number not above 0")
+  }
+  y = 0.0
+  k = 0
+  while k < 100 {
+    ey = 2.718281828459045.pow(y)
+    next = y + 2.0 * (x - ey) / (x + ey)
+    if (next - y).abs < 0.000000000000001 {
+      return next
+    }
+    y = next
+    k = k + 1
+  }
+  y
+}
+
+sine(x : Float) : Float {
+  tau = 6.283185307179586
+  x = x - (x / tau).floor * tau
+  if x > 3.141592653589793 {
+    x = x - tau
+  }
+  term = x
+  sum = x
+  k = 1
+  while k < 20 {
+    term = -term * x * x / ((2 * k).toFloat * (2 * k + 1).toFloat)
+    sum = sum + term
+    k = k + 1
+  }
+  sum
+}
+
+call(st : St, n : Str, xs : List[Expr]) : V {
+  if n == "length" {
+    if xs.length == 0 {
+      return N(st.rec.length.toFloat)
+    }
+    a = name_of(xs.at(0))
+    if a != "" && is_arr(st, a) && !has_scalar(st, a) {
+      return N(arr(st, a).keys.length.toFloat)
+    }
+    return N(str(st, ev(st, xs.at(0))).length.toFloat)
+  }
+  if n == "substr" {
+    s = str(st, arg(st, xs, 0))
+    m = num(arg(st, xs, 1)).round.toInt
+    hi = s.length + 1
+    if xs.length > 2 {
+      hi = m + num(arg(st, xs, 2)).round.toInt
+    }
+    lo = m
+    if lo < 1 {
+      lo = 1
+    }
+    if hi > s.length + 1 {
+      hi = s.length + 1
+    }
+    if hi <= lo {
+      return S("")
+    }
+    return S(s.slice(lo - 1, hi - 1))
+  }
+  if n == "index" {
+    return N((str(st, arg(st, xs, 0)).find(str(st, arg(st, xs, 1))) + 1).toFloat)
+  }
+  if n == "split" {
+    s = str(st, arg(st, xs, 0))
+    a = name_of(xs.at(1))
+    if a == "" {
+      fail("awk: split needs an array")
+    }
+    m = arr(st, a)
+    for k in m.keys {
+      m.remove(k)
+    }
+    fs = str(st, getv(st, "FS"))
+    if xs.length > 2 {
+      fs = lit_re(xs.at(2))
+      if fs == no_re() {
+        fs = str(st, ev(st, xs.at(2)))
+      }
+    }
+    parts = split_by(s, fs, false)
+    for i in 0..parts.length {
+      m.set((i + 1).toStr, SN(parts.at(i)))
+    }
+    return N(parts.length.toFloat)
+  }
+  if n == "sub" || n == "gsub" {
+    if xs.length < 2 {
+      fail("awk: " + n + " needs a pattern and a text")
+    }
+    r = re_of(st, xs.at(0))
+    to = str(st, ev(st, xs.at(1)))
+    target = Field(Num(0.0))
+    if xs.length > 2 {
+      target = xs.at(2)
+    }
+    res = subst(str(st, ev(st, target)), r, to, n == "gsub")
+    if res.at(0) != "0" {
+      assign(st, target, S(res.at(1)))
+    }
+    return N(res.at(0).toFloat)
+  }
+  if n == "match" {
+    s = str(st, arg(st, xs, 0))
+    m = s.reFind("(?s)^(.*?)(" + re_of(st, xs.at(1)) + ")")
+    if m.length == 0 {
+      setv(st, "RSTART", N(0.0))
+      setv(st, "RLENGTH", N(-1.0))
+      return N(0.0)
+    }
+    setv(st, "RSTART", N((m.at(1).length + 1).toFloat))
+    setv(st, "RLENGTH", N(m.at(2).length.toFloat))
+    return N((m.at(1).length + 1).toFloat)
+  }
+  if n == "sprintf" {
+    if xs.length == 0 {
+      return S("")
+    }
+    vs : List[V] = []
+    for i in 1..xs.length {
+      vs.push(ev(st, xs.at(i)))
+    }
+    return S(format(st, str(st, ev(st, xs.at(0))), vs))
+  }
+  if n == "toupper" {
+    return S(str(st, arg(st, xs, 0)).upper)
+  }
+  if n == "tolower" {
+    return S(str(st, arg(st, xs, 0)).lower)
+  }
+  if n == "int" {
+    return N(trunc(num(arg(st, xs, 0))))
+  }
+  if n == "sqrt" {
+    return N(num(arg(st, xs, 0)).sqrt)
+  }
+  if n == "exp" {
+    return N(2.718281828459045.pow(num(arg(st, xs, 0))))
+  }
+  if n == "log" {
+    return N(ln(num(arg(st, xs, 0))))
+  }
+  if n == "sin" {
+    return N(sine(num(arg(st, xs, 0))))
+  }
+  if n == "cos" {
+    return N(sine(num(arg(st, xs, 0)) + 1.5707963267948966))
+  }
+  if n == "rand" {
+    st.seed = (st.seed * 1103515245 + 12345) % 2147483648
+    return N(st.seed.toFloat / 2147483648.0)
+  }
+  if n == "srand" {
+    old = st.seed
+    st.seed = st.seed + 1
+    if xs.length > 0 {
+      st.seed = num(arg(st, xs, 0)).toInt
+    }
+    return N(old.toFloat)
+  }
+  if n == "close" || n == "fflush" {
+    return N(0.0)
+  }
+  if n == "system" || n == "atan2" {
+    fail("awk: " + n + " is not in this awk")
+  }
+  if !st.funcs.has(n) {
+    fail("awk: no function named " + n)
+  }
+  user_call(st, st.funcs.get(n), xs)
+}
+
+user_call(st : St, f : Fn, xs : List[Expr]) : V {
+  if xs.length > f.params.length {
+    fail("awk: a function got more arguments than it has names for")
+  }
+  fr = Frame(names = f.params, vars = Map[V](), arrs = Map[Map[V]]())
+  for i in 0..xs.length {
+    x = xs.at(i)
+    name = f.params.at(i)
+    a = name_of(x)
+    if a != "" && (is_arr(st, a) || !has_scalar(st, a)) {
+      fr.arrs.set(name, arr(st, a))
+    } else {
+      fr.vars.set(name, ev(st, x))
+    }
+  }
+  st.frames.push(fr)
+  st.ret = U
+  ex(st, f.body)
+  st.frames.remove(st.frames.length - 1)
+  if st.flow == 5 {
+    st.flow = 0
+  }
+  r = st.ret
+  st.ret = U
+  r
+}
+
+emit(st : St, how : Str, dest : Expr, text : Str) {
+  if how == "" {
+    st.buf.push(text)
+    return
+  }
+  name = str(st, ev(st, dest))
+  if name == "/dev/stdout" || name == "-" {
+    st.buf.push(text)
+  } else if name == "/dev/stderr" {
+    st.buf.push(1.char + text)
+  } else {
+    if !st.files.has(name) {
+      st.files.set(name, "")
+      st.modes.set(name, how)
+      st.order.push(name)
+    }
+    st.files.set(name, st.files.get(name) + text)
+  }
+}
+
+ex(st : St, s : Stmt) {
+  s.match {
+    Print(xs, how, dest) -> ex_print(st, xs, how, dest)
+    Printf(xs, how, dest) -> ex_printf(st, xs, how, dest)
+    Do(e) -> drop(ev(st, e))
+    If(c, a, b) -> ex_if(st, c, a, b)
+    While(c, b) -> ex_while(st, c, b)
+    DoWhile(b, c) -> ex_do(st, b, c)
+    For(i, c, step, b) -> ex_for(st, i, c, step, b)
+    ForIn(v, a, b) -> ex_forin(st, v, a, b)
+    Block(xs) -> ex_block(st, xs)
+    Next -> set_flow(st, 1)
+    Exit(e) -> ex_exit(st, e)
+    Return(e) -> ex_return(st, e)
+    Break -> set_flow(st, 3)
+    Continue -> set_flow(st, 4)
+    Delete(n, ks) -> ex_delete(st, n, ks)
+    Nop -> set_flow(st, st.flow)
+  }
+}
+
+drop(v : V) {
+}
+
+set_flow(st : St, f : Int) {
+  st.flow = f
+}
+
+ex_print(st : St, xs : List[Expr], how : Str, dest : Expr) {
+  text = st.rec
+  if xs.length > 0 {
+    parts : List[Str] = []
+    for x in xs {
+      parts.push(out_str(st, ev(st, x)))
+    }
+    text = parts.join(str(st, getv(st, "OFS")))
+  }
+  emit(st, how, dest, text + str(st, getv(st, "ORS")))
+}
+
+ex_printf(st : St, xs : List[Expr], how : Str, dest : Expr) {
+  vs : List[V] = []
+  for i in 1..xs.length {
+    vs.push(ev(st, xs.at(i)))
+  }
+  emit(st, how, dest, format(st, str(st, ev(st, xs.at(0))), vs))
+}
+
+ex_if(st : St, c : Expr, a : Stmt, b : Stmt) {
+  if truth(ev(st, c)) {
+    ex(st, a)
+  } else {
+    ex(st, b)
+  }
+}
+
+// After a loop's body: false when the loop must stop.
+loop_on(st : St) : Bool {
+  if st.flow == 3 {
+    st.flow = 0
+    return false
+  }
+  if st.flow == 4 {
+    st.flow = 0
+  }
+  st.flow == 0
+}
+
+ex_while(st : St, c : Expr, b : Stmt) {
+  while truth(ev(st, c)) {
+    ex(st, b)
+    if !loop_on(st) {
+      break
+    }
+  }
+}
+
+ex_do(st : St, b : Stmt, c : Expr) {
+  ex(st, b)
+  while loop_on(st) && truth(ev(st, c)) {
+    ex(st, b)
+  }
+}
+
+ex_for(st : St, i : Stmt, c : Expr, step : Stmt, b : Stmt) {
+  ex(st, i)
+  while truth(ev(st, c)) {
+    ex(st, b)
+    if !loop_on(st) {
+      break
+    }
+    ex(st, step)
+  }
+}
+
+ex_forin(st : St, v : Str, a : Str, b : Stmt) {
+  m = arr(st, a)
+  for k in m.keys {
+    if m.has(k) {
+      setv(st, v, SN(k))
+      ex(st, b)
+      if !loop_on(st) {
+        break
+      }
+    }
+  }
+}
+
+ex_block(st : St, xs : List[Stmt]) {
+  for x in xs {
+    ex(st, x)
+    if st.flow != 0 {
+      break
+    }
+  }
+}
+
+ex_exit(st : St, e : Expr) {
+  v = ev(st, e)
+  if str(st, v) != "" {
+    st.code = num(v).toInt
+  }
+  st.flow = 2
+}
+
+ex_return(st : St, e : Expr) {
+  st.ret = ev(st, e)
+  st.flow = 5
+}
+
+ex_delete(st : St, n : Str, ks : List[Expr]) {
+  m = arr(st, n)
+  if ks.length == 0 {
+    for k in m.keys {
+      m.remove(k)
+    }
+  } else {
+    k = key(st, ks.at(0))
+    if m.has(k) {
+      m.remove(k)
+    }
+  }
+}
+
+// Whether a rule acts on the line read last.
+picks(st : St, r : Rule) : Bool {
+  if r.kind == 0 {
+    return true
+  }
+  if r.kind == 1 {
+    return truth(ev(st, r.a))
+  }
+  if r.on {
+    if truth(ev(st, r.b)) {
+      r.on = false
+    }
+    return true
+  }
+  if truth(ev(st, r.a)) {
+    r.on = !truth(ev(st, r.b))
+    return true
+  }
+  false
+}
+
+// The records of a text: split by RS, a new line if not set; "" splits at empty lines.
+records(text : Str, rs : Str) : List[Str] {
+  none : List[Str] = []
+  if text == "" {
+    return none
+  }
+  if rs == "" {
+    t = text.reReplace("^\\n+|\\n+$", "")
+    if t == "" {
+      return none
+    }
+    return t.reSplit("\\n\\n+")
+  }
+  sep = rs.slice(0, 1)
+  rs1 = rs.length == 1
+  if !rs1 {
+    parts = text.reSplit(rs)
+    if parts.length > 0 && parts.at(parts.length - 1) == "" {
+      parts.remove(parts.length - 1)
+    }
+    return parts
+  }
+  parts = text.split(sep)
+  if text.endsWith(sep) {
+    parts.remove(parts.length - 1)
+  }
+  parts
+}
+
+example records("a\nb\n", "\n").join("|") == "a|b"
+example records("a\nb\n\n\nc\n", "").join("|") == "a\nb|c"
+
+// What print and printf made since the last flush, in order; a text that starts with
+// 1.char went to /dev/stderr.
+flush(st : St, out : Screen) !IO {
+  if st.buf.length == 0 {
+    return
+  }
+  run : List[Str] = []
+  for t in st.buf {
+    if t.startsWith(1.char) {
+      if run.length > 0 {
+        out.part(run.join(""))
+        empty : List[Str] = []
+        run = empty
+      }
+      text = t.slice(1)
+      if text.endsWith("\n") {
+        text = text.slice(0, text.length - 1)
+      }
+      for l in text.split("\n") {
+        out.error(l)
+      }
+    } else {
+      run.push(t)
+    }
+  }
+  if run.length > 0 {
+    out.part(run.join(""))
+  }
+  fresh : List[Str] = []
+  st.buf = fresh
+}
+
+run_all(st : St, xs : List[Stmt]) {
+  for s in xs {
+    if st.flow == 2 {
+      break
+    }
+    ex(st, s)
+    if st.flow != 2 {
+      st.flow = 0
+    }
+  }
+}
+
+main(sys) {
+  o = opts.parse(sys.args, "", "F v f")
+  if o.bad != "" {
+    fail("awk: " + o.bad)
+  }
+  rest = o.rest
+  src = ""
+  for k in 0..o.names.length {
+    if o.names.at(k) == "f" {
+      f = o.values.at(k)
+      if !sys.files.exists(f) {
+        fail("awk: no such file: " + f)
+      }
+      src = src + sys.files.read(f)? + "\n"
+    }
+  }
+  if src == "" {
+    if rest.length == 0 {
+      fail("usage: awk [-F fs] [-v name=value] [-f file | 'program'] [file ...]")
+    }
+    src = rest.at(0)
+    rest = rest.slice(1)
+  }
+  prog = parse(src)
+  st = St(vars = Map[V](), arrs = Map[Map[V]](), frames = [], rec = "", fields = [], split = true, funcs = prog.funcs, buf = [], files = Map[Str](), modes = Map[Str](), order = [], flow = 0, ret = U, code = 0, recs = [], ri = 0, seed = 0)
+  st.vars.set("FS", S(" "))
+  st.vars.set("OFS", S(" "))
+  st.vars.set("ORS", S("\n"))
+  st.vars.set("RS", S("\n"))
+  st.vars.set("SUBSEP", S(28.char))
+  st.vars.set("CONVFMT", S("%.6g"))
+  st.vars.set("OFMT", S("%.6g"))
+  st.vars.set("NR", N(0.0))
+  st.vars.set("FNR", N(0.0))
+  st.vars.set("RSTART", N(0.0))
+  st.vars.set("RLENGTH", N(-1.0))
+  st.vars.set("FILENAME", S(""))
+  env = arr(st, "ENVIRON")
+  for name in ["HOME", "PATH", "USER", "LOGNAME", "SHELL", "PWD", "TERM", "LANG", "TMPDIR", "EDITOR", "PAGER"] {
+    val = sys.env.var(name)
+    if val != "" {
+      env.set(name, SN(val))
+    }
+  }
+  argv = arr(st, "ARGV")
+  argv.set("0", S("awk"))
+  for i in 0..rest.length {
+    argv.set((i + 1).toStr, SN(rest.at(i)))
+  }
+  st.vars.set("ARGC", N((rest.length + 1).toFloat))
+  for k in 0..o.names.length {
+    if o.names.at(k) == "F" {
+      fs = unescape(o.values.at(k))
+      if fs == "t" {
+        fs = "\t"
+      }
+      st.vars.set("FS", S(fs))
+    } else if o.names.at(k) == "v" {
+      kv = o.values.at(k)
+      eq = kv.find("=")
+      if eq < 1 {
+        fail("awk: -v needs name=value")
+      }
+      st.vars.set(kv.slice(0, eq), SN(unescape(kv.slice(eq + 1))))
+    }
+  }
+  first = ""
+  if src.contains("getline") && prog.begins.length > 0 {
+    first = first_input(rest)
+    text = ""
+    if first == "" || first == "-" {
+      text = sys.stdin
+    } else {
+      text = read_file(sys.files, first)
+    }
+    st.recs = records(text, str(st, getv(st, "RS")))
+    setv(st, "FILENAME", S(first))
+  }
+  run_all(st, prog.begins)
+  flush(st, sys.screen)
+  if st.flow != 2 && (prog.rules.length > 0 || prog.ends.length > 0) {
+    names : List[Str] = []
+    files = 0
+    for a in rest {
+      names.push(a)
+      if !is_assign(a) {
+        files = files + 1
+      }
+    }
+    if files == 0 {
+      names.push("")
+    }
+    for a in names {
+      if st.flow == 2 {
+        break
+      }
+      if is_assign(a) {
+        eq = a.find("=")
+        setv(st, a.slice(0, eq), SN(unescape(a.slice(eq + 1))))
+        continue
+      }
+      if first != "" && a == first {
+        first = ""
+      } else {
+        text = ""
+        if a == "" || a == "-" {
+          text = sys.stdin
+        } else {
+          text = read_file(sys.files, a)
+        }
+        st.recs = records(text, str(st, getv(st, "RS")))
+        st.ri = 0
+        setv(st, "FILENAME", S(a))
+        setv(st, "FNR", N(0.0))
+      }
+      while st.ri < st.recs.length && st.flow != 2 {
+        r = st.recs.at(st.ri)
+        st.ri = st.ri + 1
+        setv(st, "NR", N(num(getv(st, "NR")) + 1.0))
+        setv(st, "FNR", N(num(getv(st, "FNR")) + 1.0))
+        set_rec(st, r)
+        for rule in prog.rules {
+          if picks(st, rule) {
+            if rule.show {
+              emit(st, "", Lit(""), st.rec + str(st, getv(st, "ORS")))
+            } else {
+              ex(st, rule.body)
+            }
+          }
+          if st.flow == 2 {
+            break
+          }
+          if st.flow == 1 {
+            st.flow = 0
+            break
+          }
+          st.flow = 0
+        }
+        if st.buf.length >= 512 {
+          flush(st, sys.screen)
+        }
+      }
+    }
+  }
+  st.flow = 0
+  run_all(st, prog.ends)
+  flush(st, sys.screen)
+  for name in st.order {
+    if st.modes.get(name) == ">>" {
+      sys.files.append(name, st.files.get(name))
+    } else {
+      sys.files.write(name, st.files.get(name))
+    }
+  }
+  if st.code != 0 {
+    exit(st.code)
+  }
+}
+
+// The first file the lines come from: "" for what comes in.
+first_input(rest : List[Str]) : Str {
+  for a in rest {
+    if !is_assign(a) {
+      return a
+    }
+  }
+  ""
+}
+
+read_file(files : Files, a : Str) : Str !IO {
+  if !files.exists(a) {
+    fail("awk: no such file: " + a)
+  }
+  files.read(a)?
+}
+
+// Whether a name on the command line is name=value, which sets a variable.
+is_assign(a : Str) : Bool {
+  a.reTest("^[A-Za-z_][A-Za-z0-9_]*=")
+}

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.71 (2026-12-06)
+
+- New tool in Simpler: `awk`. It has patterns and ranges, BEGIN and END,
+  fields, variables, arrays (also a[i,j] and `in`), functions, if, while,
+  do, for, for-in, next, exit, getline, print and printf (also to a
+  file), and the usual built-ins. 60 of 62 programs tried give the same
+  text as mawk; in the other two it follows POSIX, as gawk does.
+- Not in it yet: getline from a file or a program, print | program,
+  system, atan2.
+- New check: awk sums by key in an array, and printf formats a number.
+
 ## 0.0.70 (2026-12-06)
 
 - The quiet brick is started again when it breaks. START walks the PCI

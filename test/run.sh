@@ -304,6 +304,10 @@ type_line "dash -c 'echo PA \$(seq 4 | paste -d, - -); echo FO \$(echo abcdef | 
 seen "PA 1,2 3,4" && seen "FO abc def" && seen "CM 2 3 / 1 4" \
     && ok "paste, fold and comm agree with Linux's" \
     || bad "paste, fold and comm agree with Linux's"
+type_line "dash -c 'printf \"a 1\\nb 2\\na 3\\n\" | awk \"{s[\\\$1] += \\\$2} END {for (k in s) print k, s[k]}\" | sed s/^/AW/; echo 3 4 | awk \"{printf \\\"AF %05.2f\\n\\\", \\\$1 / \\\$2}\"'"
+seen "AWa 4" && seen "AWb 2" && seen "AF 00.75" \
+    && ok "awk sums by key in an array and printf formats a number" \
+    || bad "awk sums by key in an array and printf formats a number"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \
