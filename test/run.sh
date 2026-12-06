@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/files build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/files build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -312,6 +312,14 @@ type_line "dash -c 'mkdir -p /tmp/tt/d && echo hi > /tmp/tt/d/f && cd /tmp && ta
 seen "TAhi" && seen "TLtt/" && seen "TLtt/d/" && seen "TLtt/d/f" \
     && ok "tar packs a folder, lists it and unpacks it somewhere else" \
     || bad "tar packs a folder, lists it and unpacks it somewhere else"
+type_line "dash -c 'echo SO\"\"UT > /dev/stdout; echo SE\"\"RR > /dev/stderr; echo IN | sed s/^/ST/ /dev/stdin'"
+seen "SOUT" && seen "SERR" && seen "STIN" \
+    && ok "/dev/stdout, /dev/stderr and /dev/stdin reach the program's own fds" \
+    || bad "/dev/stdout, /dev/stderr and /dev/stdin reach the program's own fds"
+type_line "poll"
+seen "POLL 1" \
+    && ok "poll on a /proc file says it can be read, and the linux brick goes on" \
+    || bad "poll on a /proc file says it can be read, and the linux brick goes on"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.73 (2026-12-06)
+
+- `/dev/stdin`, `/dev/stdout` and `/dev/stderr`: opening one gives a
+  copy of fd 0, 1 or 2, so `echo oops > /dev/stderr` in a script works.
+  Before, the open made a plain file of that name.
+- Fixed: poll on a `/proc` file read an address past the end of a table
+  and jumped there, so the program was ended with CPU fault 13. It now
+  says the file can be read and written, as Linux does for files.
+- New checks: the three names reach the program's own fds, and poll on
+  /proc/uptime (the new test program `poll`). The poll check fails on
+  0.0.72.
+- The table of parts in ATLAS.md had drifted from linux.asm by up to
+  400 lines; it gives the right lines again.
+
 ## 0.0.72 (2026-12-06)
 
 - New tool in Simpler: `tar`, with c, x, t and v. It writes ustar

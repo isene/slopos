@@ -122,6 +122,7 @@ FT_TIMER equ 17                 ; timerfd: F_POS when it fires next (ms, 0 for n
 FT_DSP   equ 18                 ; /dev/dsp: the sound card
 FT_PROC  equ 19                 ; a /proc file, written at each read (F_A: which one)
 FT_LAST  equ 19
+FT_DUP   equ 20                 ; only in the /dev list: /dev/stdin, stdout, stderr (+ 256 * the fd)
 SD_BUF   equ 4096               ; a sound buffer: 1024 stereo 16-bit samples, 21 ms at 48 kHz
 
 ; FPSAVE / FPLOAD mem: a program's x87, SSE and AVX registers, with XSAVE when the CPU
@@ -3982,7 +3983,12 @@ lx_open:                        ; open(path, flags)
         jmp lx_ptsopen
 .r:     ret
 .dev:   mov eax, [rax + 8]      ; what the device is
-        cmp eax, FT_PTM
+        cmp al, FT_DUP          ; /dev/stdin, stdout, stderr: a copy of fd 0, 1 or 2
+        jne .dev2
+        shr eax, 8
+        mov edi, eax
+        jmp lx_dup
+.dev2:  cmp eax, FT_PTM
         je lx_ptmx
         cmp eax, FT_TTY         ; /dev/tty: the terminal on fd 0, when ptmx made it
         jne .mk
@@ -9347,7 +9353,7 @@ lx_ready:
         lea rdx, [lx_ptab]
         jmp [rdx + rcx * 8]
 lx_ptab: dq .none, .tty, .both, .pr, .pw, .sock, .lsn, .ptm, .pts, .drm, .kbd, .both, .sig, .none
-        dq .ev, .both, .both, .tim, .dsp
+        dq .ev, .both, .both, .tim, .dsp, .both
 .dsp:   cmp dword [lx_sdfree], 0        ; POLLOUT while the card has room
         je .full
         mov eax, 4
@@ -10257,6 +10263,7 @@ lx_uname_f:
         LXF EXE, "/bin/churn", "build/churn"    ; a test of room a deleted file gives back
         LXF EXE, "/bin/sig", "build/sig"        ; a test of signal handlers
         LXF EXE, "/bin/orphan", "build/orphan"  ; a test of a vfork child whose parent dies
+        LXF EXE, "/bin/poll", "build/poll"      ; a test of poll on a /proc file
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"
@@ -10286,6 +10293,9 @@ lx_uname_f:
         LXDEV FT_DSP, "/dev/dsp"
         LXDEV FT_TTY, "/dev/tty"
         LXDEV FT_PTM, "/dev/ptmx"
+        LXDEV FT_DUP, "/dev/stdin"
+        LXDEV FT_DUP + 256, "/dev/stdout"
+        LXDEV FT_DUP + 512, "/dev/stderr"
         LXF DIR, "/dev/pts"
         LXF DIR, "/dev/shm"             ; pictures a program hands glass by name
         LXF DIR, "/proc"                ; glibc finds the main thread's stack here
