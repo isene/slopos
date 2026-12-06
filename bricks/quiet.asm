@@ -6,6 +6,8 @@
 ; sleep, which card shows the screen, and which have no power switch. After that it
 ; does nothing. The Intel graphics of Meteor Lake and Arrow Lake show the screen and
 ; stay awake, but their GPU gets RC6, the state where it cuts its own power when idle.
+; On one laptop, whose firmware it checks byte for byte, it then cuts the power of the
+; NVIDIA card under root port 00:01.0, with the steps of the firmware's own PXP._OFF.
 QT_MAX  equ 16                  ; the cards it keeps track of
 QT_FW   equ 0xA188              ; Intel GT: forcewake, written with its mask bit (16)
 QT_FWACK equ 0xDFC              ; its answer in bit 0 (Meteor Lake and later)
@@ -14,6 +16,16 @@ QT_RCIDLE equ 0xA0AC            ; idle time before RC6, in steps of 1.28 us
 QT_RC6CNT equ 0x138108          ; counts while the GT rests in RC6
 QT_MEDIA equ 0x380000           ; the media GT's registers: the same, this much higher
 QT_RC6T equ 700                 ; TICKs until the counter is read again (7 s)
+QT_RP   equ 1                   ; root port 00:01.0, as pci takes it
+QT_PWR  equ 0xE0D30670          ; GPIO pad GPP_H_7: the NVIDIA card's power, on when high
+QT_RST  equ 0xE0D306A0          ; GPIO pad GPP_H_10: its reset, held while low
+QT_CLK  equ 0x3FFF0648080       ; IOE clock gates (PCR 0x64, 0x8080): bit 0 is its clock
+QT_AHDT equ 0x51CECEAE          ; the firmware's wait after reset, in ms (SGOP + 0x16)
+QT_GNVS equ 0x51CE39C2          ; the firmware's notes on those pads (GNVS + 0x9C2)
+QT_DSDTN equ 801506             ; that laptop's DSDT: its length
+QT_DSDTC equ 0x0B               ; and its checksum byte
+QT_PADM equ 0x1D01              ; a pad's mode (0 = GPIO), output off, output level
+QT_IO   equ 0xFFFF810000000000  ; where qt_map shows a register's GiB (PML4 slot 258)
 
 ; What this brick may hear and send, and the interrupt lines it may open (types.inc)
 %ifdef TEST
@@ -90,7 +102,14 @@ qt_start:
         cmp dword [qt_n], 0
         je .out
         mov byte [qt_wait], 2   ; a card needs 10 ms to fall asleep
-.out:   pop r13
+.out:
+%ifdef TEST
+        call qt_fw              ; the test sees which firmware quiet found
+        jnc .pop
+        call qt_fwno
+.pop:
+%endif
+        pop r13
         pop r12
         pop rbx
         ret
@@ -119,8 +138,12 @@ qt_maybe:
         ret
 .display:
         call qt_screen
-        jnc qt_sleep
-        call qt_rc6             ; its GPU may still rest
+        jc .shows
+        cmp r8w, 0x10DE         ; NVIDIA: perhaps the card whose power quiet can cut
+        jne qt_sleep
+        call qt_nvsee
+        jmp qt_sleep
+.shows: call qt_rc6             ; its GPU may still rest
         mov r9d, 1              ; it shows the screen: it stays awake
         jmp qt_keep
 
@@ -307,14 +330,34 @@ qt_screen:
 .no:    clc
         ret
 
-; qt_sleep: find the card's power switch (the PCI power capability) and set D3hot.
-qt_sleep:
-        mov ecx, r12d
+; qt_nvsee: the NVIDIA card in slot ebx, function r12d, is the one under root port
+; 00:01.0 (a laptop's second GPU): note where qt_keep will list it. Keeps rbx r8 r12.
+qt_nvsee:
+        test r12d, r12d
+        jnz .r
+        push rbx
+        mov ebx, QT_RP
+        mov ecx, 0x18
+        call pci                ; the buses under the root port
+        pop rbx
+        movzx eax, ah           ; the first one
+        shl eax, 5
+        cmp eax, ebx
+        jne .r
+        mov eax, [qt_n]
+        inc eax
+        mov [qt_nvi], eax       ; its place in qt_list, plus 1
+.r:     ret
+
+; qt_cap: r9d = where function r12d in slot ebx has its power switch (the PCI power
+; capability), 0 for none. Changes r11.
+qt_cap: mov ecx, r12d
         shl ecx, 8
         or ecx, 4
         call pci
+        xor r9d, r9d
         bt eax, 20              ; it has a list of capabilities
-        jnc .none
+        jnc .r
         mov ecx, r12d
         shl ecx, 8
         or ecx, 0x34
@@ -322,20 +365,26 @@ qt_sleep:
         movzx r9d, al           ; the first one
         mov r11d, 48            ; no list is longer
 .cap:   and r9d, 0xFC
-        jz .none
+        jz .r
         mov ecx, r12d
         shl ecx, 8
         or ecx, r9d
         call pci
         cmp al, 1               ; the power capability
-        je .got
+        je .r
         shr eax, 8
         movzx r9d, al           ; the next one
         dec r11d
         jnz .cap
-.none:  xor r9d, r9d            ; no power switch
-        jmp qt_keep
-.got:   call qt_keep
+        xor r9d, r9d
+.r:     ret
+
+; qt_sleep: find the card's power switch and set D3hot.
+qt_sleep:
+        call qt_cap
+        test r9d, r9d
+        jz qt_keep              ; no power switch
+        call qt_keep
         mov ecx, r12d
         shl ecx, 8
         lea ecx, [rcx + r9 + 4]
@@ -363,7 +412,10 @@ qt_keep:
 
 ; qt_tick: the second TICK after START, read each card back and say how it sleeps.
 qt_tick:
-        cmp dword [qt_rc6w], 0
+        cmp byte [qt_nv], 0
+        je .rc
+        call qt_nvstep
+.rc:    cmp dword [qt_rc6w], 0
         je .d3
         dec dword [qt_rc6w]
         jnz .d3
@@ -396,7 +448,22 @@ qt_tick:
         cmp eax, 3
         je .name
         lea r12, [qt_awake]
-.name:  mov rax, 'quiet: '
+.name:  call qt_say
+        inc r13d
+        cmp r13d, [qt_n]
+        jb .c
+        call qt_nvgo
+        pop r13
+        pop r12
+        pop rbx
+.r:     ret
+
+; qt_say: say "quiet: BB:SS.F VVVV:DDDD" and then the text at r12, for card r13d in
+; qt_list. Changes rbx.
+qt_say: mov edx, [qt_list + r13 * 8 + 4]
+        mov ebx, edx
+        shr ebx, 16
+        mov rax, 'quiet: '
         mov [qt_line], rax
         lea rdi, [qt_line + 7]  ; then BB:SS.F VVVV:DDDD
         mov eax, ebx
@@ -434,14 +501,228 @@ qt_tick:
         lea rsi, [qt_line]
         mov rdx, rdi
         sub rdx, rsi
-        call print
-        inc r13d
-        cmp r13d, [qt_n]
-        jb .c
-        pop r13
+        jmp print
+
+; qt_nvgo: after the read-back, if the NVIDIA card under 00:01.0 is there, the firmware
+; is the one quiet knows, and both pads are as that firmware leaves them, start the
+; power-off (qt_nvstep).
+qt_nvgo:
+        mov eax, [qt_nvi]
+        test eax, eax
+        jz .r
+        call qt_fw
+        jc qt_fwno
+        mov rax, QT_PWR         ; both pads: GPIO outputs, high
+        call qt_map
+        mov eax, [rax]
+        and eax, QT_PADM
+        cmp eax, 1
+        jne .pads
+        mov rax, QT_RST
+        call qt_map
+        mov eax, [rax]
+        and eax, QT_PADM
+        cmp eax, 1
+        jne .pads
+        mov byte [qt_nv], 1
+.r:     ret
+.pads:  lea rsi, [qt_padm]
+        mov edx, qt_padm_n
+        jmp print
+
+; qt_nvstep: one step per TICK of the firmware's own power-off for the NVIDIA card
+; (PXP._OFF in its tables), once the card is in D3hot: the root port to D3hot, its link
+; to L2/L3 Ready (L23E, then SCB0), the card held in reset, its clock off, its power off.
+qt_nvstep:
+        cmp byte [qt_nvn], 0
+        je .go
+        dec byte [qt_nvn]
+        ret
+.go:    push rbx
+        push r12
+        push r13
+        mov ebx, QT_RP
+        xor r12d, r12d
+        movzx eax, byte [qt_nv]
+        inc byte [qt_nv]        ; the next step, unless this one says otherwise
+        cmp al, 2
+        je .l23
+        cmp al, 3
+        je .poll
+        cmp al, 4
+        je .off
+        cmp al, 5
+        je .say
+        call qt_cap             ; 1: the root port to D3hot, as Linux does first
+        test r9d, r9d
+        jz .out
+        lea ecx, [r9 + 4]
+        call pci
+        or eax, 3
+        out dx, ax
+        jmp .out                ; 10 ms for it to get there
+.l23:   mov ecx, 0xE0           ; 2: ask for L2/L3 Ready (L23E, 0xE2 bit 2)
+        call pci
+        shr eax, 16
+        or al, 4
+        mov dl, 0xFE
+        out dx, al
+        mov byte [qt_nvn], 1    ; the firmware waits 16 ms, then up to 80 more
+        mov byte [qt_nvt], 9
+        jmp .out
+.poll:  mov ecx, 0xE0           ; 3: L23E clears once the link is ready
+        call pci
+        bt eax, 18
+        jnc .ready
+        dec byte [qt_nvt]
+        jz .ready               ; the firmware goes on after its wait too
+        dec byte [qt_nv]        ; look again next TICK
+        jmp .out
+.ready: or al, 1                ; SCB0 (0xE0 bit 0)
+        out dx, al
+        mov rax, QT_RST         ; the card into reset: its reset pad low
+        call qt_map
+        and dword [rax], ~1
+        mov rax, PHYS
+        mov eax, [rax + QT_AHDT] ; the firmware's wait after that, in ms
+        add eax, 9
+        xor edx, edx
+        mov ecx, 10
+        div ecx                 ; in TICKs
+        cmp eax, 100
+        jbe .w
+        mov eax, 100
+.w:     mov [qt_nvn], al
+        jmp .out
+.off:   mov rax, QT_CLK         ; 4: the card's clock off,
+        call qt_map
+        and dword [rax], ~1
+        mov rax, QT_PWR         ; then its power
+        call qt_map
+        and dword [rax], ~1
+        jmp .out
+.say:   mov rax, QT_PWR         ; 5: read the power pad back
+        call qt_map
+        mov eax, [rax]
+        lea r12, [qt_cut]
+        test al, 1
+        jz .s
+        lea r12, [qt_uncut]
+.s:     mov r13d, [qt_nvi]
+        dec r13d
+        call qt_say
+        mov byte [qt_nv], 0     ; done
+.out:   pop r13
         pop r12
         pop rbx
+        ret
+
+; qt_fw: carry clear if this is the laptop whose NVIDIA power-off quiet knows: its DSDT
+; has the length, checksum and maker below, and the firmware's notes name the same power
+; and reset pads. rsi = the DSDT, 0 if there is none.
+qt_fw:  mov rax, PHYS
+        mov rsi, [acpi_rsdp]
+        test rsi, rsi
+        jz .none
+        mov rsi, [rsi + rax + 24] ; the XSDT
+        test rsi, rsi
+        jz .none
+        add rsi, rax
+        mov ecx, [rsi + 4]
+        sub ecx, 36
+        jbe .none
+        shr ecx, 3              ; its tables
+        jz .none
+        add rsi, 36
+.t:     mov rdi, [rsi]
+        add rdi, rax
+        cmp dword [rdi], 'FACP'
+        je .facp
+        add rsi, 8
+        dec ecx
+        jnz .t
+.none:  xor esi, esi
+        stc
+        ret
+.facp:  mov esi, [rdi + 40]     ; the DSDT,
+        cmp dword [rdi + 4], 148
+        jb .d
+        mov rdx, [rdi + 140]    ; or its 64-bit address, if there is one
+        test rdx, rdx
+        cmovnz rsi, rdx
+.d:     test rsi, rsi
+        jz .none
+        add rsi, rax
+        cmp dword [rsi], 'DSDT'
+        jne .none
+        cmp dword [rsi + 4], QT_DSDTN
+        jne .no
+        cmp byte [rsi + 9], QT_DSDTC
+        jne .no
+        cmp dword [rsi + 10], 'DELL'
+        jne .no
+        mov rdi, QT_GNVS
+        add rdi, rax
+        cmp dword [rdi], 0x140807       ; power pad GPP_H_7, on when high
+        jne .no
+        cmp byte [rdi + 4], 1
+        jne .no
+        cmp dword [rdi + 5], 0x14080A   ; reset pad GPP_H_10, in reset when low
+        jne .no
+        cmp byte [rdi + 9], 0
+        jne .no
+        clc
+        ret
+.no:    stc
+        ret
+
+; qt_fwno: say that the firmware (rsi = its DSDT, 0 for none) is not the one quiet knows.
+qt_fwno:
+        lea rdi, [qt_line]
+        push rsi
+        lea rsi, [qt_fwm]
+        call qt_cat
+        pop rsi
+        test rsi, rsi
+        jz .n
+        mov eax, [rsi + 10]     ; its maker, as the DSDT names it
+        stosd
+        mov ax, [rsi + 14]
+        stosw
+.n:     lea rsi, [qt_fwn]
+        call qt_cat
+        lea rsi, [qt_line]
+        mov rdx, rdi
+        sub rdx, rsi
+        jmp print
+
+; qt_cat: copy the text at rsi to rdi, without its 0.
+qt_cat: lodsb
+        test al, al
+        jz .r
+        stosb
+        jmp qt_cat
 .r:     ret
+
+; qt_map: rax = the physical address of a register, anywhere. rax = where to reach it:
+; its GiB shows at QT_IO, uncached, until the next call. Changes rcx.
+qt_map: mov rcx, rax
+        and rcx, -0x40000000
+        or rcx, 0x9B            ; present, writable, uncached, 1 GiB
+        mov [qt_pdpt], rcx
+        cmp qword [pml4 + 258 * 8], 0
+        jne .on
+        push rax
+        lea rax, [qt_pdpt]
+        call phys
+        or rax, 3
+        mov [pml4 + 258 * 8], rax
+        pop rax
+.on:    and eax, 0x3FFFFFFF
+        mov rcx, QT_IO
+        add rax, rcx
+        invlpg [rax]
+        ret
 
 ; qt_hex: write the low ecx hex digits of eax at rdi. Changes rax rcx rdx.
 qt_hex: mov edx, eax
@@ -466,15 +747,27 @@ qt_noswitch:    db " has no power switch", 0
 qt_rc6m:        db "quiet: graphics RC6 on in ", 0
 qt_rc6n:        db " of 2 GTs; its counter moved 0x", 0
 qt_rc6s:        db " in 7 s (0 = never rested)", 0
+qt_cut:         db " power cut (D3cold)", 0
+qt_uncut:       db " kept its power: the pad did not change", 0
+qt_fwm:         db "quiet: firmware ", 0
+qt_fwn:         db " is not the laptop quiet knows: the NVIDIA card keeps its power", 10, 0
+qt_padm:        db "quiet: the NVIDIA card's pads are not as that firmware leaves them: it keeps its power", 10
+qt_padm_n       equ $ - qt_padm
 
 section .bss
 qt_n:   resd 1                  ; the cards put to sleep
 qt_wait: resb 1                 ; TICKs until the read-back, 0 once done
 qt_gts: resb 1                  ; Intel GTs that took RC6
+qt_nv:  resb 1                  ; the NVIDIA power-off step (qt_nvstep), 0 when none
+qt_nvn: resb 1                  ; TICKs until that step
+qt_nvt: resb 1                  ; TICKs left to wait for the link
+qt_nvi: resd 1                  ; the NVIDIA card's place in qt_list, plus 1, or 0
 qt_rc6w: resd 1                 ; TICKs until the RC6 counter is read again
 qt_rc6a: resd 1                 ; the counter when RC6 was turned on
 qt_mmio: resq 1                 ; the Intel card's registers, through PHYS
         alignb 8
 qt_list: resq QT_MAX            ; each: vendor and device; bus * 32 + slot, function, capability
 qt_line: resb 128               ; a line it says
+        alignb 4096
+qt_pdpt: resq 512               ; the page table that shows a register's GiB at QT_IO
 section .text

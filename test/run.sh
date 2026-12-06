@@ -203,6 +203,9 @@ has "quiet: 00:02.0 1234:1111 shows the screen: awake" && has " 1234:1111 has no
     && has " 8086:10d3 asleep (D3hot)" && has " 1b36:0010 asleep (D3hot)" \
     && ok "quiet puts the cards no brick drives to sleep (a network card, an NVMe disk) and keeps the screen's" \
     || bad "quiet puts the cards no brick drives to sleep (a network card, an NVMe disk) and keeps the screen's"
+has "quiet: firmware BOCHS  is not the laptop quiet knows" \
+    && ok "the NVIDIA power-off reads the firmware's DSDT and leaves other machines alone" \
+    || bad "the NVIDIA power-off reads the firmware's DSDT and leaves other machines alone"
 type_line pwd
 seen "/" && ok "bare runs pwd" || bad "bare runs pwd"
 red=$(ink "$T/c.ppm" ff0000)

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.95 (2026-12-06)
+
+- The quiet brick cuts the power of a laptop's NVIDIA card (D3cold), on
+  one laptop only: it first checks that the firmware's DSDT has that
+  laptop's length, checksum and maker, and that the firmware names the
+  same power and reset pads. Then it runs the firmware's own steps, one
+  per 10 ms tick: the root port 00:01.0 to D3hot, its link to L2/L3
+  Ready, the card into reset, its clock off, its power off. On any other
+  machine it does nothing and says why.
+
 ## 0.0.94 (2026-12-06)
 
 - The walls cost almost nothing again. The linux brick's 839 pages now

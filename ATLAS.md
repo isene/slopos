@@ -69,7 +69,7 @@ table). The base hands it only the types it hears.
 | keyboard | 209 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
 | usb | 1,732 | the xHCI USB chip: keyboards, mice, hubs, one stick |
 | timer | 119 | the PIT chip, or the HPET when the PIT stands still: a `TICK` 100 times a second |
-| quiet | 480 | cards no brick drives: asleep from the start; RC6 for Intel graphics (0x7Dxx); started again if it breaks |
+| quiet | 773 | cards no brick drives: asleep from the start; RC6 for Intel graphics (0x7Dxx); NVIDIA power cut (D3cold) on one laptop's firmware; started again if it breaks |
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
@@ -78,8 +78,8 @@ table). The base hands it only the types it hears.
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 16,488 lines of assembly. The linux brick is
-66% of them.
+The base and the bricks come to 16,781 lines of assembly. The linux brick is
+65% of them.
 
 ### A key press, step by step
 
