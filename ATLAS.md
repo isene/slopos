@@ -40,7 +40,7 @@ is the same map to click through, with the plan to split the linux brick.
    loop that never ends, a card that never answers), says so on the console, and tells
    the others with `FAULT`; the linux brick lists why in `/proc/bricks`. A brick marked
    `RESTART` in `bricks.inc` gets its memory zeroed and START again, three times
-   at most; the serial, keyboard, usb, disk, sound and net bricks are, and after a disk restart the linux
+   at most; the serial, keyboard, usb, timer, disk, sound and net bricks are, and after a disk restart the linux
    brick saves every file again. It
    refuses a send or an interrupt line that a brick's manifest does not name, and
    says so.
@@ -61,17 +61,17 @@ table). The base hands it only the types it hears.
 | screen | 765 | the screen UEFI handed over: draws `TEXT` in the 8x13 font, and the pictures and pointer frame lends with `PICTURE` and `POINTER` |
 | keyboard | 198 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
 | usb | 1,730 | the xHCI USB chip: keyboards, mice, hubs, one stick |
-| timer | 107 | the PIT chip, or the HPET when the PIT stands still: a `TICK` 100 times a second |
+| timer | 119 | the PIT chip, or the HPET when the PIT stands still: a `TICK` 100 times a second |
 | quiet | 353 | cards no brick drives: asleep from the start |
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 10,435 | Linux programs (below) |
+| linux | 10,448 | Linux programs (below) |
 | net | 310 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 15,702 lines of assembly. The linux brick is
+The base and the bricks come to 15,727 lines of assembly. The linux brick is
 67% of them.
 
 ### A key press, step by step

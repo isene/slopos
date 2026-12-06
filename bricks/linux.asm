@@ -248,6 +248,7 @@ lx_size:
 
 lx_tick:                        ; wake the programs whose time has come
         mov rax, [rdi + 8]
+        add rax, [lx_tbase]
         mov [lx_now], rax
         mov rcx, [lx_tcpdue]    ; and send again what TCP heard nothing back about
         test rcx, rcx
@@ -7378,6 +7379,10 @@ lx_fault:
         cmp dword [rdi + 8], net_id
         je lx_ntfault
 %endif
+%ifdef timer_id
+        cmp dword [rdi + 8], timer_id
+        je lx_tmfault
+%endif
         mov ecx, [lx_ddrive]
         test ecx, ecx
         jz linux.ret
@@ -7393,6 +7398,13 @@ lx_fault:
         test rcx, rcx
         jz lx_doff
         jmp rcx
+
+; lx_tmfault: the timer brick broke. Started again, it counts from 0, so what it sends
+; from now on goes on top of the last time it gave: the clock never runs back.
+lx_tmfault:
+        mov rax, [lx_now]
+        mov [lx_tbase], rax
+        ret
 
 ; lx_pbricks: /proc/bricks: a line per brick, in the order they hear a message, with why
 ; the base unplugged it if it did.
@@ -10339,6 +10351,7 @@ lx_kevs:        resb 128 * 24   ; input events from the keyboard
 lx_free:        resq 32768 / 64 ; a bit per free 2 MiB of memory
 lx_rings:       resq 1          ; where the channels' bytes are
 lx_now:         resq 1          ; ms since boot
+lx_tbase:       resq 1          ; added to each TICK's time: lx_now when the timer broke
 lx_total:       resq 1          ; how many 2 MiB pieces there were at start
 lx_epoch:       resq 1          ; seconds since 1970 at boot
 lx_cur:         resq 1          ; the program running now, 0 for none

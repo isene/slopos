@@ -417,6 +417,15 @@ seen_re "brick serial broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again"
     && type_line "echo SER\"\"IAL back" && seen "SERIAL back" \
     && ok "a serial brick that breaks is started again, and the console types and shows" \
     || bad "a serial brick that breaks is started again, and the console types and shows"
+type_line "dash -c 'read u x < /proc/uptime; echo UP1 \${u%.*}'"
+seen_re "UP1 [0-9]+" && u1=$(lines | grep -a '^UP1 ' | tail -1) && u1=${u1#UP1 }
+printf '\002\025' >&3            # the test image's timer brick breaks on Ctrl-B; Ctrl-U
+                                 # takes it out of bare's line
+seen_re "brick timer broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+    && type_line "dash -c 'sleep 1; read u x < /proc/uptime; echo UP2 \${u%.*}'" && seen_re "UP2 [0-9]+" \
+    && u2=$(lines | grep -a '^UP2 ' | tail -1) && u2=${u2#UP2 } && [ "$u2" -ge "$((u1 + 1))" ] \
+    && ok "a timer brick that breaks is started again: sleep wakes, and the clock goes on ($u1 s, then $u2 s)" \
+    || bad "a timer brick that breaks is started again: sleep wakes, and the clock goes on (${u1:-} s, then ${u2:-} s)"
 type_line "pwd > /tmp/gone"
 type_line "pwd > /README.md"
 type_line "dash -c 'sync && echo SY\"\"NCED'"     # no wait after it: the restart below needs sync

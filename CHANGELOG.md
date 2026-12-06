@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.67 (2026-12-06)
+
+- The timer brick is started again when it breaks. It counts from 0
+  again, so the linux brick adds the last time it had to each TICK from
+  then on (lx_tbase): the clock never runs back, and timers set before
+  the break still fire.
+- New check: the timer brick breaks on Ctrl-B in the test image, `sleep 1`
+  wakes, and /proc/uptime is higher than before the break. It fails on
+  0.0.66.
+
 ## 0.0.66 (2026-12-06)
 
 - The serial brick is started again when it breaks, so the console on
