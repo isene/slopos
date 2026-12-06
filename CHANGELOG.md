@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.33 (2026-12-06)
+
+- The net brick: QEMU's virtio network card left the linux brick for a
+  brick of its own (`bricks/net.asm`). Each frame that comes in goes to
+  the linux brick as `FRAME`, lent by its address. The net brick sits
+  after linux in `bricks.inc`, so it hears its own `FRAME` last and only
+  then gives the memory back to the card.
+- The linux brick lends a frame to send with `WIRE`. Once the card has
+  all 16, the net brick asks for an interrupt and gives the sent ones
+  back with `SENT`. The first `SENT`, at start, says there is a card and
+  carries its MAC address.
+- `send` now says whether the queue took the message. A frame lost on a
+  full queue goes straight back to the card, instead of being lost for
+  good.
+- The linux brick no longer handles any interrupt. One driver is left
+  inside it: the screen copy.
+
 ## 0.0.32 (2026-12-06)
 
 - The sound brick: the AC97 card left the linux brick for a brick of its

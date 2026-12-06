@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.32-blue)
+![Version](https://img.shields.io/badge/version-0.0.33-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -42,8 +42,10 @@ The whole design fits in six lines:
    its bricks, and no memory allocator: every buffer has a fixed size.
    Only the linux brick hands out memory, to the programs it runs.
 3. **One message shape.** 32 bytes: a type, a number `n`, and three data
-   words. Text rides inside the message, 24 bytes at a time. A disk or
-   sound request lends its memory by address instead, until the answer.
+   words. Text rides inside the message, 24 bytes at a time. A disk,
+   sound or network request lends its memory by address instead, until
+   the answer. A frame that comes in is lent until its message has
+   passed every brick, so the network brick comes last.
 4. **One rule.** Every brick hears every message. It acts on the types it
    knows and ignores the rest. No brick knows another brick exists.
 5. **One loop.** Take the oldest message and hand it to each brick in
@@ -72,6 +74,7 @@ as a map to click through, with the plan to split the linux brick.
 | sound    | Drives QEMU's AC97 card: plays the samples `SOUND` lends it, and gives them back with `ROOM` once played (comes with the linux brick) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
 | linux    | Runs Linux programs, answering their system calls: bare (`make bare`) or the CHasm desktop (`make desk`) |
+| net      | Drives QEMU's virtio network card: sends `FRAME` for each frame that comes in, sends the ones `WIRE` lends it, and gives them back with `SENT` (comes with the linux brick, after it) |
 
 ## The message types
 
@@ -94,6 +97,9 @@ as a map to click through, with the plan to split the linux brick.
 | `DRIVE` | A disk is there: `n` is which, the first data word its sectors |
 | `SOUND` | Play samples (16-bit stereo, 48 kHz): `n` is the bytes, the first data word where they are (lent until `ROOM`) |
 | `ROOM`  | The sound card played `n` of the lent buffers; at start, it is there and takes `n` at once |
+| `FRAME` | A network frame came in: `n` is the bytes, the first data word where it is (lent until the message has passed every brick) |
+| `WIRE`  | Send a network frame: `n` is the bytes, the first data word where it is (lent until `SENT`) |
+| `SENT`  | The network card sent `n` of the lent frames; at start, it is there, takes `n` at once, and the first data word is its MAC address |
 
 New types go in `types.inc`.
 
@@ -118,7 +124,8 @@ hello:  cmp dword [rdi], KEY
 Add `BRICK hello` to `bricks.inc` and run `make`. A brick keeps `rbx`,
 `rbp` and `r12` to `r15` as it found them. The base offers:
 
-- `send`: post a message (`edi` type, `esi` n, `rdx`, `rcx`, `r8` data).
+- `send`: post a message (`edi` type, `esi` n, `rdx`, `rcx`, `r8` data);
+  `eax` is 0, or -1 when the queue was full and the message is lost.
 - `print`: send `rdx` bytes from `rsi` as `TEXT`.
 - `irq_on`: let hardware interrupt line `edi` through.
 - `power`: reboot (`edi` 0) or switch off (`edi` 2).

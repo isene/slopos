@@ -170,7 +170,6 @@ LX_CRTC  equ 31                 ; the screen device's parts, as DRM numbers them
 LX_ENC   equ 32
 LX_CONN  equ 33
 
-NET_BUFS equ 16                 ; frames that can wait to come in, and to go out
 NET_ME   equ 0x0F02000A         ; 10.0.2.15, QEMU's address for its guest, as the wire has it
 NET_GW   equ 0x0202000A         ; 10.0.2.2, its gateway
 TC_STATE equ 0                  ; a TCP connection: dd one of the TS_ below, 0 if free
@@ -201,14 +200,14 @@ TF_APP   equ 2                  ; the program has closed it
 TF_ACK   equ 4                  ; a segment found no free buffer: send again (net_kick)
 
 linux:  mov eax, [rdi]
-        cmp eax, ROOM
+        cmp eax, SENT
         ja .ret
         lea rcx, [lx_on]
         jmp [rcx + rax * 8]
 .ret:   ret
-lx_on:  dq lx_start, lx_key, linux.ret, linux.ret, lx_irq, linux.ret, lx_run
+lx_on:  dq lx_start, lx_key, linux.ret, linux.ret, linux.ret, linux.ret, lx_run
         dq lx_size, lx_tick, lx_scan, linux.ret, lx_mouse, lx_done, linux.ret, lx_drive
-        dq linux.ret, lx_room
+        dq linux.ret, lx_room, lx_frame, linux.ret, lx_sent
 
 lx_size:
         mov eax, [rdi + 4]
@@ -532,7 +531,6 @@ lx_start:
         xor edx, edx
         wrmsr
         call lx_rtc
-        call lx_netinit
         mov byte [lx_last], 10  ; the cursor starts at the left edge
         mov byte [lx_dlist], 1  ; the disks bricks found say so now, with DRIVE; this
         mov edi, DRIVE          ; ends the list, and lx_dpick then loads the files from
@@ -5377,7 +5375,7 @@ lx_socket:                      ; socket(domain, type, protocol)
         mov eax, FT_SOCK
         call lx_fnew
         jmp lx_install
-.inet:  cmp dword [lx_nio], 0
+.inet:  cmp byte [lx_neton], 0
         je .af
         mov eax, esi
         and eax, 15
@@ -6259,218 +6257,45 @@ lx_dspctl:
 .notty: mov rax, -25
         ret
 
-; ---- The network: QEMU's virtio card, and TCP over IPv4 ----
-; One card on PCI bus 0, driven the legacy way, through I/O ports: queue 0 brings
-; frames in, queue 1 sends them. Our address is the one QEMU gives its guest, and
-; every packet goes to its gateway. A TCP connection has two channels, as a socket
-; has, with the network at their other end, so read, write and poll work unchanged.
+; ---- The network: TCP and UDP over IPv4 ----
+; The net brick drives the card: FRAME brings each frame in, WIRE lends it one to send,
+; and SENT gives those back. Our address is the one QEMU gives its guest, and every
+; packet goes to its gateway. A TCP connection has two channels, as a socket has, with
+; the network at their other end, so read, write and poll work unchanged.
 
-; lx_netinit: find the card, give it its queues and buffers, and switch it on.
-lx_netinit:
-        push rbx
-        xor ebx, ebx
-.slot:  xor ecx, ecx
-        call pci
-        cmp eax, 0x10001AF4     ; virtio (0x1AF4), a network card (0x1000)
-        je .found
-        inc ebx
-        cmp ebx, 32
-        jb .slot
-        jmp .out                ; no card: no network, and no work for it
-.found: mov ecx, 0x3C
-        call pci
-        movzx eax, al
-        mov [lx_nirq], eax      ; its interrupt line
-        mov ecx, 4
-        call pci
-        or eax, 5               ; it may answer I/O and reach memory itself
-        out dx, ax
-        mov ecx, 0x10
-        call pci
-        and eax, 0xFFFC
-        mov [lx_nio], eax       ; its registers, as I/O ports
-        lea edx, [rax + 0x12]
-        xor eax, eax            ; status: start again from nothing
-        out dx, al
-        mov al, 3               ; then: seen, and a driver knows it
-        out dx, al
-        sub edx, 0x12 - 4
-        mov eax, 1 << 5         ; the one feature we take: it tells its MAC address
-        out dx, eax
-        xor ebx, ebx            ; its two queues
-.q:     mov edx, [lx_nio]
-        add edx, 0x0E
-        mov eax, ebx
-        out dx, ax
-        sub edx, 2
-        in ax, dx               ; the queue's size, which the card sets
-        movzx eax, ax
-        cmp eax, NET_BUFS
-        jb .off
-        cmp eax, 256
-        ja .off
-        mov [lx_vqn + rbx * 4], eax
-        imul edi, ebx, 3 * 4096
-        lea rdi, [lx_vq + rdi]  ; its descriptors, 16 bytes each
-        shl eax, 4
-        lea rcx, [rdi + rax]
-        mov [lx_vqa + rbx * 8], rcx     ; then the buffers it may take
-        mov eax, [lx_vqn + rbx * 4]
-        imul eax, eax, 18
-        add eax, 6 + 4095
-        and eax, -4096
-        add rax, rdi
-        mov [lx_vqu + rbx * 8], rax     ; and on a new page, those it is done with
-        mov rax, rdi
-        call phys
-        shr rax, 12
-        mov edx, [lx_nio]
-        add edx, 8
-        out dx, eax             ; where the queue is, in pages
-        inc ebx
-        cmp ebx, 2
-        jb .q
-        xor ecx, ecx            ; buffer i is descriptor i of both queues
-.d:     mov eax, ecx
-        shl eax, 11
-        lea rax, [lx_nbufs + rax]
-        call phys
-        mov edx, ecx
-        shl edx, 4
-        mov [lx_vq + rdx], rax  ; in: the card writes it
-        mov dword [lx_vq + rdx + 8], 2048
-        mov word [lx_vq + rdx + 12], 2
-        add rax, NET_BUFS * 2048
-        mov [lx_vq + 3 * 4096 + rdx], rax       ; out
-        mov rsi, [lx_vqa]
-        mov [rsi + 4 + rcx * 2], cx
-        inc ecx
-        cmp ecx, NET_BUFS
-        jb .d
-        mov word [rsi + 2], NET_BUFS
-        mov rsi, [lx_vqa + 8]
-        mov word [rsi], 1       ; no interrupt for frames sent
-        mov edx, [lx_nio]
-        add edx, 0x14
-        lea rdi, [lx_mac]
-        mov ecx, 6
-.mac:   in al, dx
-        stosb
-        inc edx
-        loop .mac
+; lx_frame: a frame came in, lent by the net brick until this message has passed.
+lx_frame:
+        mov esi, [rdi + 4]
+        mov rax, PHYS
+        add rax, [rdi + 8]
+        mov rdi, rax
+        jmp net_frame
+
+; lx_sent: the card sent n frames out, so their buffers are free again. The first SENT
+; says there is a card, with its MAC: then ask who the gateway is.
+lx_sent:
+        mov eax, [rdi + 4]
+        add [lx_txfree], eax
+        cmp byte [lx_neton], 0
+        jne .on
+        mov byte [lx_neton], 1
+        mov rax, [rdi + 8]
+        mov [lx_mac], eax
+        shr rax, 32
+        mov [lx_mac + 4], ax
         mov dword [lx_gwmac], -1        ; the gateway's MAC: everyone's, until it answers
         mov word [lx_gwmac + 4], -1
-        mov edx, [lx_nio]
-        add edx, 0x12
-        mov al, 7               ; status: ready
-        out dx, al
-        sub edx, 2
-        xor eax, eax            ; queue 0 has buffers
-        out dx, ax
-        mov ecx, [lx_nirq]      ; its line fires on an edge: as a level, the 8259 would
-        mov edx, 0x4D0          ; ask again and again until the brick read the cause
-        cmp ecx, 8
-        jb .e
-        inc edx
-        sub ecx, 8
-.e:     in al, dx
-        btr eax, ecx
-        out dx, al
-        mov edi, [lx_nirq]
-        call irq_on
-        lea rsi, [lx_gwmac]     ; ask who the gateway is
+        lea rsi, [lx_gwmac]
         mov edx, NET_GW
         mov ecx, 1
-        call net_arpout
-        jmp .out
-.off:   mov edx, [lx_nio]       ; a queue we cannot use: no network
-        add edx, 0x12
-        mov al, 0x80
-        out dx, al
-        mov dword [lx_nio], 0
-.out:   pop rbx
-        ret
-
-; lx_irq: an interrupt. The card's: take in every frame it has filled, and give the
-; buffers back.
-lx_irq: cmp dword [lx_nio], 0
-        je linux.ret
-        mov eax, [rdi + 4]
-        cmp eax, [lx_nirq]
-        jne linux.ret
-        mov edx, [lx_nio]
-        add edx, 0x13
-        in al, dx               ; reading the cause lowers the line
-        push rbx
-        push r12
-        xor r12d, r12d          ; buffers given back
-.next:  mov rsi, [lx_vqu]
-        mov ax, [rsi + 2]
-        cmp ax, [lx_nrxn]
-        je .done
-        movzx ecx, word [lx_nrxn]
-        inc word [lx_nrxn]
-        mov edx, [lx_vqn]
-        dec edx
-        and ecx, edx
-        mov ebx, [rsi + 4 + rcx * 8]    ; which buffer
-        and ebx, NET_BUFS - 1
-        mov esi, [rsi + 8 + rcx * 8]    ; and how much it holds
-        mov eax, ebx
-        shl eax, 11
-        lea rdi, [lx_nbufs + rax + 10]  ; past the virtio header
-        sub esi, 10
-        jbe .back
-        call net_frame
-.back:  mov rsi, [lx_vqa]
-        movzx eax, word [rsi + 2]
-        mov edx, [lx_vqn]
-        dec edx
-        and edx, eax
-        mov [rsi + 4 + rdx * 2], bx
-        inc eax
-        mov [rsi + 2], ax
-        inc r12d
-        jmp .next
-.done:  test r12d, r12d
-        jz .r
-        mov edx, [lx_nio]
-        add edx, 0x10
-        xor eax, eax            ; queue 0 has buffers again
-        out dx, ax
-.r:     pop r12
-        pop rbx
-        cmp byte [lx_txwait], 0
+        jmp net_arpout
+.on:    cmp byte [lx_txwait], 0
         jne net_kick
         ret
 
-; net_full: every buffer out is with the card, which sends them when QEMU gets to it.
-; Ask for an interrupt once it has sent some; net_kick then sends what had to wait.
-net_full:
-        mov byte [lx_txwait], 1
-        mov rax, [lx_vqa + 8]
-        mov word [rax], 0       ; interrupts for frames sent, for now
-        mfence
-        mov rax, [lx_vqu + 8]   ; it may have sent them all before it saw that:
-        mov dx, [lx_ntxn]       ; then make the interrupt ourselves
-        sub dx, [rax + 2]
-        cmp dx, NET_BUFS
-        jae .r
-        mov edi, IRQ
-        mov esi, [lx_nirq]
-        jmp send
-.r:     ret
-
-; net_kick: buffers out may be free again: send what waited for one.
+; net_kick: buffers out are free again: send what waited for one.
 net_kick:
-        mov rax, [lx_vqu + 8]
-        mov dx, [lx_ntxn]
-        sub dx, [rax + 2]
-        cmp dx, NET_BUFS
-        jae .r                  ; all still out
         mov byte [lx_txwait], 0
-        mov rax, [lx_vqa + 8]
-        mov word [rax], 1       ; no interrupts for frames sent again
         push rbx
         lea rbx, [lx_tcbs]
 .t:     cmp dword [rbx + TC_STATE], TS_EST
@@ -6484,7 +6309,7 @@ net_kick:
         cmp rbx, rax
         jb .t
         pop rbx
-.r:     ret
+        ret
 
 ; net_frame: a frame that came in at rdi, esi bytes long.
 net_frame:
@@ -6624,45 +6449,40 @@ net_eth:
         stosw
         ret
 
-; net_txbuf: rdi = room for the next frame out, past its virtio header, or 0 when
-; every buffer is still out. Changes rax.
+; net_txbuf: rdi = room for the next frame out, or 0 while the card has every buffer.
+; Changes rax.
 net_txbuf:
-        mov rdi, [lx_vqu + 8]
-        mov ax, [lx_ntxn]
-        sub ax, [rdi + 2]       ; given to the card, less those it sent
         xor edi, edi
-        cmp ax, NET_BUFS
-        jae .r
-        movzx eax, word [lx_ntxn]
+        cmp dword [lx_txfree], 0
+        je .r
+        movzx eax, byte [lx_ntxw]
         and eax, NET_BUFS - 1
         shl eax, 11
-        lea rdi, [lx_nbufs + NET_BUFS * 2048 + rax + 10]
-        xor eax, eax
-        mov [rdi - 10], rax     ; the virtio header: nothing for the card to do
-        mov [rdi - 2], ax
+        lea rdi, [lx_ntx + rax]
 .r:     ret
 
-; net_send: hand the frame from net_txbuf, edx bytes long, to the card.
+; net_send: lend the card the frame from net_txbuf, edx bytes long, with WIRE.
+; Changes rax, rdx, rdi.
 net_send:
-        movzx eax, word [lx_ntxn]
-        mov ecx, eax
-        and ecx, NET_BUFS - 1   ; its buffer and descriptor
-        mov rdi, rcx
-        shl rdi, 4
-        add edx, 10
-        mov [lx_vq + 3 * 4096 + rdi + 8], edx
-        mov rdi, [lx_vqa + 8]
-        mov edx, [lx_vqn + 4]
-        dec edx
-        and edx, eax
-        mov [rdi + 4 + rdx * 2], cx
-        inc eax
-        mov [lx_ntxn], ax
-        mov [rdi + 2], ax
-        mov edx, [lx_nio]
-        add edx, 0x10
-        mov eax, 1              ; queue 1 has a frame
-        out dx, ax
+        push rsi
+        push r9
+        push r10
+        mov esi, edx
+        movzx eax, byte [lx_ntxw]
+        and eax, NET_BUFS - 1
+        shl eax, 11
+        lea rax, [lx_ntx + rax]
+        call phys
+        mov rdx, rax
+        mov edi, WIRE
+        call send
+        test eax, eax
+        jnz .r                  ; lost on a full queue, as a frame on a wire can be
+        inc byte [lx_ntxw]
+        dec dword [lx_txfree]
+.r:     pop r10
+        pop r9
+        pop rsi
         ret
 
 ; net_sum: add ecx bytes at rsi to the sum in eax, as the Internet checksum adds.
@@ -7008,7 +6828,7 @@ tcp_send:
         test rdi, rdi
         jnz .go
         or dword [rbx + TC_FLAGS], TF_ACK
-        call net_full
+        mov byte [lx_txwait], 1 ; SENT sends it again (net_kick)
         xor eax, eax
         jmp .r
 .go:    lea rsi, [lx_gwmac]
@@ -8837,8 +8657,6 @@ lx_passseq:     resd 1          ; the order fds were passed in
 lx_pass:        resb LX_PASS * PS_SIZE
 lx_mems:        resb LX_MEMS * MO_LEN
                 alignb 8
-lx_vqa:         resq 2          ; the card's queues: where each lists the buffers it may
-lx_vqu:         resq 2          ; take, and where it lists those it is done with
 lx_tcpdue:      resq 1          ; when the first TCP timer is due, 0 for none
 lx_dnext:       resq 1          ; when to save the files that changed, 0 for no disk
 lx_dused:       resq 1          ; the bytes of lx_ram in use, as the disk has it
@@ -8854,12 +8672,10 @@ lx_fbusy:       resb 1          ; 1 while a save runs
 lx_fp:          resd 1          ; the next piece it looks at
                 alignb 512      ; so a USB transfer of it stays inside 64 KiB
 lx_dsec:        resb 512        ; the first sector of the files' place
-lx_vqn:         resd 2          ; and their sizes
-lx_nio:         resd 1          ; the network card's I/O ports, 0 for no card
-lx_nirq:        resd 1          ; its interrupt line
+lx_txfree:      resd 1          ; buffers out not lent to the card
 lx_nport:       resw 1          ; the last port of our own given out
-lx_nrxn:        resw 1          ; frames taken in
-lx_ntxn:        resw 1          ; frames sent
+lx_ntxw:        resb 1          ; the next buffer out to fill
+lx_neton:       resb 1          ; there is a network card: its SENT came
 lx_mac:         resb 6          ; our MAC address
 lx_gwmac:       resb 6          ; the gateway's, all ones until it answers
 lx_txwait:      resb 1          ; 1: a segment waits for a buffer out
@@ -8906,8 +8722,7 @@ lx_pbuf:        resb 256        ; a whole path, made by lx_find
 lx_nbuf:        resb 112        ; a socket name
 lx_line:        resb 128        ; a message being put together
         alignb 4096
-lx_vq:          resb 2 * 3 * 4096       ; the card's two queues
-lx_nbufs:       resb 2 * NET_BUFS * 2048        ; frames in, then frames out
+lx_ntx:         resb NET_BUFS * 2048    ; frames out, lent to the card with WIRE
 lx_pds:         resb LX_PROCS * 4096    ; each program's table of page directories
 lx_args:        resb LX_ARGS    ; dd words, dd settings, then the strings
                 resb 8192       ; a stack for execve and endings, off the program's own

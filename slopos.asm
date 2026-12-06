@@ -253,6 +253,7 @@ bus_loop:
 
 ; send: put a message on the queue for every brick.
 ; edi = type, esi = n, rdx, rcx, r8 = the three data words.
+; eax = 0, or -1 if the queue was full and the message is lost. Changes r9, r10.
 send:   pushfq
         cli
         mov eax, [q_tail]
@@ -268,9 +269,11 @@ send:   pushfq
         mov [r10 + 16], rcx
         mov [r10 + 24], r8
         mov [q_tail], r9d
+        xor eax, eax
         popfq
         ret
 .full:  inc dword [q_lost]
+        or eax, -1
         popfq
         ret
 

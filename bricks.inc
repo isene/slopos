@@ -14,6 +14,7 @@ BRICK timer
 BRICK disk              ; QEMU's virtio disk, for the files programs make
 BRICK sound             ; an AC97 card, for /dev/dsp
 BRICK linux             ; make bare / make desk: runs Linux programs in place of shell
+BRICK net               ; QEMU's virtio network card; after linux, which reads its frames
 %else
 BRICK shell
 %endif

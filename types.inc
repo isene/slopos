@@ -27,3 +27,9 @@ SOUND   equ 15  ; play: n = bytes of 16-bit stereo samples at 48 kHz, a = where 
 ROOM    equ 16  ; a sound card played n of the buffers SOUND lent, in the order lent. At
                 ; START it says it is there, with n = the buffers it takes at once
 SD_BUFS equ 32  ; the buffers a sound card takes at once (AC97 lists 32)
+FRAME   equ 17  ; a frame came in: n = bytes, a = where (physical), lent until the message
+                ; has passed every brick (the net brick hears it last, then takes it back)
+WIRE    equ 18  ; send a frame: n = bytes, a = where (physical), lent until SENT gives it back
+SENT    equ 19  ; a network card sent n of the frames WIRE lent, in the order lent. At START
+                ; it says it is there, with n = the frames it takes at once, a = its MAC
+NET_BUFS equ 16 ; the frames a network card takes at once

@@ -2,7 +2,7 @@
 
 A map of SlopOS: its parts, how a key press travels through them, how it
 compares with Linux and BSD, and where each file lives. It is kept up to
-date with each release (this is 0.0.32). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
+date with each release (this is 0.0.33). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
 is the same map to click through, with the plan to split the linux brick.
 
 ## The picture
@@ -17,7 +17,7 @@ is the same map to click through, with the plan to split the linux brick.
         │ each message goes to every brick, in the order bricks.inc lists them
         ▼
   serial   screen   keyboard   usb ─┬─ shell          (make)
-                                    └─ timer, disk, sound, linux  (make bare, make desk)
+                                    └─ timer, disk, sound, linux, net  (make bare, make desk)
                                                              │ answers system calls
                                                              ▼
                          Linux programs, unchanged: bare, show, scribe, frame,
@@ -28,7 +28,7 @@ is the same map to click through, with the plan to split the linux brick.
 
 ### The base
 
-`slopos.asm` (674 lines) does five jobs and nothing else:
+`slopos.asm` (677 lines) does five jobs and nothing else:
 
 1. Boots as a UEFI program, takes the screen and the memory map, and leaves UEFI.
 2. Builds its own page tables and moves itself to `0xFFFFFFFF80000000`.
@@ -55,11 +55,12 @@ the table).
 | disk | 199 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 141 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 261 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 8,915 | Linux programs, and the drivers they need (below) |
+| linux | 8,730 | Linux programs, and the screen device they draw on (below) |
+| net | 290 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 8 | breaks on purpose, so `make test` can watch the base unplug it |
 
-The base and the bricks come to 12,810 lines of assembly. The linux brick is
-70% of them.
+The base and the bricks come to 12,918 lines of assembly. The linux brick is
+68% of them.
 
 ### A key press, step by step
 
@@ -93,25 +94,25 @@ loop, and a busy program cannot keep the keyboard brick from hearing keys.
 
 | Part | What it does | Starts at line |
 |------|--------------|---------------:|
-| Start | finds memory, sets up the system call entry, starts the first program | 393 |
-| Running programs | `RESUME`, switching between programs, the 10 ms turn | 687 |
-| System calls | the table: 130 Linux calls, by Linux's own numbers | 911 |
-| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1093 |
-| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1516 |
-| Time | the clocks, `nanosleep` | 2638 |
-| Open files | the table of open files each program has | 2725 |
-| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 2982 |
-| Reading and writing | `read` and `write` for each kind of file | 3679 |
-| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4020 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 4643 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 5033 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 5370 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 5847 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 6141 |
-| The network | QEMU's virtio card, IPv4, TCP and UDP | 6262 |
-| Waiting on many files | `poll` and `epoll` | 7714 |
-| Device settings | `ioctl` for terminals, the screen and input | 8035 |
-| `/dev/dri/card0` | one screen, one mode, pictures copied to the real screen | 8272 |
+| Start | finds memory, sets up the system call entry, starts the first program | 392 |
+| Running programs | `RESUME`, switching between programs, the 10 ms turn | 685 |
+| System calls | the table: 130 Linux calls, by Linux's own numbers | 909 |
+| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1091 |
+| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1514 |
+| Time | the clocks, `nanosleep` | 2636 |
+| Open files | the table of open files each program has | 2723 |
+| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 2980 |
+| Reading and writing | `read` and `write` for each kind of file | 3677 |
+| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4018 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 4641 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 5031 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 5368 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 5845 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 6139 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 6260 |
+| Waiting on many files | `poll` and `epoll` | 7534 |
+| Device settings | `ioctl` for terminals, the screen and input | 7855 |
+| `/dev/dri/card0` | one screen, one mode, pictures copied to the real screen | 8092 |
 
 ## Memory
 
@@ -131,11 +132,12 @@ touches a part of its room.
 The README says no brick knows another exists, and that bricks never share
 memory. Four places bend that:
 
-- **Drivers inside the linux brick.** The network card and the screen
-  device live in the linux brick, since only Linux programs use them.
-- **Lent memory.** `DISK` and `SOUND` messages carry an address: 2 MiB to
-  read or write, or 4 KiB of samples. The brick that gets it uses it until
-  `DONE` or `ROOM`.
+- **A driver inside the linux brick.** The screen device lives in the
+  linux brick, since only Linux programs use it.
+- **Lent memory.** `DISK`, `SOUND`, `WIRE` and `FRAME` messages carry an
+  address: 2 MiB to read or write, 4 KiB of samples, or a network frame. The
+  brick that gets it uses it until `DONE`, `ROOM` or `SENT`. A `FRAME` is
+  lent until it has passed every brick, so the net brick sits after linux.
 - **The base's insides.** The linux brick hooks the timer (`tick_hook`) and
   page faults (`pf_hook`), and edits the base's page tables.
 - **No walls around programs.** Programs run in the CPU's most trusted mode,
@@ -216,7 +218,7 @@ Files come from three places, searched in this order:
 |------|-----------|--------|-----:|
 | `make` | none | serial, screen, keyboard, usb, shell | 20 KB |
 | `make test` | `-dTEST` | the same, plus crash | |
-| `make bare` | `-dBARE` | serial, screen, keyboard, usb, timer, linux; bare and the Fe2O3 programs | 15 MB |
+| `make bare` | `-dBARE` | serial, screen, keyboard, usb, timer, disk, sound, linux, net; bare and the Fe2O3 programs | 15 MB |
 | `make desk` | `-dDESK` | the same, plus the desktop's programs, settings and font | 30 MB |
 
 `make web` boots the desk image with a bigger `\files` that adds WebKit.
