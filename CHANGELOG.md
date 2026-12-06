@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.53 (2026-12-06)
+
+- Files that fill the memory no longer break the machine. A write that
+  would take the last 32 MiB gets ENOSPC, so the program writing sees a
+  full disk, and programs can still start. Before, the writer died with
+  "CPU fault 14" and no program could start until a restart.
+- `rm` gives a deleted file's memory back to programs, and so does the
+  last `close` of a file deleted while open; a new file that lands in
+  its place gets fresh memory. At start, the room the files left behind
+  goes back too.
+- A program that finds no free memory is ended with "found no free
+  memory and was ended" in place of "broke: CPU fault 14".
+- New check: `yes` fills the memory with a file; it gets ENOSPC, `wc`
+  on that file is ended for want of memory, `head` still starts, and
+  `rm` gives the memory back. It fails on 0.0.52.
+
 ## 0.0.52 (2026-12-06)
 
 - A brick that breaks or hangs in `make bare` or `make desk` is no longer

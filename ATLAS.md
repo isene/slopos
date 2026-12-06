@@ -62,12 +62,12 @@ table). The base hands it only the types it hears.
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 146 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 273 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 10,139 | Linux programs (below) |
+| linux | 10,279 | Linux programs (below) |
 | net | 294 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 15,232 lines of assembly. The linux brick is
+The base and the bricks come to 15,372 lines of assembly. The linux brick is
 67% of them.
 
 ### A key press, step by step
@@ -143,7 +143,7 @@ when it ends. `reboot` and `poweroff` wait the same way, then call the base's
 | `0x400000` to 64 GiB | the running program's own memory, with its own page tables |
 | `0xFFFF800000000000` up | all of the machine's memory, seen as one block, for the base and bricks |
 | `0xFFFFFFFF80000000` up | the base and the bricks, at fixed addresses |
-| the top GiB | files programs make, 2 MiB at a time |
+| the top GiB | files programs make, 2 MiB at a time; never the last 32 MiB, and a deleted file gives its pieces back |
 
 Every buffer in the base and the bricks has a fixed size. Only the linux
 brick hands out memory, and only to programs: 2 MiB the first time a program

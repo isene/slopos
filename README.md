@@ -179,7 +179,9 @@ that spins on a lock lets the thread holding it run.
 The files are built in: `/bin/bare`, `/bin/show`, the Fe2O3 programs and
 `/README.md`, plus the desktop's programs, settings and font with `make desk`.
 Programs can make, change, rename and delete files too. Those live in
-memory, which they get 2 MiB at a time as they grow, up to 1 GiB. About a
+memory, which they get 2 MiB at a time as they grow, up to 1 GiB. Files
+never take the last 32 MiB: a write gets ENOSPC there, so programs can
+still start, and a deleted file gives its memory back. About a
 second after a change they are on the disk `disk.img` (on a real PC, the
 stick's second partition), while programs run on, so they are back at the next start. A built-in file that was changed stays changed,
 and one that was deleted or renamed stays gone. Files

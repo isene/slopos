@@ -29,6 +29,7 @@ LX_PASS  equ 64                 ; fds on their way through sockets
 LX_MEMS  equ 64                 ; pieces of shared memory (memfd_create)
 LX_TCBS  equ 16                 ; TCP connections
 MO_N     equ 32                 ; 2 MiB pieces in each, so 64 MiB at most
+LX_KEEP  equ 16                 ; 2 MiB pieces a file may not take: room for programs to start
 LX_RAM   equ 0x40000000         ; room for files made while it runs: the top GiB of
 lx_ram   equ -LX_RAM            ; addresses, given memory 2 MiB at a time as they grow
 RAM_HDR  equ 280                ; such a file's entry: 24 bytes, a 256-byte path, then its bytes
@@ -900,11 +901,15 @@ lx_caught:
         lea rsi, [lx_broke]
         mov edx, [rsp]
         mov r12d, 11            ; as if killed by SIGSEGV
-        cmp byte [lx_over], 0
+        movzx eax, byte [lx_over]
+        test eax, eax
         je .say
-        mov byte [lx_over], 0   ; it wanted more than its share of memory: ended as
-        lea rsi, [lx_greedy]    ; Linux ends a program when memory runs out
-        mov edx, -1
+        mov byte [lx_over], 0   ; it wanted more than its share of memory, or there was
+        lea rsi, [lx_greedy]    ; none left: ended as Linux ends a program when memory
+        cmp eax, 1              ; runs out
+        je .kill
+        lea rsi, [lx_nomem]
+.kill:  mov edx, -1
         mov r12d, 9             ; SIGKILL
 .say:   call lx_note
         pop rsi
@@ -1500,7 +1505,7 @@ lx_slot:
 lx_map:
         call lx_pdfor
         test rax, rax
-        jz .r
+        jz .none
         cmp qword [rax], 0
         jne .ok
         push rax
@@ -1512,7 +1517,7 @@ lx_map:
         jae .over
         call lx_chunk           ; it keeps rcx and rdx
         test rax, rax
-        jz .r
+        jz .none
         inc dword [rcx + P_HELD]
         or rax, 0x87            ; present, writable, the program's, 2 MiB
         mov [rdx], rax
@@ -1520,6 +1525,8 @@ lx_map:
 .r:     ret
 .over:  mov byte [lx_over], 1   ; lx_caught says why it ends
         xor eax, eax
+        ret
+.none:  mov byte [lx_over], 2   ; or the machine had none left
         ret
 
 ; lx_pdfor: rdi = an address in the current program's room. rax = where the page entry
@@ -3497,6 +3504,8 @@ lx_fput:
         mov dword [rdi + F_TYPE], 0
         mov rcx, [rdi + F_A]
         mov rdx, [rdi + F_B]
+        cmp eax, FT_FILE
+        je .file
         cmp eax, FT_PIPER
         je .pr
         cmp eax, FT_PIPEW
@@ -3514,6 +3523,8 @@ lx_fput:
         cmp eax, FT_DSP
         je sd_queue             ; what is left plays
 .r:     ret
+.file:  mov rax, rcx            ; a file deleted while open goes now
+        jmp lx_gone
 .mem:   mov rax, rcx
         jmp mo_unref
 .pr:    shl ecx, 4
@@ -3948,9 +3959,58 @@ lx_unlink:                      ; unlink(path): the name goes; open files keep t
         cmp dword [rax + 16], DIR
         je lx_eisdir
         mov byte [rax + 24], 0
+        call lx_gone
         lea rsi, [lx_pbuf]
         call lx_tomb
         jmp lx_zero
+
+; lx_gone: rax = a file's entry, which just lost its name or its last open file. Once it
+; has neither, the 2 MiB pieces wholly inside its bytes go back to the machine, so
+; programs can have them; a new file that lands there gets fresh ones. Changes rax rcx
+; rdx rdi r9.
+lx_gone:
+        mov rcx, lx_ram
+        cmp rax, rcx
+        jb .r                   ; a built-in file
+        cmp byte [rax + 24], 0
+        jne .r                  ; it has a name
+        lea rdi, [lx_ofiles]
+        mov r9d, LX_FILES
+.o:     cmp dword [rdi + F_TYPE], FT_FILE
+        jne .on
+        cmp [rdi + F_A], rax
+        je .r                   ; still open
+.on:    add rdi, F_SIZE
+        dec r9d
+        jnz .o
+        lea rdi, [rax + RAM_HDR]
+        mov rcx, rax
+        add rcx, [rax]
+        jmp lx_give
+.r:     ret
+
+; lx_give: rdi = an address in lx_ram, rcx = where that part ends. The 2 MiB pieces
+; wholly in between go back to the machine. Changes rax rcx rdx rdi.
+lx_give:
+        add rdi, 0x1FFFFF
+        and rdi, -0x200000      ; the first whole piece
+        and rcx, -0x200000      ; past the last
+.g:     cmp rdi, rcx
+        jae .r
+        mov eax, edi
+        shr eax, 21
+        and eax, 511
+        mov rdx, [lx_rampd + rax * 8]
+        test rdx, rdx
+        jz .n
+        mov qword [lx_rampd + rax * 8], 0
+        invlpg [rdi]
+        shr rdx, 21
+        and edx, 0x7FFFFFF
+        bts [lx_free], rdx
+.n:     add rdi, 0x200000
+        jmp .g
+.r:     ret
 
 ; lx_tomb: the file named at rsi went. If a built-in file had that name, an entry in
 ; lx_ram keeps it, nameless so nothing finds it, and the built-in stays gone after a
@@ -4097,14 +4157,19 @@ lx_move:
 .new:   call lx_hole
         mov rdi, rax
         test rax, rax
-        jnz .fill               ; it keeps the distance to the next entry
+        jnz .hole               ; it keeps the distance to the next entry
         lea rax, [r12 + rdx + RAM_HDR + 8]      ; 8: the 0 that ends the list stays
         cmp rax, LX_RAM
         ja .full
         lea rdi, [lx_ram + r12]
+        call .room
+        jc .full
         lea rax, [rdx + RAM_HDR]
         add [lx_ram_used], rax
         mov [rdi], rax          ; the distance to the next entry
+        jmp .fill
+.hole:  call .room
+        jc .full
 .fill:  mov rax, [rbx + 8]
         mov [rdi + 8], rax
         mov eax, [rbx + 16]
@@ -4138,6 +4203,63 @@ lx_move:
 .full:  xor eax, eax
 .out:   pop r12
         pop rbx
+        ret
+
+; .room: memory for the header and the bytes at the new place (rdi), or CF = 1
+.room:  mov rcx, [rbx + 8]
+        lea rcx, [rdi + rcx + RAM_HDR + 8]
+        jmp lx_mem
+
+; lx_mem: rdi = where a write into lx_ram starts, rcx = where it ends. Give memory now
+; to each 2 MiB piece in between that has none, unless that would leave fewer than
+; LX_KEEP pieces for programs to start: then CF = 1, nothing is given, and the write gets
+; ENOSPC where it would have broken with a page fault. Keeps every register.
+lx_mem:
+        push rax
+        push rcx
+        push rdx
+        push rsi
+        push r8
+        cmp rdi, rcx
+        jae .ok                 ; nothing to write: CF = 0
+        mov rsi, rdi
+        shr rsi, 21             ; the first piece
+        dec rcx
+        shr rcx, 21             ; and the last
+        xor r8d, r8d            ; r8 = the pieces with no memory
+        mov rdx, rsi
+.c:     mov eax, edx
+        and eax, 511
+        cmp qword [lx_rampd + rax * 8], 1
+        adc r8d, 0
+        inc rdx
+        cmp rdx, rcx
+        jbe .c
+        test r8d, r8d
+        jz .ok
+        push rcx
+        call lx_freepcs
+        pop rcx
+        add r8d, LX_KEEP
+        cmp eax, r8d
+        jb .ok                  ; CF = 1: too few
+.g:     mov eax, esi
+        and eax, 511
+        lea rdx, [lx_rampd + rax * 8]
+        cmp qword [rdx], 0
+        jne .n
+        call lx_chunk
+        or rax, 0x83            ; present, writable, 2 MiB
+        mov [rdx], rax
+.n:     inc rsi
+        cmp rsi, rcx
+        jbe .g
+        clc
+.ok:    pop r8
+        pop rsi
+        pop rdx
+        pop rcx
+        pop rax
         ret
 
 ; lx_hole: rax = the smallest place in lx_ram a deleted file left, with room for rdx
@@ -4202,6 +4324,18 @@ lx_fwrite:                      ; a file: rax = it, rsi = buf, rdx = n
 .copy:  mov r9, rcx
         mov eax, [rcx + 20]
         lea rdi, [rcx + rax]
+        mov rcx, [rbx + F_POS]  ; memory for what it writes, from the end or where it
+        mov r8, [r9 + 8]        ; starts, whichever comes first, up to where it ends
+        cmp rcx, r8
+        cmova rcx, r8
+        push rdi
+        add rdi, rcx
+        mov rcx, [rsp]
+        add rcx, [rbx + F_POS]
+        add rcx, rdx
+        call lx_mem
+        pop rdi
+        jc .full
         mov rcx, [rbx + F_POS]
         mov r8, [r9 + 8]
         sub rcx, r8             ; a write past the end leaves zeros between, as on
@@ -7406,6 +7540,11 @@ lx_dtidy:
         sub rcx, rdi            ; as a new file expects of the room it lands in
         xor eax, eax
         rep stosb
+        mov rcx, rdi            ; and the pieces wholly past it go back
+        mov rdi, [lx_ram_used]
+        mov rax, lx_ram
+        lea rdi, [rax + rdi + 8]
+        call lx_give
 .hide:  mov rsi, lx_ram         ; each file made...
 .f:     cmp qword [rsi], 0
         je .r
@@ -9773,6 +9912,7 @@ lx_nostart_len  equ $ - lx_nostart
 lx_pre:         db "linux: ", 0
 lx_broke:       db " broke: CPU fault ", 0
 lx_greedy:      db " had half the memory, the most one program may have, and was ended", 0
+lx_nomem:       db " found no free memory and was ended", 0
 lx_ended:       db " has ended]", 10, 0
 lx_cpr:         db 27, "[1;1R"
 lx_cpr_len      equ $ - lx_cpr
@@ -10036,7 +10176,7 @@ lx_dumb:        resb (LX_DUMBS + 1) * DB_SIZE
 lx_fbdead:      resq 1          ; a freed picture still on the screen: its memory
 lx_bootat:      resq 1          ; when the desk's first program started (lx_now)
 lx_again:       resb 1          ; it ended: lx_run starts it again
-lx_over:        resb 1          ; lx_map found the program had its whole share
+lx_over:        resb 1          ; lx_map found the program had its whole share (1) or none was left (2)
         alignb 8
 lx_ending:      resq 1          ; the program lx_end closes the files of
 lx_kevs:        resb 128 * 24   ; input events from the keyboard

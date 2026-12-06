@@ -317,6 +317,12 @@ type_line "churn"
 has "churn: 300 files of 4 MiB came and went, a write past the end left zeros, ftruncate cut and grew a file, and F_GETLK found no lock" \
     && ok "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), a write past the end leaves zeros, ftruncate sizes a file, F_GETLK finds no lock" \
     || bad "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), a write past the end leaves zeros, ftruncate sizes a file, F_GETLK finds no lock"
+# files fill the memory: the write gets ENOSPC, 32 MiB stays for programs, rm gives it back
+type_line "dash -c 'yes 0123456789012345678901234567890123456789012345678901234567890123456789 > /full; echo FULL \$?; wc -c /full; head -2 /proc/meminfo; rm /full; head -2 /proc/meminfo; echo FREED'"
+seen "FREED"; read -r m1 m2 <<< "$(lines | grep -a '^MemFree:' | tail -2 | grep -oE '[0-9]+' | tr '\n' ' ')"
+seen "FULL 0" && has "linux: wc found no free memory and was ended" && [ $((${m2:-0} - ${m1:-0})) -gt 40000 ] \
+    && ok "files that fill the memory get ENOSPC, programs still start, and rm gives the memory back (${m1:-?} -> ${m2:-?} kB free)" \
+    || bad "files that fill the memory get ENOSPC, programs still start, and rm gives the memory back (${m1:-?} -> ${m2:-?} kB free)"
 type_line "sig"
 has "sig: a handler ran and kept every register, a blocked signal waited, poll ended with EINTR, /proc lists this program, kill reached a group, and a closed terminal hung up its program" \
     && ok "a signal handler keeps every register, a blocked signal waits, a signal ends poll, kill reaches a group, and a closed terminal hangs up" \
