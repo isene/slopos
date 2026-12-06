@@ -66,12 +66,12 @@ table). The base hands it only the types it hears.
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 10,576 | Linux programs (below) |
+| linux | 10,578 | Linux programs (below) |
 | net | 310 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 15,879 lines of assembly. The linux brick is
+The base and the bricks come to 15,881 lines of assembly. The linux brick is
 67% of them.
 
 ### A key press, step by step
@@ -208,7 +208,7 @@ slopos/
 ├── font.inc       the 8x13 font (tools/font.py writes it)
 ├── bricks/        one file per brick
 ├── programs/      Linux programs built into the image, and the desktop's settings
-├── userland/      the tools in /bin, in Simpler (`make userland` rebuilds them); mkdir, kill, env, uname, xargs, yes, dd, timeout, mktemp, clear, sync, reboot, poweroff, aplay in asm
+├── userland/      the tools in /bin, in Simpler (`make userland` rebuilds them); mkdir, kill, env, uname, xargs, yes, dd, timeout, mktemp, realpath, clear, sync, reboot, poweroff, aplay in asm
 ├── files.list     Debian programs to bring along as \files (dash, zenity ...)
 ├── web.list       what `make web` adds (WebKit, Mesa)
 ├── tools/         mkfiles (builds \files), mkstick (a bootable USB stick), font.py

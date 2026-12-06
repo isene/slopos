@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.83 (2026-12-06)
+
+- New tool in asm: `realpath`, with -e and -m; called `readlink`, the
+  same program prints where a link points, or works as realpath with
+  -f. It lets the kernel clean up the path: chdir to the folder, then
+  getcwd gives its whole path.
+- New check: realpath and readlink -f drop . and .. and double slashes.
+
 ## 0.0.82 (2026-12-06)
 
 - Fixed: open with O_CREAT and O_EXCL opened a file that was already
