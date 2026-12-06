@@ -69,6 +69,12 @@ keyboard:
         test al, 0x20           ; a mouse byte
         in al, 0x60
         jnz .mouse
+%ifdef TEST
+        cmp al, 0x58            ; test/run.sh breaks this brick with F12
+        jne .key
+        ud2
+.key:
+%endif
         call kb_code
         jmp .read
 .done:  ret

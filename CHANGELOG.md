@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.57 (2026-12-06)
+
+- The PS/2 keyboard brick is marked `RESTART` too: if it breaks, the
+  base starts it again, and it sets up the keyboard and the mouse anew.
+- The plain image's shell says ", started again" after the fault, as
+  bare does.
+- New check: the test build's keyboard brick breaks on F12, comes back,
+  and typing works. It fails on 0.0.56.
+
 ## 0.0.56 (2026-12-06)
 
 - A brick that breaks or hangs can be started again. A brick marked

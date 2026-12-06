@@ -57,19 +57,19 @@ table). The base hands it only the types it hears.
 |-------|------:|--------------|
 | serial | 76 | the first serial port: `TEXT` out, `KEY` in |
 | screen | 765 | the screen UEFI handed over: draws `TEXT` in the 8x13 font, and the pictures and pointer frame lends with `PICTURE` and `POINTER` |
-| keyboard | 192 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
+| keyboard | 198 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
 | usb | 1,717 | the xHCI USB chip: keyboards, mice, hubs, one stick |
 | timer | 107 | the PIT chip, or the HPET when the PIT stands still: a `TICK` 100 times a second |
 | quiet | 353 | cards no brick drives: asleep from the start |
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 146 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
-| shell | 273 | a tiny shell: `help bricks mem echo clear reboot off` |
+| shell | 280 | a tiny shell: `help bricks mem echo clear reboot off` |
 | linux | 10,370 | Linux programs (below) |
 | net | 294 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 15,503 lines of assembly. The linux brick is
+The base and the bricks come to 15,516 lines of assembly. The linux brick is
 67% of them.
 
 ### A key press, step by step

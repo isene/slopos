@@ -153,6 +153,11 @@ type_line bricks
 [ $hung = 0 ] && [ $secs -ge 9 ] && seen "spin (unplugged)" && type_line "echo alive" && seen "alive" \
     && ok "a brick that hangs is unplugged after 10 s, and the rest runs on (${secs} s)" \
     || bad "a brick that hangs is unplugged after 10 s, and the rest runs on (${secs} s)"
+keys f12                        # the test image's keyboard brick breaks on F12
+seen_re "brick keyboard broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+    && keys e c h o spc k b 2 ret && seen "kb2" \
+    && ok "a keyboard brick that breaks is started again, and the keyboard types" \
+    || bad "a keyboard brick that breaks is started again, and the keyboard types"
 type_line off
 for _ in $(seq 100); do kill -0 $Q 2>/dev/null || break; sleep 0.1; done
 kill -0 $Q 2>/dev/null && bad "off switches the machine off" || ok "off switches the machine off"

@@ -1,7 +1,7 @@
 ; The bricks, in the order they hear each message. Delete a line to take one out.
 BRICK serial
 BRICK screen
-BRICK keyboard
+BRICK keyboard, RESTART ; the PS/2 keyboard and mouse; started again if it breaks
 BRICK usb               ; USB keyboards and mice, through an xHCI controller
 %ifdef DESK
   %define LINUX

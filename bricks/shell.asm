@@ -90,7 +90,12 @@ shell:
         mov rax, [rbx + 16]
         mov ecx, 16
         call sh_num
-        lea rsi, [sh_nl]
+        cmp dword [rbx + 24], 0 ; the base started it again
+        je .nl
+        lea rsi, [sh_again]
+        mov edx, sh_again_len
+        call print
+.nl:    lea rsi, [sh_nl]
         mov edx, 1
         call print
         pop rbx
@@ -244,7 +249,7 @@ sh_num: lea rsi, [sh_digits + 24]
         sub rdx, rsi
         jmp print
 
-sh_hello:       db "SlopOS 0.0.56", 10
+sh_hello:       db "SlopOS 0.0.57", 10
 sh_hello_len    equ $ - sh_hello
 sh_help_text:   db "help bricks mem echo clear reboot off", 10
 sh_help_len     equ $ - sh_help_text
@@ -254,6 +259,8 @@ sh_broke:       db " broke: CPU fault "
 sh_broke_len    equ $ - sh_broke
 sh_hung:        db " hung"
 sh_hung_len     equ $ - sh_hung
+sh_again:       db ", started again"
+sh_again_len    equ $ - sh_again
 sh_off_text:    db " (unplugged)"
 sh_off_len      equ $ - sh_off_text
 sh_mib:         db " MiB of memory", 10
