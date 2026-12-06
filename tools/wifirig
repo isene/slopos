@@ -4,6 +4,8 @@
 # after the last, then save the serial log in /tmp/wifirig.log and show its end.
 # Run it through a root helper that binds DEV to vfio-pci first and gives it back after,
 # since the host has no wifi while the test has the card.
+# An IMAGE named *.linux boots as a Linux kernel with FILES as its initramfs, to see what
+# Linux does with the card in the same rig.
 set -u
 dev=$1 img=$2 files=$3 wait=$4
 shift 4
@@ -14,7 +16,9 @@ cp "$img" "$T/esp/EFI/BOOT/BOOTX64.EFI"
 cp "$files" "$T/esp/files"
 cp $OVMF/OVMF_VARS_4M.fd "$T/vars.fd"
 mkfifo "$T/s.in" "$T/s.out"
-qemu-system-x86_64 -accel kvm -cpu max -m 2048 -nic none -display none \
+kern=()
+[[ $img == *.linux ]] && kern=(-kernel "$img" -initrd "$files" -append "console=ttyS0 quiet")
+qemu-system-x86_64 "${kern[@]}" -accel kvm -cpu max -m 2048 -nic none -display none \
     -drive if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,file="$T/vars.fd" \
     -drive if=virtio,format=raw,file=fat:rw:"$T/esp" \

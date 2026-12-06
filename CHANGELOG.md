@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.100 (2026-12-06)
+
+- The wifi brick now sets up the BE201's firmware: it gives the
+  firmware the radio's settings (the PNVM), sends the setup commands
+  Linux sends, reads the card's settings back and prints the card's
+  address. Then the card sleeps, as before.
+- tools/wifirig can boot a Linux kernel in the same rig, to see what
+  Linux does with the card.
+
 ## 0.0.99 (2026-12-06)
 
 - A new wifi brick drives Intel's BE201 card (the family Linux's iwlwifi

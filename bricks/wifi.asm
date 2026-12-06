@@ -2,9 +2,10 @@
 ; built from what that driver does (Intel, BSD-3-Clause). At START it finds the card,
 ; wakes it, copies the firmware from the boot disk into memory the card reads, sets up
 ; the rings it talks through, and starts the firmware. It reads the card on each TICK
-; until the firmware says it is alive (about 0.3 s), then stops the firmware and puts
-; the card to sleep (D3hot): scanning and joining a network come later. With no
-; firmware on the boot disk the card sleeps at once. With no card, a TICK is one compare.
+; until the firmware is alive, gives it the radio's settings (the PNVM), sets it up
+; and reads the card's address (about 0.4 s). Then it stops the firmware and puts the
+; card to sleep (D3hot): scanning and joining a network come later. With no firmware on
+; the boot disk the card sleeps at once. With no card, a TICK is one compare.
 WF_IO    equ 0xFFFF818000000000 ; where the card's registers show (PML4 slot 259)
 WF_RBN   equ 256                ; entries in each ring of buffers in
 WF_RBS   equ 64                 ; buffers in, 4 KiB each
@@ -14,6 +15,8 @@ WF_IMLMAX equ 0x4000            ; room for its image loader
 WF_SCRN  equ 1724               ; the scratch page the firmware boots from: its size,
 WF_DRAM  equ 124                ; and where the parts' addresses start in it: umac, lmac,
 WF_WAIT  equ 300                ; then paging, 64 each. TICKs to wait for the firmware
+WF_CMDS  equ 16                 ; commands kept, 1 KiB each
+WF_PNVMAX equ 0x10000           ; room for the PNVM's pieces, each on pages of its own
 
 ; The card's registers (Linux's iwl-csr.h)
 WF_HWIF  equ 0x000              ; owner bits; bit 1 boots from the context info
@@ -203,6 +206,12 @@ wf_load:
         je .uerr
         cmp eax, 55             ; and where the LMAC keeps its
         je .lerr
+        cmp eax, 23             ; PHY_SKU: the radio's setting, for the PHY command
+        je .phy
+        cmp eax, 22             ; DEF_CALIB: its calibration words
+        je .cal
+        cmp eax, 74             ; PNVM_DATA: the PNVM a BZ card takes, as Linux does
+        je .pnv
 .next:  add ecx, 3              ; each entry starts on 4 bytes
         and ecx, -4
         lea rsi, [rsi + 8 + rcx]
@@ -247,6 +256,18 @@ wf_load:
 .lerr:  mov eax, [rsi + 8]
         and eax, 0x3FFFFFFF
         mov [wf_lerr], eax
+        jmp .next
+.pnv:   lea rax, [rsi + 8]
+        mov [wf_pnvp], rax
+        mov [wf_pnvl], ecx
+        jmp .next
+.phy:   mov eax, [rsi + 8]      ; Linux masks it with the antennas it names itself
+        mov [wf_phyc], eax
+        jmp .next
+.cal:   cmp dword [rsi + 8], 0  ; those for the firmware that runs (IWL_UCODE_REGULAR)
+        jne .next
+        mov rax, [rsi + 12]
+        mov [wf_phyc + 4], rax
         jmp .next
 .paging:
         mov r10d, WF_DRAM + 1024
@@ -522,7 +543,7 @@ wf_go:  call wf_ready
         test eax, eax
 .r:     ret
 
-; wf_tick: while the firmware starts, read what the card says, until it is alive or
+; wf_tick: while the firmware starts, read what the card says, until it is set up or
 ; WF_WAIT TICKs have passed. After that a TICK does nothing.
 wf_tick:
         cmp byte [wf_state], 0
@@ -545,7 +566,7 @@ wf_tick:
         mov [r12 + WF_WRPTR], eax
         mov byte [wf_state], 2
 .rx:    call wf_rx
-        cmp byte [wf_state], 3
+        cmp byte [wf_state], 7
         je .sleep
 .wait:  dec dword [wf_left]
         jnz .out
@@ -607,7 +628,7 @@ wf_errs:
         lea rdi, [wf_line]
         call wf_txt
         push rbx
-        mov ebx, 10
+        mov ebx, 15
 .w:     mov al, ' '
         stosb
         mov eax, [r12 + 0x41C]  ; HBUS_TARG_MEM_RDAT: the next word
@@ -693,52 +714,237 @@ wf_give:
 .r:     ret
 
 ; wf_packet: a buffer the card filled, at rsi: a length, then the command and its group,
-; then the data. The alive message says the firmware runs; any other is shown.
+; then the data. The alive message starts the talk in wf_talk; the packet each step
+; waits for moves it on.
 wf_packet:
-        mov eax, [rsi + 4]      ; command, group, sequence
-        cmp ax, 1               ; command 1 of group 0: alive
-        jne .other
+        movzx eax, word [rsi + 4]       ; the command, then its group
+        cmp eax, 1                      ; command 1 of group 0: alive
+        jne .next
         cmp word [rsi + 8], 0xCAFE
-        jne .other
+        je .alive
+.next:  movzx ecx, byte [wf_state]
+        sub ecx, 3
+        jb .r
+        cmp ecx, 3
+        ja .r
+        shl ecx, 4
+        lea rdx, [wf_talk + rcx]
+        cmp ax, [rdx]
+        jne .r
+        inc byte [wf_state]
+        movzx eax, word [rdx + 2]
+        test eax, eax
+        jz wf_done
+        movzx ecx, word [rdx + 4]
+        mov rsi, [rdx + 8]
+        mov edx, eax
+        jmp wf_send
+.alive: mov eax, [rsi + 124]            ; the card's kind (SKU), which picks its PNVM part
+        mov [wf_sku], eax
+        mov eax, [rsi + 128]
+        mov [wf_sku + 4], eax
+        mov eax, [rsi + 132]
+        mov [wf_sku + 8], eax
         push rsi
         lea rsi, [wf_alive]
         lea rdi, [wf_line]
         call wf_txt
-        pop rsi
+        mov rsi, [rsp]
         mov eax, [rsi + 12]     ; the firmware's version, as Linux shows it
         call wf_dec
         mov al, '.'
         stosb
+        pop rsi
         mov eax, [rsi + 16]
         mov ecx, 8
         call wf_hex
+        lea rsi, [wf_kinds]
+        mov eax, [wf_sku]
+        call wf_also
+        call wf_say
         mov byte [wf_state], 3
-        jmp wf_say
-.other: cmp byte [wf_shown], 16
-        jae .r
-        inc byte [wf_shown]
+        mov eax, [wf_sku]
+        or eax, [wf_sku + 4]
+        or eax, [wf_sku + 8]
+        mov eax, 0x0CFE         ; no kind: Linux gives no PNVM, so go on as if it was taken
+        jz .next
+        call wf_pnvm
+        jmp wf_bell
+.r:     ret
+
+; wf_pnvm: find the card's own part of the PNVM inside the firmware file (by the kind the
+; alive message gave). A BZ card takes this copy, not the separate .pnvm file, whose
+; pieces differ. Copy its pieces into wf_pnv, each on pages of its own, and give the firmware
+; a list of where they are in the scratch page, as this firmware wants them
+; (FRAGMENTED_PNVM_IMG). The file is the FM radio's, the only one this brick drives,
+; so its hardware entries are not checked. If the part is not there, the firmware
+; starts without it, as Linux lets it.
+wf_pnvm:
+        mov rsi, [wf_pnvp]
+        mov ecx, [wf_pnvl]
+        test rsi, rsi
+        jz .r
+        lea r8, [rsi + rcx]     ; its end
+.tlv:   lea rax, [rsi + 8]
+        cmp rax, r8
+        ja .r
+        mov eax, [rsi]          ; its type
+        mov ecx, [rsi + 4]      ; its length
+        lea rdx, [rsi + 8 + rcx]
+        cmp rdx, r8
+        ja .r
+        cmp eax, 64             ; PNVM_SKU: a part for one kind of card
+        jne .next
+        cmp ecx, 12
+        jb .r
+        mov eax, [rsi + 8]
+        cmp eax, [wf_sku]
+        jne .next
+        mov eax, [rsi + 12]
+        cmp eax, [wf_sku + 4]
+        jne .next
+        mov eax, [rsi + 16]
+        cmp eax, [wf_sku + 8]
+        je .mine
+.next:  add ecx, 3              ; each entry starts on 4 bytes
+        and ecx, -4
+        lea rsi, [rsi + 8 + rcx]
+        jmp .tlv
+.mine:  lea r9, [wf_pnv]        ; where the next piece goes
+        xor r10d, r10d          ; pieces so far
+        xor r11d, r11d          ; and their bytes
+.part:  add ecx, 3              ; the entry after
+        and ecx, -4
+        lea rsi, [rsi + 8 + rcx]
+        lea rax, [rsi + 8]
+        cmp rax, r8
+        ja .give
+        mov eax, [rsi]
+        mov ecx, [rsi + 4]
+        lea rdx, [rsi + 8 + rcx]
+        cmp rdx, r8
+        ja .give
+        cmp eax, 64             ; the next kind's part
+        je .give
+        cmp eax, 19             ; SEC_RT: a piece, after where it loads
+        jne .part
+        cmp ecx, 4
+        jbe .part
+        cmp dword [rsi + 8], 0xDDDDEEEE ; an old separator, no piece
+        je .part
+        cmp r10d, 64
+        jae .give
+        lea eax, [rcx - 4 + 4095]
+        and eax, -4096
+        add rax, r9
+        lea rdx, [wf_pnv + WF_PNVMAX]
+        cmp rax, rdx
+        ja .give
+        push rax
+        mov rax, r9
+        call phys
+        mov [wf_pnvd + r10 * 8], rax
+        inc r10d
+        lea r11d, [r11 + rcx - 4]
         push rsi
-        lea rsi, [wf_from]
+        push rcx
+        add rsi, 12
+        sub ecx, 4
+        mov rdi, r9
+        rep movsb
+        pop rcx
+        pop rsi
+        pop r9
+        jmp .part
+.give:  test r10d, r10d
+        jz .r
+        lea rax, [wf_pnvd]
+        call phys
+        mov [wf_scr + 16], rax  ; where the list is,
+        mov [wf_scr + 24], r11d ; and the pieces' bytes together
+.r:     ret
+
+; wf_bell: tell the firmware the PNVM is in place (UREG_DOORBELL_TO_ISR6), with the MAC
+; held awake around it, as Linux does.
+wf_bell:
+        or dword [r12 + WF_GP], 1 << 21 ; MAC access
+        mov ecx, 25000
+.w:     test dword [r12 + WF_GP], 1 << 20       ; granted
+        jnz .up
+        in al, 0x80
+        dec ecx
+        jnz .w
+.up:    mov eax, 0xA05C04
+        mov edx, 1 << 20
+        call wf_prphw
+        and dword [r12 + WF_GP], ~(1 << 21)
+        ret
+
+; wf_send: send command edx (its group in bits 8 to 15) with the ecx bytes at rsi on the
+; command ring: a wide header, then the bytes, in two pieces as Linux splits them
+; (iwl_pcie_gen2_enqueue_hcmd). Changes rax rcx rdx rsi rdi r8.
+wf_send:
+        mov r8d, [wf_cmdw]      ; the ring's entry
+        mov eax, r8d
+        and eax, WF_CMDS - 1
+        shl eax, 10
+        lea rdi, [wf_cmd + rax]
+        push rdi
+        mov [rdi], dx           ; the command, then its group
+        mov [rdi + 2], r8w      ; sequence: ring 0, this entry
+        mov [rdi + 4], cx       ; the bytes' count
+        mov word [rdi + 6], 0   ; and version 0
+        add rdi, 8
+        push rcx
+        cld
+        rep movsb
+        pop rcx
+        add ecx, 8              ; with the header
+        pop rax
+        call phys
+        mov edx, r8d
+        shl edx, 8
+        lea rdi, [wf_tfd + rdx]
+        mov [rdi + 4], rax      ; piece 1: up to 20 bytes
+        cmp ecx, 20
+        jbe .one
+        mov word [rdi], 2
+        mov word [rdi + 2], 20
+        add rax, 20
+        mov [rdi + 14], rax     ; piece 2: the rest
+        sub ecx, 20
+        mov [rdi + 12], cx
+        jmp .go
+.one:   mov word [rdi], 1
+        mov [rdi + 2], cx
+.go:    inc r8d
+        and r8d, WF_TFDS - 1
+        mov [wf_cmdw], r8d
+        mov [r12 + WF_WRPTR], r8d       ; ring 0's new write index
+        ret
+
+; wf_done: the NVM answered, so the firmware is set up: say so, with the card's address
+; (MAC_ADDR0_OTP and MAC_ADDR1_OTP, where a BZ has it).
+wf_done:
+        lea rsi, [wf_set]
         lea rdi, [wf_line]
         call wf_txt
-        mov rsi, [rsp]
-        movzx eax, word [rsi + 4]       ; command, then group
-        mov ecx, 4
+        mov r8d, [r12 + 0x30]   ; bytes 0 to 3, byte 0 on top
+        shl r8, 16
+        mov eax, [r12 + 0x34]   ; bytes 4 and 5
+        mov r8w, ax
+        shl r8, 16              ; byte 0 in the top 8 bits
+        mov r9d, 6
+.b:     rol r8, 8
+        movzx eax, r8b
+        mov ecx, 2
         call wf_hex
-        lea rsi, [wf_bytes]
-        call wf_txt
-        pop rsi
-        mov eax, [rsi]
-        and eax, 0x3FFF
-        mov ecx, 4
-        call wf_hex
-        mov eax, [rsi + 8]      ; and its first data word
-        mov ecx, 8
-        mov byte [rdi], ' '
-        inc rdi
-        call wf_hex
+        mov al, ':'
+        stosb
+        dec r9d
+        jnz .b
+        dec rdi                 ; no ':' after the last
         jmp wf_say
-.r:     ret
 
 ; wf_txt: copy the 0-ended text at rsi to rdi. Changes al rsi.
 wf_txt: lodsb
@@ -784,6 +990,19 @@ wf_say: mov al, 10
 
 wf_fwname:      db "/lib/firmware/iwlwifi-bz-b0-fm-c0-c101.ucode", 0
 wf_fwname_n     equ $ - wf_fwname
+; The talk after the PNVM (Linux's iwl_mld_run_fw_init_sequence, then the NVM read): in
+; state n, from 3, the packet that moves it on, the command sent then, its bytes' count
+; and where they are. Command 0: the card is set up.
+wf_talk:        dw 0x0CFE, 0x0203, 4, 0 ; PNVM taken: INIT_EXTENDED_CFG
+                dq wf_extc
+                dw 0x0203, 0x016A, 28, 0        ; its answer: PHY_CONFIGURATION_CMD
+                dq wf_phyc
+                dw 0x0004, 0x0C02, 4, 0 ; INIT_COMPLETE: NVM_GET_INFO
+                dq wf_nvmc
+                dw 0x0C02, 0, 0, 0      ; the NVM's answer
+                dq 0
+wf_extc:        dd 1 << 2       ; the PHY command comes before the init ends (IWL_INIT_PHY)
+wf_nvmc:        dd 0
 wf_digits:      db "0123456789abcdef"
 wf_ivars:       db 0x10, 0x11, 0x13, 0x15, 0x20, 0x21, 0x22, 0x23, 0x25, 0x26, 0x27, 0x28
                 db 0x3A, 0x3B, 0x3D, 0x3E
@@ -794,6 +1013,8 @@ wf_noans:       db "wifi: the card does not answer", 0
 wf_started:     db "wifi: the card starts its firmware", 0
 wf_rfkill:      db "wifi: the card starts its firmware; the radio switch is off", 0
 wf_alive:       db "wifi: the firmware is alive, version ", 0
+wf_kinds:       db ", kind ", 0
+wf_set:         db "wifi: the firmware is set up; the card's address is ", 0
 wf_sleeps:      db "wifi: the card sleeps until this brick can use it", 0
 wf_quiet:       db "wifi: no word from the firmware; int ", 0
 wf_error:       db "wifi: the card stopped with an error; int ", 0
@@ -805,8 +1026,6 @@ wf_roms:        db ", rom ", 0
 wf_datas:       db ", data ", 0
 wf_uerrs:       db "wifi: umac error table:", 0
 wf_lerrs:       db "wifi: lmac error table:", 0
-wf_from:        db "wifi: from the card: ", 0
-wf_bytes:       db ", bytes ", 0
 
 section .bss
                 alignb 4096
@@ -822,18 +1041,25 @@ wf_tfd:         resb WF_TFDS * 256      ; the command ring
 wf_iml:         resb WF_IMLMAX          ; the image loader
 wf_rb:          resb WF_RBS * 4096      ; the buffers in
 wf_fw:          resb WF_FWMAX           ; the firmware's parts
+wf_pnv:         resb WF_PNVMAX          ; the PNVM's pieces
+wf_cmd:         resb WF_CMDS * 1024     ; the commands
+wf_pnvd:        resq 64         ; where the PNVM's pieces are, as the firmware reads them
+wf_phyc:        resd 7          ; the PHY command: setting, calibration words, 4 filters
+wf_sku:         resd 3          ; the card's kind, from the alive message
+wf_pnvp:        resq 1          ; the PNVM inside the firmware file, and its length
+wf_pnvl:        resd 1
+wf_cmdw:        resd 1          ; the next entry on the command ring
 wf_regs:        resq 1          ; where the card's registers are
 wf_rbp:         resq 1          ; where the buffers in are, physical
 wf_fn:          resd 1          ; the card's function * 256, as pci takes it
 wf_slot:        resd 1          ; and its slot on bus 0
-wf_imln:        resd 1
-wf_rev:         resd 1
+wf_imln:        resd 1          ; the image loader's length
+wf_rev:         resd 1          ; the chip's revision, with its step
 wf_uerr:        resd 1          ; the UMAC's error table, in the card's memory
-wf_lerr:        resd 1          ; the LMAC's          ; the chip's revision, with its step          ; the image loader's length
+wf_lerr:        resd 1          ; the LMAC's
 wf_left:        resd 1          ; TICKs left to wait for the firmware
 wf_rxr:         resd 1          ; the next filled buffer to read
 wf_rxw:         resd 1          ; the next entry to give a buffer in
-wf_state:       resb 1          ; 0 idle, 1 starting, 2 alive soon, 3 alive
-wf_shown:       resb 1          ; messages from the card shown so far
-wf_line:        resb 128        ; a line to print
+wf_state:       resb 1          ; 0 idle, 1 starting, 2 alive soon, 3 to 6 in wf_talk, 7 set up
+wf_line:        resb 256        ; a line to print
 section .text
