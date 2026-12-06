@@ -361,6 +361,10 @@ type_line "dash -c 'cd /tmp; mkdir -p rp/a; realpath rp/a/../a/./ | sed s/^/RP/;
 seen "RP/tmp/rp/a" && seen "REOK" && seen "RL/tmp/rp/a" \
     && ok "realpath and readlink -f give a whole path without . and .." \
     || bad "realpath and readlink -f give a whole path without . and .."
+type_line "dash -c 'nohup dash -c \"kill -HUP \\\$\\\$; echo SURV\" | sed s/^/NH/; nice -n 5 echo NI\"\"CE'"
+seen "NHSURV" && seen "NICE" \
+    && ok "a command under nohup lives through SIGHUP, and nice runs a command" \
+    || bad "a command under nohup lives through SIGHUP, and nice runs a command"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \

@@ -10320,6 +10320,8 @@ lx_uname_f:
         LXF EXE, "/bin/mktemp", "build/mktemp"
         LXF EXE, "/bin/realpath", "build/realpath"
         LXF EXE, "/bin/readlink", "build/realpath"      ; the same program, by its name
+        LXF EXE, "/bin/nohup", "build/nohup"
+        LXF EXE, "/bin/nice", "build/nohup"             ; the same program, by its name
         LXF EXE, "/bin/cmp", "programs/cmp"
         LXF EXE, "/bin/diff", "programs/diff"
         LXF EXE, "/bin/du", "programs/du"

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.84 (2026-12-06)
+
+- New tool in asm: `nohup`. SIGHUP is ignored, and stays ignored in the
+  command it runs; output meant for the terminal goes to nohup.out.
+  Called `nice`, the same program runs the command as it is: SlopOS
+  gives every program the same share of the CPU, so -n N changes
+  nothing, and nice alone prints 0.
+- New check: a command under nohup sends itself SIGHUP and goes on, and
+  nice runs a command.
+
 ## 0.0.83 (2026-12-06)
 
 - New tool in asm: `realpath`, with -e and -m; called `readlink`, the
