@@ -1,4 +1,4 @@
-; The message types. Every brick hears every message and acts on the types it knows.
+; The message types. Each brick hears the types its manifest names (at the end of this file).
 ; A message is 32 bytes: dd type, dd n, then three data words a, b, c.
 START   equ 0   ; sent once, at boot
 KEY     equ 1   ; n = a typed character
@@ -36,3 +36,11 @@ SENT    equ 19  ; a network card sent n of the frames WIRE lent, in the order le
 NET_BUFS equ 16 ; the frames a network card takes at once
 POINTER equ 20  ; the pointer over the picture: n = bytes per line, a = its ARGB picture
                 ; (physical, 0 hides it), b = x, then y, c = width, then height (dd each)
+
+; A brick's manifest says which message types it hears and sends, and which interrupt
+; lines it may open, a bit for each: bit(KEY) | bit(TEXT). The base hands a brick only
+; what it hears, and refuses a send or an interrupt line it did not declare.
+%define bit(t) (1 << (t))
+IRQ_PCI equ 0xFFFF & ~(bit(0) | bit(1) | bit(2) | bit(4) | bit(8) | bit(12))
+                ; the lines a PCI card may get: not the timer's, the keyboard's, the
+                ; second 8259's, the serial port's, the clock's or the mouse's

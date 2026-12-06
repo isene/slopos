@@ -1,5 +1,10 @@
 ; timer: the PIT chip ticks 100 times a second; each tick is a TICK message. Some
 ; laptops switch the PIT's clock off; then the HPET ticks on the PIT's line instead.
+
+; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+timer_hears equ bit(START) | bit(IRQ)
+timer_sends equ bit(TICK) | bit(TEXT)
+timer_lines equ bit(0)
 timer:  mov eax, [rdi]
         cmp eax, IRQ
         je .irq

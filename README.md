@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.47-blue)
+![Version](https://img.shields.io/badge/version-0.0.48-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -46,8 +46,10 @@ The whole design fits in six lines:
    sound or network request, or a picture to show, lends its memory by
    address instead, until the answer. A frame that comes in is lent until its message has
    passed every brick, so the network brick comes last.
-4. **One rule.** Every brick hears every message. It acts on the types it
-   knows and ignores the rest. No brick knows another brick exists.
+4. **One rule, and a manifest.** Three lines at the top of a brick name
+   the message types it hears, the types it sends, and the interrupt lines
+   it may open. The base hands it only what it hears, and refuses the rest
+   and says so. No brick knows another brick exists.
 5. **One loop.** Take the oldest message and hand it to each brick in
    turn. When no message waits, the CPU sleeps until an interrupt: by
    `MWAIT` in the deepest C-state it lists, or by `HLT` on a CPU without
@@ -108,11 +110,15 @@ New types go in `types.inc`.
 
 ## Write a brick
 
-A brick is one file in `bricks/` with one label, its name. The base calls
-it with `rdi` pointing at the message. This one answers the key `h`:
+A brick is one file in `bricks/` with one label, its name, and a manifest
+above it. The base calls it with `rdi` pointing at a message it hears.
+This one answers the key `h`:
 
 ```nasm
 ; hello: says hi when someone types h
+hello_hears equ bit(KEY)
+hello_sends equ bit(TEXT)
+hello_lines equ 0
 hello:  cmp dword [rdi], KEY
         jne .ret
         cmp dword [rdi + 4], 'h'
@@ -128,10 +134,11 @@ Add `BRICK hello` to `bricks.inc` and run `make`. A brick keeps `rbx`,
 `rbp` and `r12` to `r15` as it found them. The base offers:
 
 - `send`: post a message (`edi` type, `esi` n, `rdx`, `rcx`, `r8` data);
-  `eax` is 0, or -1 when the queue (4,096 messages) was full and the
-  message is lost.
+  `eax` is 0, or -1 when the manifest does not name the type, or the
+  queue (4,096 messages) was full and the message is lost.
 - `print`: send `rdx` bytes from `rsi` as `TEXT`.
-- `irq_on`: let hardware interrupt line `edi` through.
+- `irq_on`: let hardware interrupt line `edi` through, if the manifest
+  names it.
 - `power`: reboot (`edi` 0) or switch off (`edi` 2).
 - What UEFI told it: `fb_base`, `fb_w`, `fb_h`, `fb_pitch` for the screen,
   `mm_buf`, `mm_size`, `mm_dsize` for the memory map, `acpi_rsdp` for

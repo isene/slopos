@@ -1,5 +1,10 @@
 ; keyboard: KEYs from the PS/2 keyboard (US layout) and MOUSE moves from the PS/2
 ; mouse. Both sit on one chip, the i8042.
+
+; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+keyboard_hears equ bit(START) | bit(IRQ)
+keyboard_sends equ bit(KEY) | bit(SCAN) | bit(MOUSE)
+keyboard_lines equ bit(1) | bit(12)
 keyboard:
         mov eax, [rdi]
         cmp eax, IRQ

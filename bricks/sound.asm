@@ -4,6 +4,11 @@
 ; it is, physical), which joins what the card plays. While the card has buffers, each
 ; TICK looks how far it got and sends ROOM with how many it has played; the sender may
 ; fill those again. Silent, it does nothing.
+
+; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+sound_hears equ bit(START) | bit(TICK) | bit(SOUND)
+sound_sends equ bit(ROOM)
+sound_lines equ 0
 sound:  mov eax, [rdi]
         cmp eax, TICK
         je sd_tick

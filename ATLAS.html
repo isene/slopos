@@ -260,7 +260,7 @@ marker#arrow-legacy path { fill: var(--ink-muted); }
         <circle class="dot" cx="24" cy="20" r="2.1"/>
       </svg></span>
       <div><div class="crumbs"></div>
-      <h1>SlopOS Atlas<small>bricks, messages and the linux brick, 0.0.47</small></h1></div>
+      <h1>SlopOS Atlas<small>bricks, messages and the linux brick, 0.0.48</small></h1></div>
     <nav id="tabs" aria-label="Views">
       <button data-view="system" aria-pressed="true">System map</button>
       <button data-view="linux" aria-pressed="false">Inside linux</button>
@@ -305,7 +305,7 @@ marker#arrow-legacy path { fill: var(--ink-muted); }
 // =====================================================================
 // ==== DATA BLOCK ====
 // atlas.py drops a system's own data in here. See DATA-FORMAT.md.
-// SlopOS 0.0.47, from the source: slopos.asm, bricks/*.asm, bricks.inc, types.inc.
+// SlopOS 0.0.48, from the source: slopos.asm, bricks/*.asm, bricks.inc, types.inc.
 const PART_BODIES = {};
 
 const T = (head, rows) => `<table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>` +
@@ -340,9 +340,9 @@ const SYSTEM = {
           ['sound', '141', 'the AC97 sound card', 'ROOM', 'SOUND, TICK'],
           ['net', '290', "QEMU's virtio network card, after linux", 'FRAME, SENT', 'IRQ, WIRE, its own FRAME'],
         ]) },
-    { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '9,941 lines · make bare, make desk',
+    { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '9,946 lines · make bare, make desk',
       title: 'linux brick', sub: '133 Linux system calls and files, no driver',
-      body: `<p>Makes SlopOS look like Linux to a program. It is 67% of all SlopOS code.</p>
+      body: `<p>Makes SlopOS look like Linux to a program. It is 66% of all SlopOS code.</p>
         <p>It acts on START, KEY, RESUME, SIZE, TICK, SCAN, MOUSE, DRIVE, DONE, ROOM, FRAME and SENT, and
         sends TEXT, PICTURE, POINTER, DISK, SOUND, WIRE, and RESUME and DRIVE (to itself).</p>`,
       link: { view: 'linux', id: 'l-calls' } },
@@ -350,10 +350,11 @@ const SYSTEM = {
       title: 'shell brick', sub: 'in place of linux: help, bricks, mem',
       body: `<p>A tiny shell for the 20 KB image: <code>help bricks mem echo clear reboot off</code>.
         It also prints the FAULT message when a brick breaks.</p>` },
-    { id: 'base', kind: 'gateway', x: 40, y: 470, w: 1400, h: 88, kicker: 'slopos.asm · 778 lines',
-      title: 'The base', sub: 'interrupts become messages; one loop hands each message to every brick, in bricks.inc order',
+    { id: 'base', kind: 'gateway', x: 40, y: 470, w: 1400, h: 88, kicker: 'slopos.asm · 890 lines',
+      title: 'The base', sub: 'interrupts become messages; one loop hands each message to the bricks whose manifest hears it',
       body: `<p>Five jobs: boot from UEFI, build page tables, turn each interrupt into an <code>IRQ</code>
-        message, run the loop, and unplug a brick that crashes.</p>
+        message, run the loop, and unplug a brick that crashes. A brick's manifest names what it hears and
+        sends and its interrupt lines; the base refuses the rest and says so.</p>
         <p>A message is 32 bytes: a type, a number and three data words. With an empty queue the CPU sleeps
         until the next interrupt, by <code>MWAIT</code> at its deepest C-state when it has one, else <code>HLT</code>.</p>`,
       link: { view: 'flows', id: 'f-1-4' } },
@@ -469,7 +470,7 @@ const LEGO = {
       title: 'files brick', sub: 'paths, \\files, saved files',
       body: `<p>About 1,500 lines. Each <code>open</code> and <code>stat</code> becomes a message and an
         answer, and the program waits in between; a <code>read</code> needs none.</p>` },
-    { id: 'g-linux', kind: 'part', x: 480, y: 150, w: 520, h: 88, kicker: '9,941 lines, no driver left',
+    { id: 'g-linux', kind: 'part', x: 480, y: 150, w: 520, h: 88, kicker: '9,946 lines, no driver left',
       title: 'linux brick', sub: 'programs, memory, files, pipes, terminals, sockets',
       body: `<p>What stays is what makes it Linux to a program. It asks the drivers by message and
         never calls another brick.</p><p>About 7,000 lines once TCP/IP leaves too.</p>` },

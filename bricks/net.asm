@@ -8,6 +8,10 @@
 NT_QUEUE equ 3 * 4096           ; a queue: its descriptors, buffers to take, those done
 NT_BUF   equ 2048               ; a frame in: the virtio header, then the frame
 
+; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+net_hears equ bit(START) | bit(IRQ) | bit(FRAME) | bit(WIRE)
+net_sends equ bit(FRAME) | bit(SENT)
+net_lines equ IRQ_PCI
 net:    mov eax, [rdi]
         cmp eax, IRQ
         je nt_irq

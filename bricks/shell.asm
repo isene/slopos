@@ -1,6 +1,10 @@
 ; shell: gathers KEYs into a line and runs it as a command.
 SH_MAX  equ 200                 ; the longest line
 
+; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+shell_hears equ bit(START) | bit(KEY) | bit(FAULT)
+shell_sends equ bit(TEXT) | bit(CLEAR)
+shell_lines equ 0
 shell:
         mov eax, [rdi]
         cmp eax, KEY

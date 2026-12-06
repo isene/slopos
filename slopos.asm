@@ -332,21 +332,45 @@ bus_loop:
         xor ebx, ebx
 .next:  cmp byte [unplugged + rbx], 0
         jne .skip
+        mov eax, ebx
+        shl eax, 4
+        mov eax, [manifests + rax]      ; the types it hears
+        mov ecx, [msg]
+        bt eax, ecx
+        jnc .skip
         mov [current], ebx
         lea rdi, [msg]
         call [bricks + rbx*8]
 .skip:  mov dword [current], -1
-        inc ebx
+        cmp byte [refused], 0
+        jne .say
+.on:    inc ebx
         cmp ebx, NBRICKS
         jb .next
         jmp bus_loop
+.say:   call refuse_say
+        jmp .on
 
 ; ---- What the base offers bricks ----
 
-; send: put a message on the queue for every brick.
+; send: put a message on the queue for the bricks that hear its type. A brick may send
+; only the types its manifest names; the base refuses the rest and says so.
 ; edi = type, esi = n, rdx, rcx, r8 = the three data words.
-; eax = 0, or -1 if the queue was full and the message is lost. Changes r9, r10.
-send:   pushfq
+; eax = 0, or -1 if the message was refused, or lost on a full queue. Changes r9, r10.
+send:   mov eax, [current]
+        test eax, eax
+        js post                 ; the base sends what it needs to
+        cmp edi, 32
+        jae .no
+        shl eax, 4
+        mov eax, [manifests + rax + 4]
+        bt eax, edi
+        jc post
+.no:    xor eax, eax            ; 0: a message
+        jmp refuse
+
+; post: send without a check, for the base: an interrupt's IRQ comes while any brick runs.
+post:   pushfq
         cli
         mov eax, [q_tail]
         lea r9d, [eax + 1]
@@ -410,8 +434,20 @@ phys:   push rcx
         pop rcx
         ret
 
-; irq_on: let hardware interrupt line edi (0 to 15) through.
-irq_on: mov ecx, edi
+; irq_on: let hardware interrupt line edi (0 to 15) through, if the brick's manifest
+; names it. eax = -1 if refused.
+irq_on: mov eax, [current]
+        test eax, eax
+        js .on
+        cmp edi, 16
+        jae .no
+        shl eax, 4
+        mov eax, [manifests + rax + 8]
+        bt eax, edi
+        jc .on
+.no:    mov eax, 1              ; 1: an interrupt line
+        jmp refuse
+.on:    mov ecx, edi
         mov edx, 0x21
         cmp ecx, 8
         jb .m
@@ -421,6 +457,69 @@ irq_on: mov ecx, edi
         btr eax, ecx
         out dx, al
         ret
+
+; refuse: the brick running asked for what its manifest does not name: a message of
+; type edi (al = 0) or interrupt line edi (al = 1). The bus loop says so once the brick
+; returns. eax = -1.
+refuse: mov [rf_kind], al
+        mov [rf_what], edi
+        mov eax, [current]
+        mov [rf_who], eax
+        mov byte [refused], 1
+        or eax, -1
+        ret
+
+; refuse_say: say what was refused, as "refused: crash may not send a message of type 1".
+refuse_say:
+        mov byte [refused], 0
+        cld
+        lea rdi, [rf_line]
+        lea rsi, [rf_txt]
+        mov ecx, rf_txt_len
+        rep movsb
+        lea rsi, [brick_names]  ; the brick's name
+        mov eax, [rf_who]
+.find:  movzx ecx, byte [rsi]
+        inc rsi
+        test eax, eax
+        jz .name
+        add rsi, rcx
+        dec eax
+        jmp .find
+.name:  rep movsb
+        lea rsi, [rf_msg]
+        mov ecx, rf_msg_len
+        cmp byte [rf_kind], 0
+        je .k
+        lea rsi, [rf_irq]
+        mov ecx, rf_irq_len
+.k:     rep movsb
+        mov eax, [rf_what]      ; the number, in decimal
+        mov ecx, 10
+        xor r8d, r8d
+.dig:   xor edx, edx
+        div ecx
+        add edx, '0'
+        push rdx
+        inc r8d
+        test eax, eax
+        jnz .dig
+.out:   pop rax
+        stosb
+        dec r8d
+        jnz .out
+        mov al, 10
+        stosb
+        lea rsi, [rf_line]
+        mov rdx, rdi
+        sub rdx, rsi
+        jmp print
+rf_txt: db "refused: "
+rf_txt_len equ $ - rf_txt
+rf_msg: db " may not send a message of type "
+rf_msg_len equ $ - rf_msg
+rf_irq: db " may not open interrupt line "
+rf_irq_len equ $ - rf_irq
 
 ; power: reboot (edi = 0) or switch off (edi = 2), through UEFI's runtime services.
 power:  cli
@@ -528,7 +627,7 @@ irq:    push rax
         mov esi, [rsp + 72]
         sub esi, 32
         mov edi, IRQ
-        call send
+        call post
         mov al, 0x20
         cmp esi, 8
         jb .m
@@ -583,7 +682,7 @@ fault:  cmp qword [rsp], 14     ; a page fault: a brick may give the page and go
         mov edx, eax
         mov rcx, [rsp + 16]
         xor r8d, r8d
-        call send
+        call post
         lea rsp, [stack_top]
         jmp bus_loop
 .base:  lea rsi, [base_broke]
@@ -678,7 +777,8 @@ gop_guid:
         dd 0x9042a9de
         dw 0x23dc, 0x4a38
         db 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a
-gdt:    dq 0
+        align 16, db 0          ; a descriptor across a cache line makes the CPU's write of
+gdt:    dq 0                    ; its accessed bit a split lock, which KVM traps (0.0.48)
         dq 0x00AF9A000000FFFF   ; 0x08: 64-bit code
         dq 0x00CF92000000FFFF   ; 0x10: data
         dq 0, 0                 ; 0x18: the task segment, filled in at boot
@@ -694,6 +794,13 @@ base_broke:
 bricks:                         ; every brick's handler, in bricks.inc order
 %macro BRICK 1
         dq %1
+%endmacro
+%include "bricks.inc"
+%unmacro BRICK 1
+
+manifests:                      ; each brick's manifest: the types it hears, the types it
+%macro BRICK 1                  ; sends, the interrupt lines it may open, and a spare dword
+        dd %1_hears, %1_sends, %1_lines, 0
 %endmacro
 %include "bricks.inc"
 %unmacro BRICK 1
@@ -744,6 +851,11 @@ q_head:         resd 1
 q_tail:         resd 1
 q_lost:         resd 1          ; messages dropped on a full queue
 current:        resd 1          ; the brick running now, -1 for the base
+rf_who:         resd 1          ; the brick the base refused something,
+rf_what:        resd 1          ; the message type or interrupt line it asked for,
+rf_kind:        resb 1          ; 0 for a message, 1 for a line,
+refused:        resb 1          ; and 1 until the bus loop has said so
+rf_line:        resb 96         ; what refuse_say says
 unplugged:      resb NBRICKS    ; 1 for a brick that broke
         alignb 8
 catchers:       resq NBRICKS    ; where a brick catches its own faults, 0 for none

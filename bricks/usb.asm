@@ -18,6 +18,10 @@ US_SPMAX equ 64                 ; scratch pages the controller may ask for
 US_HIDN  equ 0x66               ; USB key numbers we know
 US_MMIO  equ 0xFFFF808000000000 ; where the controller's registers show
 
+; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+usb_hears equ bit(START) | bit(IRQ) | bit(DISK)
+usb_sends equ bit(KEY) | bit(SCAN) | bit(MOUSE) | bit(DONE) | bit(DRIVE) | bit(TEXT)
+usb_lines equ IRQ_PCI
 usb:    mov eax, [rdi]
         cmp eax, IRQ
         je us_irq

@@ -2,11 +2,15 @@
 ; them, two at most (QEMU's boot disk comes first, then the one for the files), and says
 ; so with DRIVE (n = DK_VIRTIO for the first, one more for the next; a = its sectors). A
 ; DISK message for one reads or writes the memory the message lends, and DONE answers
-; when it is done. The disks raise no interrupt: while a request runs, each message that
-; comes (a TICK at least, every 10 ms) is a chance to look whether it is done. Idle, it
-; does nothing.
+; when it is done. The disks raise no interrupt: while a request runs, each message it
+; hears (a TICK every 10 ms, a RESUME while a program runs) is a chance to look whether
+; it is done. Idle, it does nothing.
 DK_QUEUE equ 3 * 4096           ; a disk's queue: its descriptors, requests, and those done
 
+; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+disk_hears equ bit(START) | bit(DISK) | bit(TICK) | bit(RESUME)
+disk_sends equ bit(DONE) | bit(DRIVE)
+disk_lines equ 0
 disk:   cmp byte [dk_busy], 0
         jne .look
 .type:  mov eax, [rdi]

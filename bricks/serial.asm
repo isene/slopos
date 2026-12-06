@@ -1,6 +1,10 @@
 ; serial: TEXT out and KEYs in over the first serial port (COM1).
 COM1    equ 0x3F8
 
+; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+serial_hears equ bit(START) | bit(TEXT) | bit(IRQ)
+serial_sends equ bit(KEY)
+serial_lines equ bit(4)
 serial:                         ; rdi = the message
         mov eax, [rdi]
         cmp eax, TEXT

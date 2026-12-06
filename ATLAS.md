@@ -2,7 +2,7 @@
 
 A map of SlopOS: its parts, how a key press travels through them, how it
 compares with Linux and BSD, and where each file lives. It is kept up to
-date with each release (this is 0.0.47). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
+date with each release (this is 0.0.48). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
 is the same map to click through, with the plan to split the linux brick.
 
 ## The picture
@@ -28,41 +28,44 @@ is the same map to click through, with the plan to split the linux brick.
 
 ### The base
 
-`slopos.asm` (778 lines) does five jobs and nothing else:
+`slopos.asm` (890 lines) does five jobs and nothing else:
 
 1. Boots as a UEFI program, takes the screen and the memory map, and leaves UEFI.
 2. Builds its own page tables and moves itself to `0xFFFFFFFF80000000`.
 3. Turns every hardware interrupt into an `IRQ` message.
-4. Runs the loop: take the oldest message, hand it to each brick in turn, and
+4. Runs the loop: take the oldest message, hand it to each brick that hears its type, and
    put the CPU to sleep when the queue is empty: as deep as `MWAIT` goes on a
    CPU that has it, else `HLT`.
-5. Unplugs a brick that crashes the CPU, and tells the others with `FAULT`.
+5. Unplugs a brick that crashes the CPU, and tells the others with `FAULT`. It
+   refuses a send or an interrupt line that a brick's manifest does not name, and
+   says so.
 
 It also offers bricks a few helpers: `send`, `print`, `irq_on` and `power`.
 
 ### The bricks
 
-A brick is one file in `bricks/` and one line in `bricks.inc`. It hears every
-message and acts on the types it knows (`types.inc` lists them; README has
-the table).
+A brick is one file in `bricks/` and one line in `bricks.inc`. Three lines at
+its top are its manifest: the message types it hears, the types it sends, and
+the interrupt lines it may open (`types.inc` lists the types; README has the
+table). The base hands it only the types it hears.
 
 | Brick | Lines | What it owns |
 |-------|------:|--------------|
-| serial | 72 | the first serial port: `TEXT` out, `KEY` in |
-| screen | 761 | the screen UEFI handed over: draws `TEXT` in the 8x13 font, and the pictures and pointer frame lends with `PICTURE` and `POINTER` |
-| keyboard | 187 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
-| usb | 1,712 | the xHCI USB chip: keyboards, mice, hubs, one stick |
-| timer | 102 | the PIT chip, or the HPET when the PIT stands still: a `TICK` 100 times a second |
-| quiet | 349 | cards no brick drives: asleep from the start |
-| disk | 199 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
-| sound | 141 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
-| shell | 261 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 9,941 | Linux programs (below) |
-| net | 290 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
-| crash | 8 | breaks on purpose, so `make test` can watch the base unplug it |
+| serial | 76 | the first serial port: `TEXT` out, `KEY` in |
+| screen | 765 | the screen UEFI handed over: draws `TEXT` in the 8x13 font, and the pictures and pointer frame lends with `PICTURE` and `POINTER` |
+| keyboard | 192 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
+| usb | 1,716 | the xHCI USB chip: keyboards, mice, hubs, one stick |
+| timer | 107 | the PIT chip, or the HPET when the PIT stands still: a `TICK` 100 times a second |
+| quiet | 353 | cards no brick drives: asleep from the start |
+| disk | 203 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
+| sound | 146 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
+| shell | 265 | a tiny shell: `help bricks mem echo clear reboot off` |
+| linux | 9,946 | Linux programs (below) |
+| net | 294 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
+| crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 
-The base and the bricks come to 14,801 lines of assembly. The linux brick is
-67% of them.
+The base and the bricks come to 14,978 lines of assembly. The linux brick is
+66% of them.
 
 ### A key press, step by step
 

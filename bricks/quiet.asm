@@ -7,6 +7,10 @@
 ; does nothing.
 QT_MAX  equ 16                  ; the cards it keeps track of
 
+; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+quiet_hears equ bit(START) | bit(TICK)
+quiet_sends equ bit(TEXT)
+quiet_lines equ 0
 quiet:  mov eax, [rdi]
         cmp eax, TICK
         je qt_tick

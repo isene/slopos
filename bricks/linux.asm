@@ -221,6 +221,11 @@ TF_FIN   equ 1                  ; our FIN has gone
 TF_APP   equ 2                  ; the program has closed it
 TF_ACK   equ 4                  ; a segment found no free buffer: send again (net_kick)
 
+; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+linux_hears equ bit(START) | bit(KEY) | bit(RESUME) | bit(SIZE) | bit(TICK) \
+        | bit(SCAN) | bit(MOUSE) | bit(DONE) | bit(DRIVE) | bit(ROOM) | bit(FRAME) | bit(SENT)
+linux_sends equ bit(TEXT) | bit(RESUME) | bit(DRIVE) | bit(DISK) | bit(SOUND) | bit(WIRE) | bit(PICTURE) | bit(POINTER)
+linux_lines equ 0
 linux:  mov eax, [rdi]
         cmp eax, SENT
         ja .ret

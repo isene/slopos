@@ -134,6 +134,10 @@ after=$(ink "$T/b.ppm")
 [ "$before" -gt 2000 ] && [ "$after" -gt 0 ] && [ "$after" -lt 1000 ] \
     && ok "the screen shows text, and clear wipes it ($before -> $after ink pixels)" \
     || bad "the screen shows text, and clear wipes it ($before -> $after ink pixels)"
+type_line '?#'
+has "refused: crash may not send a message of type 1" && has "refused: crash may not open interrupt line 3" \
+    && ok "the base refuses a message type and an interrupt line a brick did not declare" \
+    || bad "the base refuses a message type and an interrupt line a brick did not declare"
 printf '!' >&3
 seen_re "brick crash broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
     && ok "a brick that breaks is reported" || bad "a brick that breaks is reported"

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.0.48 (2026-12-06)
+
+- Each brick has a manifest: three lines at its top that name the
+  message types it hears, the types it sends, and the interrupt lines it
+  may open. The base hands a brick only the types it hears, so the
+  network brick never sees a typed key.
+- A send or an interrupt line that a manifest does not name is refused,
+  and the console says so: "refused: crash may not send a message of
+  type 1". An interrupt's `IRQ` and the base's own reports skip the
+  check, since they come while any brick runs.
+- Bricks still run in ring 0, so a brick written to do harm can write
+  past its manifest. For now the manifest catches mistakes; it becomes a
+  wall once bricks run in ring 3, and then ports and lent memory join it.
+- With a USB stick, SlopOS hung at boot under KVM once this release
+  moved its code by a few bytes. The CPU's table of segments (the GDT)
+  sat at an odd address, so one entry crossed a cache line. When the
+  first program started, the CPU's locked write to that entry became a
+  split lock, which the host traps, and the trap repeated forever. The
+  table now starts on a 16-byte boundary. The USB stick checks caught it.
+- New check: the crash brick sends a `KEY` and opens interrupt line 3,
+  and its manifest names neither. The base refuses both; 0.0.47 let both
+  through.
+
 ## 0.0.47 (2026-12-06)
 
 - Fifteen new tools in `/bin`. In Simpler: `sort` (`-r`, `-n`, `-u`),
