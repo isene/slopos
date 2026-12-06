@@ -1,0 +1,5 @@
+// false: does nothing, and says it failed (exit status 1).
+
+main(sys) {
+  exit(1)
+}

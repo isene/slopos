@@ -1,0 +1,122 @@
+// cut: parts of each line of the file named, or of what comes in. -f picks fields,
+// split by -d (a tab when not given); -c picks characters. A list is 1,3 or 2-4 or 2-.
+// A line without the -d character comes out whole.
+reads args
+uses "opts"
+example "a:b:c\n", "a:c", "-d", ":", "-f", "1,3"
+example "hello\n", "ell", "-c", "2-4"
+
+good(spec : Str) : Bool {
+  if spec == "" {
+    return false
+  }
+  for part in spec.split(",") {
+    d = part.find("-")
+    if d < 0 {
+      if !part.isInt {
+        return false
+      }
+    } else {
+      a = part.slice(0, d)
+      b = part.slice(d + 1)
+      if (a != "" && !a.isInt) || (b != "" && !b.isInt) || (a == "" && b == "") {
+        return false
+      }
+    }
+  }
+  true
+}
+
+example good("1,3")
+example good("2-")
+example !good("x")
+example !good("-")
+
+picks(spec : Str, n : Int) : List[Int] {
+  on : List[Bool] = []
+  for i in 0..n + 1 {
+    on.push(false)
+  }
+  for part in spec.split(",") {
+    a = 1
+    b = n
+    d = part.find("-")
+    if d < 0 {
+      a = part.toInt
+      b = a
+    } else {
+      if d > 0 {
+        a = part.slice(0, d).toInt
+      }
+      if d < part.length - 1 {
+        b = part.slice(d + 1).toInt
+      }
+    }
+    for i in a..=b {
+      if i >= 1 && i <= n {
+        on.set(i, true)
+      }
+    }
+  }
+  out : List[Int] = []
+  for i in 1..=n {
+    if on.at(i) {
+      out.push(i)
+    }
+  }
+  out
+}
+
+example picks("3,1", 4) == [1, 3]
+example picks("2-", 4) == [2, 3, 4]
+example picks("-2,9", 4) == [1, 2]
+
+part(line : Str, spec : Str, delim : Str, chars : Bool) : Str {
+  if chars {
+    out = ""
+    for i in picks(spec, line.length) {
+      out = out + line.at(i - 1)
+    }
+    return out
+  }
+  if !line.contains(delim) {
+    return line
+  }
+  fields = line.split(delim)
+  got : List[Str] = []
+  for i in picks(spec, fields.length) {
+    got.push(fields.at(i - 1))
+  }
+  got.join(delim)
+}
+
+example part("a:b:c", "2", ":", false) == "b"
+example part("abc", "2", ":", false) == "abc"
+example part("hello", "1,5", "", true) == "ho"
+
+main(sys) {
+  o = opts.parse(sys.args, "", "f|fields c|characters d|delimiter")
+  f = opts.get(o, "f", "")
+  c = opts.get(o, "c", "")
+  d = opts.get(o, "d", "\t")
+  spec = f + c
+  if o.bad != "" || o.rest.length > 1 || (f == "") == (c == "") || !good(spec) || d.length != 1 {
+    fail("usage: cut (-f list [-d c] | -c list) [file]")
+  }
+  text = ""
+  if o.rest.length == 0 {
+    text = sys.stdin
+  } else {
+    text = sys.files.read(o.rest.at(0))?
+  }
+  lines = text.split("\n")
+  if text.endsWith("\n") {
+    lines.remove(lines.length - 1)
+  }
+  if text == "" {
+    return
+  }
+  for l in lines {
+    sys.screen.print(part(l, spec, d, c != ""))
+  }
+}

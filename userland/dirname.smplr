@@ -1,0 +1,37 @@
+// dirname: the folder part of each name named: /a/b/c.txt gives /a/b, c.txt gives .
+example "", "/a/b", "/a/b/c.txt"
+
+dir(p : Str) : Str {
+  s = p
+  while s.length > 1 && s.endsWith("/") {
+    s = s.slice(0, s.length - 1)
+  }
+  k = s.length - 1
+  while k >= 0 && s.at(k) != "/" {
+    k = k - 1
+  }
+  if k < 0 {
+    return "."
+  }
+  while k > 0 && s.at(k - 1) == "/" {
+    k = k - 1
+  }
+  if k == 0 {
+    return "/"
+  }
+  s.slice(0, k)
+}
+
+example dir("/a/b/c.txt") == "/a/b"
+example dir("c.txt") == "."
+example dir("/c") == "/"
+example dir("a//b/") == "a"
+
+main(sys) {
+  if sys.args.length == 0 {
+    fail("usage: dirname name ...")
+  }
+  for a in sys.args {
+    sys.screen.print(dir(a))
+  }
+}

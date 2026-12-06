@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.46-blue)
+![Version](https://img.shields.io/badge/version-0.0.47-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -128,7 +128,8 @@ Add `BRICK hello` to `bricks.inc` and run `make`. A brick keeps `rbx`,
 `rbp` and `r12` to `r15` as it found them. The base offers:
 
 - `send`: post a message (`edi` type, `esi` n, `rdx`, `rcx`, `r8` data);
-  `eax` is 0, or -1 when the queue was full and the message is lost.
+  `eax` is 0, or -1 when the queue (4,096 messages) was full and the
+  message is lost.
 - `print`: send `rdx` bytes from `rsi` as `TEXT`.
 - `irq_on`: let hardware interrupt line `edi` through.
 - `power`: reboot (`edi` 0) or switch off (`edi` 2).
@@ -179,10 +180,13 @@ under `/tmp` go at each start. Type `show README.md` and
 file; `q` brings bare back.
 
 The everyday tools are there too: `ls`, `cat`, `echo`, `head`, `tail`,
-`wc`, `grep`, `cp`, `mv`, `rm`, `touch`, `ps`, `free`, `uptime`, `date`
-and `sleep`. They are written in [Simpler](https://github.com/isene/simpler)
-(`userland/`) and use the glibc that `\files` brings along;
-`make userland` builds them again. `ps` reads `/proc/ps`, a line per
+`wc`, `grep`, `sort`, `uniq`, `cut`, `tr`, `tee`, `seq`, `find`, `which`,
+`basename`, `dirname`, `cp`, `mv`, `rm`, `rmdir`, `touch`, `ps`, `free`,
+`uptime`, `date`, `sleep`, `true` and `false`. They are written in
+[Simpler](https://github.com/isene/simpler) (`userland/`) and use the
+glibc that `\files` brings along; `make userland` builds them again.
+`mkdir` and `kill` are small asm programs, since Simpler has no call
+that makes a folder or sends a signal. `ps` reads `/proc/ps`, a line per
 program with the memory it uses.
 
 ![show on SlopOS](img/show.png)

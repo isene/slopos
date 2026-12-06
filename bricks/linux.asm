@@ -33,6 +33,7 @@ LX_RAM   equ 0x40000000         ; room for files made while it runs: the top GiB
 lx_ram   equ -LX_RAM            ; addresses, given memory 2 MiB at a time as they grow
 RAM_HDR  equ 280                ; such a file's entry: 24 bytes, a 256-byte path, then its bytes
 DK_SECTORS equ (LX_RAM >> 9) + 4096     ; a disk for the files: a 2 MiB head, then all of lx_ram
+LX_KB    equ 4096               ; typed keys the console keeps, as Linux's does
 LX_ARGS  equ 8192               ; room for the words and settings execve passes on
 DIR      equ 0x41ED             ; file modes: a folder, a program, a text, a device
 EXE      equ 0x81ED
@@ -280,7 +281,7 @@ lx_key:                         ; a typed key, for whoever reads the console
         jnz .line
         mov eax, [lx_kb_tail]
         lea ecx, [eax + 1]
-        and ecx, 255
+        and ecx, LX_KB - 1
         cmp ecx, [lx_kb_head]
         je linux.ret            ; full: drop it
         mov dl, [rdi + 4]
@@ -1307,7 +1308,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 81, lx_zero      ; fchdir
         LXSYS 82, lx_rename, 3
         LXSYS 83, lx_mkdir, 1
-        LXSYS 84, lx_zero      ; rmdir
+        LXSYS 84, lx_rmdir, 1
         LXSYS 85, lx_creat, 1
         LXSYS 87, lx_unlink, 1
         LXSYS 89, lx_readlink, 3
@@ -2142,6 +2143,40 @@ lx_random:                      ; getrandom(buf, n, flags): xorshift bytes from 
         jmp .b
 .d:     mov [lx_seed], rax
         mov rax, rsi
+        ret
+
+lx_rmdir:                       ; rmdir(path): an empty folder goes, as unlink
+        call lx_find
+        test rax, rax
+        jz lx_enoent
+        cmp dword [rax + 16], DIR
+        jne lx_enotdir
+        cmp word [rax + 24], "/"
+        je .busy                ; / itself stays
+        lea rdx, [lx_files]
+.walk:  cmp qword [rdx], 0
+        je .gone
+        lea rsi, [rax + 24]     ; does a name start with the folder's path, then /?
+        lea rdi, [rdx + 24]
+.c:     mov cl, [rsi]
+        test cl, cl
+        jz .end
+        cmp cl, [rdi]
+        jne .next
+        inc rsi
+        inc rdi
+        jmp .c
+.end:   cmp byte [rdi], '/'
+        je .full
+.next:  add rdx, [rdx]
+        jmp .walk
+.gone:  mov byte [rax + 24], 0
+        lea rsi, [lx_pbuf]
+        call lx_tomb
+        jmp lx_zero
+.full:  mov rax, -39            ; ENOTEMPTY
+        ret
+.busy:  mov rax, -16            ; EBUSY
         ret
 
 lx_uname:                       ; uname(buf): six names of 65 bytes each
@@ -5622,7 +5657,7 @@ lx_ttyread:
         mov cl, [lx_kb + rax]
         mov [rbx + rdx], cl
         inc eax
-        and eax, 255
+        and eax, LX_KB - 1
         mov [lx_kb_head], eax
         inc rdx
         jmp .byte
@@ -5678,7 +5713,7 @@ lx_where:
 .put:   mov edx, [lx_kb_tail]
         mov [lx_kb + rdx], al
         inc edx
-        and edx, 255
+        and edx, LX_KB - 1
         mov [lx_kb_tail], edx
         inc rsi
         dec ecx
@@ -6332,7 +6367,7 @@ ld_push:
         jz lx_wake
         mov eax, [lx_kb_tail]
         lea ecx, [eax + 1]
-        and ecx, 255
+        and ecx, LX_KB - 1
         cmp ecx, [lx_kb_head]
         je lx_wake              ; full: the rest is lost
         mov r9b, [rsi]
@@ -9678,6 +9713,21 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXF EXE, "/bin/touch", "programs/touch"
         LXF EXE, "/bin/uptime", "programs/uptime"
         LXF EXE, "/bin/wc", "programs/wc"
+        LXF EXE, "/bin/basename", "programs/basename"
+        LXF EXE, "/bin/cut", "programs/cut"
+        LXF EXE, "/bin/dirname", "programs/dirname"
+        LXF EXE, "/bin/false", "programs/false"
+        LXF EXE, "/bin/find", "programs/find"
+        LXF EXE, "/bin/rmdir", "programs/rmdir"
+        LXF EXE, "/bin/seq", "programs/seq"
+        LXF EXE, "/bin/sort", "programs/sort"
+        LXF EXE, "/bin/tee", "programs/tee"
+        LXF EXE, "/bin/tr", "programs/tr"
+        LXF EXE, "/bin/true", "programs/true"
+        LXF EXE, "/bin/uniq", "programs/uniq"
+        LXF EXE, "/bin/which", "programs/which"
+        LXF EXE, "/bin/mkdir", "build/mkdir"    ; Simpler cannot make a folder (userland/mkdir.asm)
+        LXF EXE, "/bin/kill", "build/kill"      ; nor send a signal (userland/kill.asm)
         LXF EXE, "/bin/aplay", "build/aplay"    ; plays sound piped to it (userland/aplay.asm)
 %ifdef BARE
         LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)
@@ -9860,7 +9910,7 @@ lx_last:        resb 1          ; the last byte written to the console
 lx_e0:          resb 1          ; the last scan code was 0xE0
 lx_crlf:        resb 2
 lx_down:        resb 16         ; keys held down
-lx_kb:          resb 256        ; typed keys for the console
+lx_kb:          resb LX_KB      ; typed keys for the console
 lx_ldc:         resb 1          ; the typed byte line mode works on
 lx_sdon:        resb 1          ; there is a sound card: its ROOM came
 lx_sdwait:      resb 1          ; a program waits for room in its ring

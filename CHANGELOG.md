@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.0.47 (2026-12-06)
+
+- Fifteen new tools in `/bin`. In Simpler: `sort` (`-r`, `-n`, `-u`),
+  `uniq` (`-c`), `cut` (`-f`, `-d`, `-c`), `tr` (`-d`, ranges), `tee`
+  (`-a`), `seq`, `find` (`-name`, `-type`), `which`, `basename`,
+  `dirname`, `rmdir`, `true` and `false`. In asm, since Simpler has no
+  call for them: `mkdir` (`-p`) and `kill` (`-N`, a group by `-pid`).
+- `rmdir` did nothing and said it went well, so `rm` of an empty folder
+  left it there. Now an empty folder goes; one with names in it gives
+  "not empty", and `/` stays.
+- Typed keys went missing when many came at once. The base's queue held
+  256 messages, and the serial brick sends one per byte it reads, so a
+  burst of 300 typed bytes lost the rest. The console also kept only 255
+  bytes typed ahead while a command ran. The queue now holds 4,096
+  messages, and the console keeps 4,096 bytes, as Linux does.
+- New checks: the new tools in pipes, and mkdir, rmdir and kill, with
+  260 bytes typed ahead while the pipe runs. Both fail on 0.0.46: keys
+  are lost, and the folder stays.
+
 ## 0.0.46 (2026-12-06)
 
 - The timer brick checks at start that the PIT chip counts. Newer Intel

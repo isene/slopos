@@ -10,7 +10,7 @@ PHYS    equ 0xFFFF800000000000  ; all memory is also here: physical address a is
 IMG_MAX equ 64                  ; the image may be up to this many times 2 MiB
 CODE_SEL equ 0x08               ; our code segment; data is the next one, 0x10
 USER_SEL equ 0x23               ; programs' data is 0x28, their code 0x30, both ring 3
-Q_LEN   equ 256                 ; messages the queue can hold (a power of two)
+Q_LEN   equ 4096                ; messages the queue can hold (a power of two)
 MM_MAX  equ 65536               ; room for UEFI's memory map
 
 %include "types.inc"

@@ -275,6 +275,19 @@ type_line "wc /tmp/u"
 has "      1       2      11 /tmp/u" \
     && ok "the Simpler tools echo, cp and wc pass a file along" \
     || bad "the Simpler tools echo, cp and wc pass a file along"
+type_line "mkdir -p /tmp/k/l"     # the lines below are typed ahead; 0.0.46 lost keys here
+type_line "seq 5 -2 1 | sort -n | tee /tmp/k/l/n | tr 135 aab | uniq -c | sort -r > /tmp/k/t"
+type_line "dash -c 'echo T \$(cat /tmp/k/t) \$(find /tmp/k -type f) \$(which seq)'"
+type_line "dash -c 'echo B \$(basename /a/b.c .c) \$(dirname /a/b.c) \$(echo a:b:c | cut -d: -f2)'"
+has "T 2 a 1 b /tmp/k/l/n /tmp/k/t /bin/seq" && has "B b /a b" \
+    && ok "seq, sort, tee, tr, uniq, find, which, basename, dirname and cut work in pipes" \
+    || bad "seq, sort, tee, tr, uniq, find, which, basename, dirname and cut work in pipes"
+type_line "rm /tmp/k/l/n"
+type_line "rmdir /tmp/k/l"
+type_line "dash -c 'echo R \$(find /tmp/k); sleep 100 & kill \$!; wait \$!; echo K \$?'"
+has "R /tmp/k /tmp/k/t" && has "K 143" \
+    && ok "mkdir -p makes folders, rmdir takes an empty one away, and kill ends a program" \
+    || bad "mkdir -p makes folders, rmdir takes an empty one away, and kill ends a program"
 type_line "share"
 has "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd, eventfd, line mode, unlink and rename work" \
     && ok "vfork waits, threads share fds, a spinning thread lets others run, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket" \

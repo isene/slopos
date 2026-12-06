@@ -1,0 +1,51 @@
+// uniq: what comes in, or the file named, with each run of the same line kept once.
+// -c puts how many times it came in front.
+reads args
+uses "opts"
+example "a\na\nb\na\n", "a\nb\na"
+example "a\na\nb\n", "      2 a\n      1 b", "-c"
+
+Run = type { line : Str, times : Int }
+
+squeeze(text : Str) : List[Run] {
+  out : List[Run] = []
+  lines = text.split("\n")
+  if text.endsWith("\n") {
+    lines.remove(lines.length - 1)
+  }
+  if text == "" {
+    return out
+  }
+  for l in lines {
+    if out.length > 0 && out.at(out.length - 1).line == l {
+      out.at(out.length - 1).times = out.at(out.length - 1).times + 1
+    } else {
+      out.push(Run(line = l, times = 1))
+    }
+  }
+  out
+}
+
+example squeeze("a\na\nb\n").length == 2
+example squeeze("a\na\nb\n").at(0).times == 2
+example squeeze("").length == 0
+
+main(sys) {
+  o = opts.parse(sys.args, "c|count", "")
+  if o.bad != "" || o.rest.length > 1 {
+    fail("usage: uniq [-c] [file]")
+  }
+  text = ""
+  if o.rest.length == 0 {
+    text = sys.stdin
+  } else {
+    text = sys.files.read(o.rest.at(0))?
+  }
+  for r in squeeze(text) {
+    if opts.has(o, "c") {
+      sys.screen.print(r.times.toStr.padLeft(7) + " " + r.line)
+    } else {
+      sys.screen.print(r.line)
+    }
+  }
+}

@@ -1,0 +1,97 @@
+// sort: the lines of each file named, or of what comes in, in order. -r backwards,
+// -n by the number each line starts with, -u each line once.
+reads args
+uses "opts"
+example "b\na\nc\n", "a\nb\nc"
+example "10\n9\n-1\n", "-1\n9\n10", "-n"
+
+lines_of(text : Str) : List[Str] {
+  out : List[Str] = []
+  if text == "" {
+    return out
+  }
+  out = text.split("\n")
+  if text.endsWith("\n") {
+    out.remove(out.length - 1)
+  }
+  out
+}
+
+example lines_of("a\nb\n") == ["a", "b"]
+example lines_of("").length == 0
+
+leading(s : Str) : Int {
+  t = s.trim
+  e = 0
+  if t.startsWith("-") {
+    e = 1
+  }
+  while e < t.length && t.at(e) >= "0" && t.at(e) <= "9" {
+    e = e + 1
+  }
+  d = t.slice(0, e)
+  if d.isInt {
+    return d.toInt
+  }
+  0
+}
+
+example leading(" 42 apples") == 42
+example leading("-7") == -7
+example leading("x") == 0
+
+order(lines : List[Str], num : Bool, back : Bool, once : Bool) : List[Str] {
+  keyed : List[Str] = []
+  for l in lines {
+    if num {
+      keyed.push((leading(l) + 4611686018427387904).toStr.padLeft(20) + l)
+    } else {
+      keyed.push(l)
+    }
+  }
+  out : List[Str] = []
+  for k in keyed.sort {
+    l = k
+    if num {
+      l = k.slice(20)
+    }
+    if !once || out.length == 0 || out.at(out.length - 1) != l {
+      out.push(l)
+    }
+  }
+  if back {
+    r : List[Str] = []
+    i = out.length - 1
+    while i >= 0 {
+      r.push(out.at(i))
+      i = i - 1
+    }
+    out = r
+  }
+  out
+}
+
+example order(["b", "a", "c"], false, false, false) == ["a", "b", "c"]
+example order(["10", "9", "-1"], true, false, false) == ["-1", "9", "10"]
+example order(["a", "b", "a"], false, true, true) == ["b", "a"]
+
+main(sys) {
+  o = opts.parse(sys.args, "r|reverse n|numeric-sort u|unique", "")
+  if o.bad != "" {
+    fail("usage: sort [-r] [-n] [-u] [file ...]")
+  }
+  text = ""
+  if o.rest.length == 0 {
+    text = sys.stdin
+  }
+  for f in o.rest {
+    t = sys.files.read(f)?
+    if t.length > 0 && !t.endsWith("\n") {
+      t = t + "\n"
+    }
+    text = text + t
+  }
+  for l in order(lines_of(text), opts.has(o, "n"), opts.has(o, "r"), opts.has(o, "u")) {
+    sys.screen.print(l)
+  }
+}

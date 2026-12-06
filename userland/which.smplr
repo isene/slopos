@@ -1,0 +1,33 @@
+// which: where each program named is, from the folders in PATH. The exit status is 1
+// when one of them is not found.
+reads "/"
+
+main(sys) {
+  if sys.args.length == 0 {
+    fail("usage: which program ...")
+  }
+  dirs = sys.env.var("PATH").split(":")
+  missing = false
+  for n in sys.args {
+    found = ""
+    if n.contains("/") {
+      if sys.files.exists(n) {
+        found = n
+      }
+    } else {
+      for d in dirs {
+        if found == "" && d != "" && sys.files.exists(d + "/" + n) {
+          found = d + "/" + n
+        }
+      }
+    }
+    if found == "" {
+      missing = true
+    } else {
+      sys.screen.print(found)
+    }
+  }
+  if missing {
+    exit(1)
+  }
+}

@@ -1,0 +1,38 @@
+// basename: the name named without the folders in front of it, and without the
+// ending named second, if it has it.
+example "", "c.txt", "/a/b/c.txt"
+example "", "c", "/a/b/c.txt", ".txt"
+
+base(p : Str) : Str {
+  s = p
+  while s.length > 1 && s.endsWith("/") {
+    s = s.slice(0, s.length - 1)
+  }
+  if s == "/" {
+    return s
+  }
+  k = s.length - 1
+  while k >= 0 && s.at(k) != "/" {
+    k = k - 1
+  }
+  s.slice(k + 1)
+}
+
+example base("/a/b/c.txt") == "c.txt"
+example base("a/b/") == "b"
+example base("c") == "c"
+example base("/") == "/"
+
+main(sys) {
+  if sys.args.length < 1 || sys.args.length > 2 {
+    fail("usage: basename name [ending]")
+  }
+  b = base(sys.args.at(0))
+  if sys.args.length == 2 {
+    e = sys.args.at(1)
+    if b.endsWith(e) && b != e {
+      b = b.slice(0, b.length - e.length)
+    }
+  }
+  sys.screen.print(b)
+}

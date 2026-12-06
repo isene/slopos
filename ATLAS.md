@@ -2,7 +2,7 @@
 
 A map of SlopOS: its parts, how a key press travels through them, how it
 compares with Linux and BSD, and where each file lives. It is kept up to
-date with each release (this is 0.0.46). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
+date with each release (this is 0.0.47). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
 is the same map to click through, with the plan to split the linux brick.
 
 ## The picture
@@ -57,11 +57,11 @@ the table).
 | disk | 199 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 141 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 261 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 9,891 | Linux programs (below) |
+| linux | 9,941 | Linux programs (below) |
 | net | 290 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 8 | breaks on purpose, so `make test` can watch the base unplug it |
 
-The base and the bricks come to 14,751 lines of assembly. The linux brick is
+The base and the bricks come to 14,801 lines of assembly. The linux brick is
 67% of them.
 
 ### A key press, step by step
@@ -193,7 +193,7 @@ slopos/
 ├── font.inc       the 8x13 font (tools/font.py writes it)
 ├── bricks/        one file per brick
 ├── programs/      Linux programs built into the image, and the desktop's settings
-├── userland/      the tools in /bin, written in Simpler (`make userland` rebuilds them)
+├── userland/      the tools in /bin, in Simpler (`make userland` rebuilds them); mkdir, kill, aplay in asm
 ├── files.list     Debian programs to bring along as \files (dash, zenity ...)
 ├── web.list       what `make web` adds (WebKit, Mesa)
 ├── tools/         mkfiles (builds \files), mkstick (a bootable USB stick), font.py
@@ -209,7 +209,7 @@ The paths follow Linux and Debian, so programs find what they expect.
 
 ```
 /bin          bare (/bin/sh too, unless \files brings dash), show, scribe, pointer, the configurators,
-              the tools in Simpler (ls, cat, cp, mv, rm, ps, free, uptime ...);
+              the tools in Simpler (ls, cat, cp, mv, rm, sort, find, ps, free ...), mkdir and kill;
               on the desktop also frame, tile, tile-strip, glass, tock, astro, launch, bits-*
 /dev          null, urandom, random, tty, ptmx, pts/N, dsp, dri/card0, input/event0
 /proc         self/maps, meminfo, stat, loadavg, uptime, ps; a folder N for each program,

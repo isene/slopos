@@ -1,0 +1,77 @@
+// tr: what comes in, with each character of the first set swapped for the one at the
+// same place in the second; when the second is shorter, its last character fills in.
+// a-z is a range, \n a new line, \t a tab, \\ a backslash. -d deletes the first set.
+example "hello\n", "HELLO", "a-z", "A-Z"
+example "a-b-c\n", "abc", "-d", "-"
+
+expand(set : Str) : List[Str] {
+  out : List[Str] = []
+  i = 0
+  while i < set.length {
+    c = set.at(i)
+    if c == "\\" && i + 1 < set.length {
+      e = set.at(i + 1)
+      if e == "n" {
+        c = "\n"
+      } else if e == "t" {
+        c = "\t"
+      } else {
+        c = e
+      }
+      i = i + 2
+    } else if i + 2 < set.length && set.at(i + 1) == "-" {
+      for k in c.code..=set.at(i + 2).code {
+        out.push(k.char)
+      }
+      i = i + 3
+      continue
+    } else {
+      i = i + 1
+    }
+    out.push(c)
+  }
+  out
+}
+
+example expand("a-c") == ["a", "b", "c"]
+example expand("x\\n") == ["x", "\n"]
+example expand("-") == ["-"]
+
+swap(text : Str, from : List[Str], to : List[Str], del : Bool) : Str {
+  m = Map[Str]()
+  for i in 0..from.length {
+    if del {
+      m.set(from.at(i), "")
+    } else if i < to.length {
+      m.set(from.at(i), to.at(i))
+    } else {
+      m.set(from.at(i), to.at(to.length - 1))
+    }
+  }
+  out : List[Str] = []
+  for i in 0..text.length {
+    c = text.at(i)
+    if m.has(c) {
+      out.push(m.get(c))
+    } else {
+      out.push(c)
+    }
+  }
+  out.join("")
+}
+
+example swap("abc", ["a", "b"], ["x"], false) == "xxc"
+example swap("abc", ["b"], [], true) == "ac"
+
+main(sys) {
+  a = sys.args
+  del = a.length == 2 && a.at(0) == "-d"
+  if !del && (a.length != 2 || a.at(1) == "") {
+    fail("usage: tr set1 set2, or tr -d set")
+  }
+  if del {
+    sys.screen.part(swap(sys.stdin, expand(a.at(1)), [], true))
+  } else {
+    sys.screen.part(swap(sys.stdin, expand(a.at(0)), expand(a.at(1)), false))
+  }
+}

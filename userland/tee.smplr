@@ -1,0 +1,26 @@
+// tee: what comes in goes on to the screen and into each file named, line by line.
+// -a adds to the end of the files instead of starting them anew.
+reads args
+writes args
+uses "opts"
+example "a\nb\n", "a\nb"
+
+main(sys) {
+  o = opts.parse(sys.args, "a|append", "")
+  if o.bad != "" {
+    fail("usage: tee [-a] [file ...]")
+  }
+  if !opts.has(o, "a") {
+    for f in o.rest {
+      sys.files.write(f, "")
+    }
+  }
+  line = sys.stdinLine
+  while line != "" {
+    sys.screen.part(line)
+    for f in o.rest {
+      sys.files.append(f, line)
+    }
+    line = sys.stdinLine
+  }
+}

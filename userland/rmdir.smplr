@@ -1,0 +1,51 @@
+// rmdir: delete each folder named, when it is empty.
+reads "/", "./", "../"
+writes args
+
+parent(p : Str) : Str {
+  k = p.length - 1
+  while k >= 0 && p.at(k) != "/" {
+    k = k - 1
+  }
+  if k < 0 {
+    return "./"
+  }
+  if k == 0 {
+    return "/"
+  }
+  p.slice(0, k + 1)
+}
+
+example parent("a/b") == "a/"
+example parent("b") == "./"
+example parent("/b") == "/"
+
+main(sys) {
+  if sys.args.length == 0 {
+    fail("usage: rmdir folder ...")
+  }
+  for a in sys.args {
+    f = a
+    while f.length > 1 && f.endsWith("/") {
+      f = f.slice(0, f.length - 1)
+    }
+    p = parent(f)
+    name = f.slice(p.length) + "/"
+    if p == "./" {
+      name = f + "/"
+    }
+    isdir = false
+    for n in sys.files.list(p) {
+      if n == name {
+        isdir = true
+      }
+    }
+    if !isdir {
+      fail("rmdir: no such folder: " + a)
+    }
+    if sys.files.list(f).length > 0 {
+      fail("rmdir: the folder is not empty: " + a)
+    }
+    sys.files.delete(a)
+  }
+}
