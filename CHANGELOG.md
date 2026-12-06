@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.72 (2026-12-06)
+
+- New tool in Simpler: `tar`, with c, x, t and v. It writes ustar
+  archives that GNU tar unpacks, and unpacks GNU's own (long names and
+  pax too). A name with .. in it is left out, and a / in front is cut.
+  Files get mode 644 and folders 755. No compression.
+- A 10 MB file takes a third of a second and 140 MB of memory.
+- Fixed: a path that ends in / named a file too, so `cat file/` read the
+  file and tar packed each file as a folder. Now it names a folder only:
+  `file/` is not found, and `echo x > new/` says "Is a directory", as on
+  Linux.
+- New check: tar packs a folder, lists it, and unpacks it in another one.
+
 ## 0.0.71 (2026-12-06)
 
 - New tool in Simpler: `awk`. It has patterns and ranges, BEGIN and END,

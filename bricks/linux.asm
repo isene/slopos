@@ -3829,6 +3829,7 @@ lx_fcntl:                       ; fcntl(fd, cmd, arg)
 ; folder the program is in and with . and .. taken out, is left in lx_pbuf.
 lx_find:
         push rbx
+        mov word [lx_slash], 0  ; and lx_notdir
         mov rsi, rdi
         lea rbx, [lx_pbuf]      ; rbx: where the path built so far ends
         cmp byte [rsi], '/'
@@ -3846,10 +3847,12 @@ lx_find:
         jmp .cwd
 .part:  cmp byte [rsi], '/'     ; skip slashes
         jne .word
+        mov byte [lx_slash], 1
         inc rsi
         jmp .part
 .word:  cmp byte [rsi], 0
         je .whole
+        mov byte [lx_slash], 0
         xor ecx, ecx            ; ecx = the length of this part
 .len:   mov al, [rsi + rcx]
         test al, al
@@ -3906,7 +3909,13 @@ lx_find:
         jne .hit
         add rax, [rax + 8]      ; another name for an entry further up
 .hit:   pop rbx
-        ret
+        cmp byte [lx_slash], 0  ; a path ending in / names a folder only
+        je .isdir
+        cmp dword [rax + 16], DIR
+        je .isdir
+        mov byte [lx_notdir], 1
+        xor eax, eax
+.isdir: ret
 .next:  add rbx, [rbx]
         jmp .look
 .none:  cmp dword [lx_pbuf], "/pro"
@@ -4162,7 +4171,13 @@ lx_rename:                      ; rename(old, new): files only
 ; lx_mkent: a new file or folder (mode eax) named lx_pbuf, in a folder that
 ; exists. rax = its entry, 0 when the folder is missing, -28 when memory is full.
 lx_mkent:
-        mov [lx_nent + 16], eax
+        cmp byte [lx_notdir], 0 ; "file/": that file is no folder
+        jne lx_enotdir
+        cmp byte [lx_slash], 0  ; "new/" can only be a new folder
+        je .mk
+        cmp eax, DIR
+        jne lx_eisdir
+.mk:    mov [lx_nent + 16], eax
         lea rsi, [lx_pbuf]
         lea rdi, [lx_nent + 24]
 .c:     lodsb
@@ -10231,6 +10246,7 @@ lx_uname_f:
         LXF EXE, "/bin/fold", "programs/fold"
         LXF EXE, "/bin/comm", "programs/comm"
         LXF EXE, "/bin/awk", "programs/awk"
+        LXF EXE, "/bin/tar", "programs/tar"
         LXF EXE, "/bin/whoami", "programs/whoami"
 %ifdef BARE
         LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)
@@ -10437,6 +10453,8 @@ lx_cline:       resb LN_SIZE    ; the console's line being typed
 lx_plines:      resb LX_PTYS * LN_SIZE  ; each terminal's
 lx_termios:     resb 36
 lx_pbuf:        resb 256        ; a whole path, made by lx_find
+lx_slash:       resb 1          ; lx_find's path ended in /
+lx_notdir:      resb 1          ; and named a file, which it then did not find
 lx_nbuf:        resb 112        ; a socket name
 lx_line:        resb 128        ; a message being put together
         alignb 4096

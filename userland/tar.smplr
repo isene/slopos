@@ -1,0 +1,321 @@
+// tar: packs files and folders into one archive, or unpacks one. tar cf a.tar f ... makes
+// a.tar from the files and folders named (a folder with all that is in it), tar tf a.tar lists
+// what a.tar holds, tar xf a.tar unpacks it in the folder it runs in. v names each file as it
+// goes. The archive is ustar, as GNU tar reads and writes. Files get mode 644 and folders 755,
+// since Simpler cannot read a file's mode. A name with .. in it is not unpacked. No
+// compression (z, j, J).
+reads args, "/", "./"
+writes args, "/", "./"
+runs "mkdir"
+uses "opts"
+
+// n in octal, width - 1 digits with zeros in front, and a 0 byte after.
+octal(n : Int, width : Int) : List[Int] {
+  digits = ""
+  if n == 0 {
+    digits = "0"
+  }
+  while n > 0 {
+    digits = (n % 8).toStr + digits
+    n = n / 8
+  }
+  while digits.length < width - 1 {
+    digits = "0" + digits
+  }
+  out = digits.bytes
+  out.push(0)
+  out
+}
+
+example octal(8, 4) == [48, 49, 48, 0]
+
+// The bytes of text, cut or filled with 0 bytes to width.
+fixed(text : Str, width : Int) : List[Int] {
+  b = text.bytes
+  out : List[Int] = []
+  for i in 0..width {
+    if i < b.length {
+      out.push(b.at(i))
+    } else {
+      out.push(0)
+    }
+  }
+  out
+}
+
+add_all(out : List[Int], more : List[Int]) {
+  for x in more {
+    out.push(x)
+  }
+}
+
+// A ustar header of 512 bytes. A name longer than 100 bytes goes into prefix and name, split
+// at a /.
+header(name : Str, size : Int, dir : Bool, mtime : Int) : List[Int] {
+  prefix = ""
+  if name.bytes.length > 100 {
+    k = name.length - 1
+    while k > 0 && (name.at(k) != "/" || name.slice(k + 1).bytes.length > 100) {
+      k = k - 1
+    }
+    if k <= 0 || name.slice(0, k).bytes.length > 155 {
+      fail("tar: name too long: " + name)
+    }
+    prefix = name.slice(0, k)
+    name = name.slice(k + 1)
+  }
+  h : List[Int] = []
+  add_all(h, fixed(name, 100))
+  if dir {
+    add_all(h, octal(493, 8))
+  } else {
+    add_all(h, octal(420, 8))
+  }
+  add_all(h, octal(0, 8))
+  add_all(h, octal(0, 8))
+  add_all(h, octal(size, 12))
+  add_all(h, octal(mtime, 12))
+  add_all(h, "        ".bytes)
+  if dir {
+    h.push(53)
+  } else {
+    h.push(48)
+  }
+  add_all(h, fixed("", 100))
+  add_all(h, fixed("ustar", 6))
+  add_all(h, "00".bytes)
+  add_all(h, fixed("root", 32))
+  add_all(h, fixed("root", 32))
+  add_all(h, octal(0, 8))
+  add_all(h, octal(0, 8))
+  add_all(h, fixed(prefix, 155))
+  add_all(h, fixed("", 12))
+  sum = 0
+  for x in h {
+    sum = sum + x
+  }
+  sumb = octal(sum, 7)
+  for i in 0..7 {
+    h.set(148 + i, sumb.at(i))
+  }
+  h.set(155, 32)
+  h
+}
+
+example header("a.txt", 5, false, 0).length == 512
+
+pad(out : List[Int]) {
+  while out.length % 512 != 0 {
+    out.push(0)
+  }
+}
+
+// path, which the archive calls name, and for a folder all that is in it.
+pack(out : List[Int], files : Files, screen : Screen, path : Str, name : Str, loud : Bool, now : Int) !IO {
+  if files.exists(path + "/") {
+    folder = name
+    if !folder.endsWith("/") {
+      folder = folder + "/"
+    }
+    if loud {
+      screen.print(folder)
+    }
+    add_all(out, header(folder, 0, true, now))
+    base = path
+    if !base.endsWith("/") {
+      base = base + "/"
+    }
+    for entry in files.list(base) {
+      e = entry
+      if e.endsWith("/") {
+        e = e.slice(0, e.length - 1)
+      }
+      pack(out, files, screen, base + e, folder + e, loud, now)
+    }
+    return
+  }
+  if !files.exists(path) {
+    fail("tar: no such file: " + path)
+  }
+  if loud {
+    screen.print(name)
+  }
+  b = files.readBytes(path)
+  add_all(out, header(name, b.length, false, now))
+  for i in 0..b.length {
+    out.push(b.at(i))
+  }
+  pad(out)
+}
+
+// The text in n bytes from at, up to the first 0 byte.
+cstr(b : Bytes, at : Int, n : Int) : Str {
+  t = b.textAt(at, n)
+  k = t.find(0.char)
+  if k >= 0 {
+    return t.slice(0, k)
+  }
+  t
+}
+
+from_octal(s : Str) : Int {
+  n = 0
+  for i in 0..s.length {
+    c = s.at(i)
+    if c >= "0" && c <= "7" {
+      n = n * 8 + c.toInt
+    }
+  }
+  n
+}
+
+example from_octal("0000012 ") == 10
+
+// The path= of a pax header's records ("len key=value" lines), or "".
+pax_path(t : Str) : Str {
+  for line in t.split("\n") {
+    k = line.find(" path=")
+    if k >= 0 {
+      return line.slice(k + 6)
+    }
+  }
+  ""
+}
+
+// Whether a name from an archive may be unpacked: none with .. as a part.
+safe(name : Str) : Bool {
+  for part in name.split("/") {
+    if part == ".." {
+      return false
+    }
+  }
+  true
+}
+
+example safe("a/b.txt")
+example !safe("a/../../etc/x")
+
+// Each entry of the archive: listed (t) or unpacked (x).
+unpack(files : Files, progs : Programs, screen : Screen, archive : Str, extract : Bool, loud : Bool) !IO {
+  if !files.exists(archive) {
+    fail("tar: no such file: " + archive)
+  }
+  b = files.readBytes(archive)
+  at = 0
+  long = ""
+  while at + 512 <= b.length {
+    name = cstr(b, at, 100)
+    if name == "" {
+      break
+    }
+    prefix = cstr(b, at + 345, 155)
+    if prefix != "" && b.textAt(at + 257, 5) == "ustar" {
+      name = prefix + "/" + name
+    }
+    size = from_octal(cstr(b, at + 124, 12))
+    kind = b.at(at + 156)
+    data = at + 512
+    at = data + (size + 511) / 512 * 512
+    if kind == 76 {
+      long = cstr(b, data, size)
+      continue
+    }
+    if kind == 120 {
+      long = pax_path(b.textAt(data, size))
+      continue
+    }
+    if kind == 103 {
+      continue
+    }
+    if long != "" {
+      name = long
+      long = ""
+    }
+    while name.startsWith("/") {
+      name = name.slice(1)
+    }
+    if !extract {
+      screen.print(name)
+      continue
+    }
+    if !safe(name) {
+      screen.error("tar: left out, it has .. in it: " + name)
+      continue
+    }
+    if loud {
+      screen.print(name)
+    }
+    if kind == 53 {
+      progs.run("mkdir", ["-p", name])
+      continue
+    }
+    if kind != 48 && kind != 0 {
+      screen.error("tar: left out, not a file or folder: " + name)
+      continue
+    }
+    k = name.length - 1
+    while k > 0 && name.at(k) != "/" {
+      k = k - 1
+    }
+    if k > 0 {
+      progs.run("mkdir", ["-p", name.slice(0, k)])
+    }
+    bytes : List[Int] = []
+    for i in 0..size {
+      bytes.push(b.at(data + i))
+    }
+    files.writeBytes(name, bytes)
+    if !files.exists(name) {
+      fail("tar: cannot write " + name)
+    }
+  }
+}
+
+main(sys) {
+  args = sys.args
+  if args.length > 0 && !args.at(0).startsWith("-") {
+    first = "-" + args.at(0)
+    rest : List[Str] = [first]
+    for a in args.slice(1) {
+      rest.push(a)
+    }
+    args = rest
+  }
+  o = opts.parse(args, "c x t v", "f")
+  modes = 0
+  for m in ["c", "x", "t"] {
+    if opts.has(o, m) {
+      modes = modes + 1
+    }
+  }
+  if o.bad != "" || modes != 1 || opts.get(o, "f", "") == "" {
+    fail("usage: tar cf archive file ... | tar tf archive | tar xf archive (v names each file)")
+  }
+  archive = opts.get(o, "f", "")
+  loud = opts.has(o, "v")
+  if opts.has(o, "c") {
+    if o.rest.length == 0 {
+      fail("tar: name what to pack")
+    }
+    out : List[Int] = []
+    for p in o.rest {
+      name = p
+      while name.startsWith("/") {
+        name = name.slice(1)
+      }
+      pack(out, sys.files, sys.screen, p, name, loud, sys.clock.now)
+    }
+    for i in 0..1024 {
+      out.push(0)
+    }
+    while out.length % 10240 != 0 {
+      out.push(0)
+    }
+    sys.files.writeBytes(archive, out)
+    if !sys.files.exists(archive) {
+      fail("tar: cannot write " + archive)
+    }
+  } else {
+    unpack(sys.files, sys.programs, sys.screen, archive, opts.has(o, "x"), loud)
+  }
+}

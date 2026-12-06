@@ -308,6 +308,10 @@ type_line "dash -c 'printf \"a 1\\nb 2\\na 3\\n\" | awk \"{s[\\\$1] += \\\$2} EN
 seen "AWa 4" && seen "AWb 2" && seen "AF 00.75" \
     && ok "awk sums by key in an array and printf formats a number" \
     || bad "awk sums by key in an array and printf formats a number"
+type_line "dash -c 'mkdir -p /tmp/tt/d && echo hi > /tmp/tt/d/f && cd /tmp && tar cf t.tar tt && mkdir /tmp/tu && cd /tmp/tu && tar xf /tmp/t.tar && sed s/^/TA/ tt/d/f && tar tf /tmp/t.tar | sed s/^/TL/'"
+seen "TAhi" && seen "TLtt/" && seen "TLtt/d/" && seen "TLtt/d/f" \
+    && ok "tar packs a folder, lists it and unpacks it somewhere else" \
+    || bad "tar packs a folder, lists it and unpacks it somewhere else"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \
