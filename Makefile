@@ -67,7 +67,7 @@ build/bigmem build/share build/net build/tone build/wall build/churn build/sig b
 	nasm -f elf64 $< -o $@.o && ld $@.o -o $@
 
 # the tools in /bin written in asm, where Simpler has no call for the job
-ASMTOOLS = build/aplay build/mkdir build/kill build/sync build/reboot build/poweroff build/uname build/env build/clear build/yes build/xargs
+ASMTOOLS = build/aplay build/mkdir build/kill build/sync build/reboot build/poweroff build/uname build/env build/clear build/yes build/xargs build/df
 
 $(ASMTOOLS) build/greet-session build/greet-auth: build/%: userland/%.asm
 	mkdir -p build

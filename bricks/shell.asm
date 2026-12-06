@@ -249,7 +249,7 @@ sh_num: lea rsi, [sh_digits + 24]
         sub rdx, rsi
         jmp print
 
-sh_hello:       db "SlopOS 0.0.59", 10
+sh_hello:       db "SlopOS 0.0.60", 10
 sh_hello_len    equ $ - sh_hello
 sh_help_text:   db "help bricks mem echo clear reboot off", 10
 sh_help_len     equ $ - sh_help_text

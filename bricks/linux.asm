@@ -1347,6 +1347,8 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 121, lx_getpgid
         LXSYS 124, lx_getpgid  ; getsid
         LXSYS 131, lx_zero     ; sigaltstack
+        LXSYS 137, lx_statfs, 3
+        LXSYS 138, lx_statfs, 2 ; fstatfs
         LXSYS 157, lx_zero     ; prctl
         LXSYS 158, lx_archprctl, 2
         LXSYS 201, lx_time, 1
@@ -2261,6 +2263,47 @@ lx_freepcs:                     ; eax = the 2 MiB pieces not handed out
         inc ecx
         cmp ecx, 32768 / 64
         jb .f
+        ret
+
+; lx_statfs: statfs(path, buf) and fstatfs(fd, buf): the room for files, in 4 KiB blocks.
+; Files live in lx_ram (1 GiB at most) and may not take the last LX_KEEP pieces, so free
+; is what lx_mem would still give. Every path gets the same answer: there is one store.
+lx_statfs:
+        mov r8, rsi
+        mov rdi, rsi
+        mov ecx, 120 / 8
+        xor eax, eax
+        rep stosq
+        xor ecx, ecx            ; ecx = the pieces files have
+        xor edx, edx
+.c:     mov eax, [lx_rampd + rdx * 8]
+        and eax, 1
+        add ecx, eax
+        inc edx
+        cmp edx, 512
+        jb .c
+        push rcx
+        call lx_freepcs
+        pop rcx
+        sub eax, LX_KEEP
+        jns .k
+        xor eax, eax
+.k:     mov edx, 512
+        sub edx, ecx            ; the pieces lx_ram still has room for
+        cmp eax, edx
+        jbe .f
+        mov eax, edx
+.f:     shl rax, 9              ; a 2 MiB piece is 512 blocks
+        mov [r8 + 24], rax      ; free blocks
+        mov [r8 + 32], rax      ; and those a program may take
+        shl rcx, 9
+        add rax, rcx
+        mov [r8 + 16], rax      ; all blocks
+        mov qword [r8], 0x01021994      ; the type: tmpfs
+        mov qword [r8 + 8], 4096        ; the block size
+        mov qword [r8 + 64], 255        ; the longest name
+        mov qword [r8 + 72], 4096
+        xor eax, eax
         ret
 
 lx_uts: db "Linux", 0, "slopos", 0, "6.1.0", 0, "#1 SlopOS", 0, "x86_64", 0, "(none)", 0
@@ -10155,6 +10198,7 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXF EXE, "/bin/mkdir", "build/mkdir"    ; Simpler cannot make a folder (userland/mkdir.asm)
         LXF EXE, "/bin/kill", "build/kill"      ; nor send a signal (userland/kill.asm)
         LXF EXE, "/bin/aplay", "build/aplay"    ; plays sound piped to it (userland/aplay.asm)
+        LXF EXE, "/bin/df", "build/df"          ; the room left for files
         LXF EXE, "/bin/sync", "build/sync"      ; wait until the disk has the files (userland/*.asm)
         LXF EXE, "/bin/reboot", "build/reboot"  ; save the files, start again
         LXF EXE, "/bin/poweroff", "build/poweroff"

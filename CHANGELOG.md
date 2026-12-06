@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.60 (2026-12-06)
+
+- `statfs` and `fstatfs` answer with the room for files: the 2 MiB
+  pieces files have, and those they may still take before the last
+  32 MiB that programs need.
+- New tool `df` (asm, since Simpler has no call for it) prints the size,
+  used and free room in MiB.
+- New check: with the memory full of a file, `df` says 0 MiB free and
+  100% used. It fails on 0.0.59, which has no `statfs`.
+
 ## 0.0.59 (2026-12-06)
 
 - The base keeps a log of what it and the bricks print, the last 4 KiB:
