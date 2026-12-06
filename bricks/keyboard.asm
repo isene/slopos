@@ -70,11 +70,15 @@ keyboard:
         in al, 0x60
         jnz .mouse
 %ifdef TEST
-        cmp al, 0x58            ; test/run.sh breaks this brick with F12
+        cmp al, 0x57            ; with F11 it writes into the screen brick's memory,
+        jne .f12                ; which the base's wall turns into a page fault
+        inc byte [screen_mem]
+.f12:   cmp al, 0x58            ; test/run.sh breaks this brick with F12
         jne .key
         ud2
 .key:
 %endif
+        lea r11, [kb_shift]
         call kb_code
         jmp .read
 .done:  ret
@@ -137,17 +141,21 @@ keyboard:
         ret
 
 ; kb_code: al = a scan code (set 1), from this keyboard or a USB one. Pass it on raw as
-; SCAN, for programs that read keys themselves, and as a KEY.
+; SCAN, for programs that read keys themselves, and as a KEY. r11 = the caller's own
+; three bytes: Shift down, Ctrl down, an 0xE0 just came. The USB brick keeps its own,
+; since the wall keeps it out of this brick's memory.
 kb_code:
+        push r11
         push rax
         movzx esi, al
         mov edi, SCAN
         call send
         pop rax
+        pop r11
         cmp al, 0xE0
         je .e0
-        cmp byte [kb_e0], 0
-        mov byte [kb_e0], 0
+        cmp byte [r11 + 2], 0
+        mov byte [r11 + 2], 0
         jne .ret                ; arrows and other extended keys: not yet
         mov ah, al
         and ah, 0x7F
@@ -160,24 +168,24 @@ kb_code:
         cmp al, 58
         jae .ret                ; a release, or a key we do not map
         movzx eax, al
-        cmp byte [kb_shift], 0
+        cmp byte [r11], 0
         je .map
         add eax, 58
 .map:   movzx esi, byte [kb_map + rax]
         test esi, esi
         jz .ret
-        cmp byte [kb_ctrl], 0
+        cmp byte [r11 + 1], 0
         je .send
         and esi, 0x1F           ; Ctrl+letter
 .send:  mov edi, KEY
         jmp send
 .shift: test al, 0x80
-        setz byte [kb_shift]
+        setz byte [r11]
         ret
 .ctrl:  test al, 0x80
-        setz byte [kb_ctrl]
+        setz byte [r11 + 1]
         ret
-.e0:    mov byte [kb_e0], 1
+.e0:    mov byte [r11 + 2], 1
 .ret:   ret
 
 kb_wheel: db 0xF3, 200, 0xF3, 100, 0xF3, 80, 0xF2, 0  ; rates 200, 100, 80 ask for the
@@ -189,7 +197,7 @@ kb_map:                         ; scan codes 0 to 57, then the same with Shift
         db 'ASDFGHJKL:"~', 0, "|ZXCVBNM<>?", 0, "*", 0, " "
 
 section .bss
-kb_shift:       resb 1
+kb_shift:       resb 1          ; kb_code's three bytes for this keyboard
 kb_ctrl:        resb 1
 kb_e0:          resb 1
 kb_mn:          resb 1          ; bytes of the mouse's move so far

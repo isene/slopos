@@ -1382,6 +1382,7 @@ us_use: movzx ecx, al
 us_key: test al, al
         jz .ret                 ; a key we do not know
         push rax
+        lea r11, [us_kbs]
         test al, 0x80
         jz .one
         mov al, 0xE0
@@ -1727,4 +1728,5 @@ us_sloc:        resq US_SLOTS + 1       ; per slot: where its device is (see us_
 us_sspd:        resb US_SLOTS + 1       ; its speed,
 us_spar:        resb US_SLOTS + 1       ; the hub it is on (0: the computer itself),
 us_sport:       resb US_SLOTS + 1       ; and that hub's port (0: the slot is free)
+us_kbs:         resb 3          ; kb_code's Shift, Ctrl and 0xE0 for USB keyboards
 section .text

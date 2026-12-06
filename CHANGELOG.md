@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.88 (2026-12-06)
+
+- A wall between bricks: each brick's memory starts on a page of its
+  own, and while a brick runs, every other brick's memory is read-only.
+  A stray write into another brick is a page fault in the brick that
+  made it, so the base unplugs that brick (and starts it again if it
+  may), and the other brick's memory stays as it was.
+- The test image's keyboard brick writes into the screen brick's memory
+  on F11; a new check sees it break with fault 14 and start again.
+- The USB brick kept the Shift, Ctrl and 0xE0 state of its keyboards in
+  the keyboard brick's memory, which the wall now refuses; it keeps
+  them in its own.
+
 ## 0.0.87 (2026-12-06)
 
 - New file `/proc/pci`: a line per card on the PCI bus, with its bus,

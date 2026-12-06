@@ -59,6 +59,10 @@ The whole design fits in six lines:
    runs on. A brick marked `RESTART` in `bricks.inc` (all but linux and
    shell) is started again with its memory back to zeros, three times at
    most.
+7. **A wall between bricks.** A brick may write only its own memory:
+   while it runs, every other brick's memory is read-only. A stray write
+   into another brick breaks the brick that made it, which is unplugged
+   as in 6, and the other brick never sees it.
 
 Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
 

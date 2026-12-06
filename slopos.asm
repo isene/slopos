@@ -193,11 +193,25 @@ start:                          ; rcx = our handle, rdx = UEFI's system table
         add rax, 4096
         dec ecx
         jnz .us
+        lea rdi, [pt_high]
+        mov eax, code_end - image
+        shr eax, 12
+        lea rdi, [rdi + rax * 8]
+        mov ecx, bricks_end - code_end
+        shr ecx, 12
+.ro:    and byte [rdi], ~2      ; the bricks' memory: read-only until wall opens it
+        add rdi, 8
+        dec ecx
+        jnz .ro
+        mov dword [wall_open], -1
         lea rax, [pml4]
         mov cr3, rax
         mov rax, .high
         jmp rax
 .high:  lea rsp, [stack_top]
+        mov rax, cr0            ; read-only pages hold for the base and the bricks too,
+        bts rax, 16             ; not only for programs (WP)
+        mov cr0, rax
         lgdt [gdtr]             ; our own segments, so a system call finds them
         mov eax, CODE_SEL + 8
         mov ds, eax
@@ -344,6 +358,7 @@ bus_loop:
         jnc .skip
         mov [current], ebx
         mov dword [wd_ticks], 0
+        call wall
         lea rdi, [msg]
         call [bricks + rbx*8]
 .skip:  mov dword [current], -1
@@ -355,6 +370,82 @@ bus_loop:
         jmp bus_loop
 .say:   call refuse_say
         jmp .on
+
+; wall: brick ebx may write its own memory and no other brick's; the one that could
+; before is read-only again. A stray write into another brick's memory then breaks the
+; brick that made it, which the base unplugs, and the other brick never sees it.
+; Changes nothing but the page tables.
+wall:   cmp ebx, [wall_open]
+        je .r
+        pushfq
+        cli
+        push rax
+        push rcx
+        push rdx
+        push rsi
+        push rdi
+        push r8
+        push r9
+        mov eax, ebx            ; open this brick's pages
+        mov edx, 2
+        call wall_set
+        mov r8, rsi
+        mov r9d, ecx
+        xor ecx, ecx
+        mov eax, [wall_open]
+        mov [wall_open], ebx
+        test eax, eax
+        js .flush
+        xor edx, edx            ; and close the last one's
+        call wall_set
+.flush: lea eax, [rcx + r9]     ; the CPU must forget both: a read-only copy it kept
+        cmp eax, 32             ; would fault on the first write, even inside an
+        ja .all                 ; interrupt, and a writable one would let a stray
+        call .pages             ; write through
+        mov rsi, r8
+        mov ecx, r9d
+        call .pages
+        jmp .done
+.all:   mov rax, cr3            ; many pages: forget them all at once
+        mov cr3, rax
+.done:  pop r9
+        pop r8
+        pop rdi
+        pop rsi
+        pop rdx
+        pop rcx
+        pop rax
+        popfq
+.r:     ret
+.pages: jrcxz .pr               ; rsi = the first page, ecx = how many
+.pg:    invlpg [rsi]
+        add rsi, 4096
+        dec ecx
+        jnz .pg
+.pr:    ret
+
+; wall_set: the pages of brick eax become writable (edx = 2) or read-only (edx = 0).
+; rsi = its first page, ecx = how many. Changes rax rdi.
+wall_set:
+        mov rsi, [brick_mem + rax * 8]
+        mov rcx, [brick_mem + rax * 8 + 8]
+        sub rcx, rsi
+        shr ecx, 12
+        jz .r
+        mov rax, rsi
+        lea rdi, [image]
+        sub rax, rdi
+        shr rax, 12
+        lea rdi, [pt_high]
+        lea rdi, [rdi + rax * 8]
+        push rcx
+.p:     and byte [rdi], ~2
+        or [rdi], dl
+        add rdi, 8
+        dec ecx
+        jnz .p
+        pop rcx
+.r:     ret
 
 ; ---- What the base offers bricks ----
 
@@ -827,6 +918,7 @@ fault:  cmp qword [rsp], 14     ; a page fault: a brick may give the page and go
         call post
         test r8d, r8d
         jz bus_loop
+        call wall                       ; its memory may be written
         mov rdi, [brick_mem + rbx * 8]  ; started again: its memory back to zeros, as
         mov rcx, [brick_mem + rbx * 8 + 8]      ; at boot,
         sub rcx, rdi
@@ -995,6 +1087,7 @@ brick_mem:                      ; where each brick's memory starts, then where t
   %defstr _name %1
   %strcat _file "bricks/", _name, ".asm"
 section .bss
+        alignb 4096             ; on pages of its own, which wall opens and closes
 %1_mem:
 section .text
   %include _file
@@ -1008,6 +1101,7 @@ section .text
 code_end:
 
 section .bss
+        alignb 4096
 bricks_end:                     ; the bricks' memory ends here, the base's starts
 efi_handle:     resq 1
 efi_table:      resq 1
@@ -1031,6 +1125,7 @@ q_head:         resd 1
 q_tail:         resd 1
 q_lost:         resd 1          ; messages dropped on a full queue
 current:        resd 1          ; the brick running now, -1 for the base
+wall_open:      resd 1          ; the brick whose memory may be written, -1 for none
 wd_ticks:       resd 1          ; ticks the brick running now has run, for hung
 rf_who:         resd 1          ; the brick the base refused something,
 rf_what:        resd 1          ; the message type or interrupt line it asked for,

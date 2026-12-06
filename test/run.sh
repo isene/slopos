@@ -153,6 +153,11 @@ type_line bricks
 [ $hung = 0 ] && [ $secs -ge 9 ] && seen "spin (unplugged)" && type_line "echo alive" && seen "alive" \
     && ok "a brick that hangs is unplugged after 10 s, and the rest runs on (${secs} s)" \
     || bad "a brick that hangs is unplugged after 10 s, and the rest runs on (${secs} s)"
+keys f11                        # and writes into the screen brick's memory on F11
+seen_re "brick keyboard broke: CPU fault 14 at 0xffffffff8[0-9a-f]+, started again" \
+    && keys e c h o spc k b 1 ret && seen "kb1" \
+    && ok "a brick that writes into another brick's memory breaks there, and is started again" \
+    || bad "a brick that writes into another brick's memory breaks there, and is started again"
 keys f12                        # the test image's keyboard brick breaks on F12
 seen_re "brick keyboard broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
     && keys e c h o spc k b 2 ret && seen "kb2" \
