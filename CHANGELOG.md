@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.96 (2026-12-06)
+
+- SlopOS gets its timer and keyboard through the old 8259 chips, and
+  the CPU's local APIC passes those on only if the firmware set it to.
+  The base now sets it itself: the APIC on, LINT0 to the 8259, its own
+  timer and error line off. A PC whose firmware left that path shut
+  would hang at boot. The test build shuts it first, as such firmware
+  would.
+
 ## 0.0.95 (2026-12-06)
 
 - The quiet brick cuts the power of a laptop's NVIDIA card (D3cold), on

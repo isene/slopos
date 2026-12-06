@@ -860,7 +860,57 @@ pic_setup:
         out 0x21, al
         mov al, 0xFF
         out 0xA1, al
-        ret
+                                ; on to apic_wire
+; apic_wire: the CPU's local APIC passes the 8259's line on only if its LINT0 says so
+; (ExtINT). Most firmware leaves it so; set it anyway, with the APIC on, so no firmware
+; can keep the timer and the keyboard from us. Its own timer and error line go off, so
+; nothing the firmware left running fires at a vector we have no entry for.
+apic_wire:
+        mov ecx, 0x1B           ; where the APIC is, and how it is on
+        rdmsr
+        bt eax, 11
+        jnc .r                  ; switched off: the 8259 reaches the CPU straight
+        bt eax, 10
+        jc .x2
+        and eax, 0xFFFFF000
+        shl rdx, 32
+        or rax, rdx
+        mov rdx, PHYS
+        add rax, rdx
+%ifdef TEST
+        mov dword [rax + 0x350], 0x10700 ; the test starts with LINT0 shut, as some firmware leaves it
+%endif
+        mov edx, [rax + 0xF0]
+        mov dl, 39              ; a stray APIC interrupt comes as the 8259's own stray line 7
+        or edx, 0x100           ; the APIC on
+        mov [rax + 0xF0], edx
+        mov dword [rax + 0x80], 0       ; no task priority
+        mov dword [rax + 0x320], 0x10000 ; its timer off
+        mov dword [rax + 0x370], 0x10000 ; its error line off
+        mov dword [rax + 0x350], 0x700  ; LINT0: the 8259
+        mov dword [rax + 0x360], 0x400  ; LINT1: NMI
+.r:     ret
+.x2:                            ; x2APIC: the same, through MSRs
+%ifdef TEST
+        mov ecx, 0x835
+        mov eax, 0x10700
+        xor edx, edx
+        wrmsr
+%endif
+        mov ecx, 0x80F
+        rdmsr
+        mov al, 39
+        or eax, 0x100
+        wrmsr
+        xor edx, edx
+        lea rsi, [apic_x2]
+.w:     mov ecx, [rsi]
+        jrcxz .r
+        mov eax, [rsi + 4]
+        wrmsr
+        add rsi, 8
+        jmp .w
+apic_x2: dd 0x808, 0, 0x832, 0x10000, 0x837, 0x10000, 0x835, 0x700, 0x836, 0x400, 0
 
 ; A hardware line fired: say so with an IRQ message, and tell the 8259 we heard it.
 irq:    push rax

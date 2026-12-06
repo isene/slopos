@@ -28,11 +28,12 @@ is the same map to click through, with the plan to split the linux brick.
 
 ### The base
 
-`slopos.asm` (1,078 lines) does five jobs and nothing else:
+`slopos.asm` (1,280 lines) does five jobs and nothing else:
 
 1. Boots as a UEFI program, takes the screen and the memory map, and leaves UEFI.
 2. Builds its own page tables and moves itself to `0xFFFFFFFF80000000`.
-3. Turns every hardware interrupt into an `IRQ` message.
+3. Turns every hardware interrupt into an `IRQ` message. They come through the old
+   8259 chips, and the base sets the CPU's local APIC to pass them on itself.
 4. Runs the loop: take the oldest message, hand it to each brick that hears its type, and
    put the CPU to sleep when the queue is empty: as deep as `MWAIT` goes on a
    CPU that has it, else `HLT`.
@@ -78,7 +79,7 @@ table). The base hands it only the types it hears.
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 16,781 lines of assembly. The linux brick is
+The base and the bricks come to 16,831 lines of assembly. The linux brick is
 65% of them.
 
 ### A key press, step by step
