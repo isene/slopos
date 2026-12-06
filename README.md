@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.45-blue)
+![Version](https://img.shields.io/badge/version-0.0.46-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -70,7 +70,7 @@ as a map to click through, with the plan to split the linux brick.
 | screen   | Draws `TEXT` on the screen in the 8x13 misc-fixed font, scaled to fit about 40 lines; reads terminal codes; shows the pictures `PICTURE` lends it, with the pointer from `POINTER` |
 | keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout), and passes each raw code on as `SCAN`; turns the PS/2 mouse's moves into `MOUSE` |
 | usb      | Drives the USB chip (xHCI): turns what USB keyboards and mice report into the same `SCAN`, `KEY` and `MOUSE`; answers `DISK` for one USB stick, writing in the background; finds them behind USB 2 hubs too, and when they are plugged in later |
-| timer    | Ticks 100 times a second and sends `TICK` (comes with the linux brick) |
+| timer    | Ticks 100 times a second, by the PIT or by the HPET when the PIT stands still, and sends `TICK` (comes with the linux brick) |
 | quiet    | At start, puts the cards no brick drives to sleep (D3hot): a laptop's second GPU, wifi, an NVMe disk. The card that shows the screen stays awake (comes with the linux brick) |
 | disk     | Drives QEMU's virtio disks: says each one is there with `DRIVE`, reads or writes on `DISK`, answers `DONE` (comes with the linux brick) |
 | sound    | Drives QEMU's AC97 card: plays the samples `SOUND` lends it, and gives them back with `ROOM` once played (comes with the linux brick) |
@@ -133,7 +133,8 @@ Add `BRICK hello` to `bricks.inc` and run `make`. A brick keeps `rbx`,
 - `irq_on`: let hardware interrupt line `edi` through.
 - `power`: reboot (`edi` 0) or switch off (`edi` 2).
 - What UEFI told it: `fb_base`, `fb_w`, `fb_h`, `fb_pitch` for the screen,
-  `mm_buf`, `mm_size`, `mm_dsize` for the memory map.
+  `mm_buf`, `mm_size`, `mm_dsize` for the memory map, `acpi_rsdp` for
+  where ACPI's tables are.
 
 ## Build and run
 

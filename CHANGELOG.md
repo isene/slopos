@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.46 (2026-12-06)
+
+- The timer brick checks at start that the PIT chip counts. Newer Intel
+  laptops may switch the PIT's clock off; then SlopOS had no ticks, so
+  no program could sleep or be timed. Now the HPET ticks instead, 100
+  times a second on the PIT's interrupt line, and the console says so.
+- The base keeps where ACPI's tables are, which UEFI hands over, so a
+  brick can find the HPET (and later other parts of the machine).
+- New check: a boot with no PIT finds the HPET ticking, and SlopOS's
+  uptime grows as fast as this machine's clock.
+- bare 0.2.62. In one test run of three, `q` did not quit show, and
+  pointer did not draw. bare set the terminal to line mode after it
+  forked; when SlopOS ran the child first, show's raw mode was undone,
+  and show waited for Enter. bare now sets it before the fork.
+- A failed check keeps that boot's serial output in
+  `/tmp/slopos-fail-N.log`.
+
 ## 0.0.45 (2026-12-06)
 
 - With nothing to do, the CPU now sleeps by `MWAIT` at the deepest

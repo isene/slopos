@@ -78,6 +78,20 @@ start:                          ; rcx = our handle, rdx = UEFI's system table
         bt edx, 26              ; 1 GiB pages, which our page tables use
         jnc .fail
         mov rdx, [efi_table]
+        mov rcx, [rdx + 104]    ; UEFI's list of tables: find ACPI's, for the bricks
+        mov rsi, [rdx + 112]
+        mov rax, 0x11d3e4f18868e871     ; the ACPI 2.0 GUID
+        mov r8, 0x81883cc7800022bc
+.rsdp:  sub rcx, 1
+        jb .nordsp
+        add rsi, 24
+        cmp [rsi - 24], rax
+        jne .rsdp
+        cmp [rsi - 16], r8
+        jne .rsdp
+        mov rax, [rsi - 8]
+        mov [acpi_rsdp], rax
+.nordsp:
         mov rbx, [rdx + 96]     ; boot services
         call files_load
         lea rcx, [gop_guid]
@@ -717,6 +731,7 @@ fl_p:           resq 1
 fl_root:        resq 1
 fl_file:        resq 1
 fb_base:        resq 1          ; the screen's memory, 0 if there is no screen
+acpi_rsdp:      resq 1          ; where ACPI's tables start (physical), 0 for none
 fb_w:           resd 1          ; pixels across
 fb_h:           resd 1          ; pixels down
 fb_pitch:       resd 1          ; pixels from one line to the next

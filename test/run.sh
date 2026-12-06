@@ -37,7 +37,7 @@ boot "$T/test.efi"
 
 fails=0
 ok()   { echo "PASS $1"; }
-bad()  { echo "FAIL $1"; fails=$((fails + 1)); }
+bad()  { echo "FAIL $1"; fails=$((fails + 1)); command cp "$T/serial" "/tmp/slopos-fail-$fails.log"; }
 lines() { tr -d '\r' < "$T/serial"; }
 # seen TEXT: wait up to 20 s for a whole serial line that reads TEXT
 seen() {
@@ -328,8 +328,10 @@ type_line "pwd > /README.md"
 type_line exit
 has "[bare has ended]" && ok "exit ends bare" || bad "exit ends bare"
 sleep 2                 # the brick writes the files that changed to the disk once a second
-CARDS="$PM" DISK="$T/disk.img" boot "$T/bare.efi"     # no screen checks: with MWAIT on,
-has "slop@"                                         # QEMU's screen dumps sometimes go stale
+# no PIT, so the HPET must tick; no screen checks, since QEMU's screen dumps sometimes go
+# stale with MWAIT on
+CARDS="$PM -machine pc,pit=off" DISK="$T/disk.img" boot "$T/bare.efi"
+has "slop@"
 type_line "show /new.txt"
 has "/new.txt  L1-1/1" && printf q >&3 && type_line "show /note" && has "/note  L1-3/3" \
     && ok "the files bare and scribe made are there after a restart, from the disk" \
@@ -350,6 +352,16 @@ type_line "dash -c 'read l < /proc/stat; echo \"S \$l\"'"
     && { [ -z "$PM" ] || seen_re "idle: the CPU sleeps by MWAIT 0x[0-9a-f]{2}"; } \
     && ok "an idle CPU sleeps by MWAIT when it has it, else by HLT, and /proc/stat counts both" \
     || bad "an idle CPU sleeps by MWAIT when it has it, else by HLT, and /proc/stat counts both"
+up() {  # up N: SlopOS's uptime and this machine's clock, side by side
+    type_line "dash -c 'read u i < /proc/uptime; echo U$1 \$u'"
+    seen_re "U$1 [0-9]+\.[0-9]{2}" && echo "$(lines | grep -a "^U$1 " | tail -1 | cut -d' ' -f2) $(date +%s.%N)"
+}
+u1=$(up 1); sleep 3; u2=$(up 2)
+r=$(python3 -c 'import sys; a, b, c, d = map(float, sys.argv[1:5]); print("%.2f %.2f" % (c - a, d - b))' $u1 $u2 2>&1)
+has "timer: the PIT stands still, so the HPET ticks" \
+    && python3 -c 'import sys; s, h = map(float, sys.argv[1:3]); sys.exit(abs(s - h) > 0.5)' $r \
+    && ok "with no PIT the HPET ticks, at the right speed ($r: SlopOS's seconds, then this machine's)" \
+    || bad "with no PIT the HPET ticks, at the right speed ($r: SlopOS's seconds, then this machine's)"
 # the first bare has ended, so QEMU has written all it played: 1 s of a 440 Hz wave from
 # tone, and 1 s more through aplay
 r=$(python3 -c '
