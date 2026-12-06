@@ -342,18 +342,18 @@ const SYSTEM = {
         ]) },
     { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '10,037 lines · make bare, make desk',
       title: 'linux brick', sub: '133 Linux system calls and files, no driver',
-      body: `<p>Makes SlopOS look like Linux to a program. It is 67% of all SlopOS code.</p>
+      body: `<p>Makes SlopOS look like Linux to a program. It is 66% of all SlopOS code.</p>
         <p>It acts on START, KEY, RESUME, SIZE, TICK, SCAN, MOUSE, DRIVE, DONE, ROOM, FRAME and SENT, and
         sends TEXT, PICTURE, POINTER, DISK, SOUND, WIRE, and RESUME and DRIVE (to itself).</p>`,
       link: { view: 'linux', id: 'l-calls' } },
-    { id: 'shell', kind: 'part', x: 1100, y: 300, w: 340, h: 96, kicker: '261 lines · plain make',
+    { id: 'shell', kind: 'part', x: 1100, y: 300, w: 340, h: 96, kicker: '273 lines · plain make',
       title: 'shell brick', sub: 'in place of linux: help, bricks, mem',
       body: `<p>A tiny shell for the 20 KB image: <code>help bricks mem echo clear reboot off</code>.
         It also prints the FAULT message when a brick breaks.</p>` },
-    { id: 'base', kind: 'gateway', x: 40, y: 470, w: 1400, h: 88, kicker: 'slopos.asm · 890 lines',
+    { id: 'base', kind: 'gateway', x: 40, y: 470, w: 1400, h: 88, kicker: 'slopos.asm · 910 lines',
       title: 'The base', sub: 'interrupts become messages; one loop hands each message to the bricks whose manifest hears it',
       body: `<p>Five jobs: boot from UEFI, build page tables, turn each interrupt into an <code>IRQ</code>
-        message, run the loop, and unplug a brick that crashes. A brick's manifest names what it hears and
+        message, run the loop, and unplug a brick that crashes or runs 10 s without a break. A brick's manifest names what it hears and
         sends and its interrupt lines; the base refuses the rest and says so.</p>
         <p>A message is 32 bytes: a type, a number and three data words. With an empty queue the CPU sleeps
         until the next interrupt, by <code>MWAIT</code> at its deepest C-state when it has one, else <code>HLT</code>.</p>`,
@@ -561,7 +561,8 @@ const FLOWS = {
       step('f-5-1', 'part', 'Brick breaks the CPU', 'crash', `<p>The crash brick faults on purpose.</p>`),
       step('f-5-2', 'ai', 'Fault reaches the base', null, `<p>A brick may catch its own faults (<code>catchers</code>); this one does not.</p>`),
       step('f-5-3', 'ai', 'Brick unplugged', null, `<p>It hears no more messages.</p>`),
-      step('f-5-4', 'ai', 'FAULT to the others', null, `<p>n = CPU fault, a = which brick, b = the address.</p>`),
+      step('f-5-4', 'ai', 'FAULT to the others', null, `<p>n = CPU fault, a = which brick, b = the address.
+        A brick that runs 10 s without a break is unplugged the same way, with n = 256 (the spin brick tests it).</p>`),
       step('f-5-5', 'part', 'Shell prints it', 'shell', `<p>The loop goes on with the bricks that are left.</p>`),
     ]},
     { id: 'f-6', title: 'A busy program', sub: 'the 10 ms turn', steps: [

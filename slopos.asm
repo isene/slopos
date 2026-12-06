@@ -11,6 +11,7 @@ IMG_MAX equ 64                  ; the image may be up to this many times 2 MiB
 CODE_SEL equ 0x08               ; our code segment; data is the next one, 0x10
 USER_SEL equ 0x23               ; programs' data is 0x28, their code 0x30, both ring 3
 Q_LEN   equ 4096                ; messages the queue can hold (a power of two)
+WD_TICKS equ 1000               ; a brick that runs this many 10 ms ticks at once has hung
 MM_MAX  equ 65536               ; room for UEFI's memory map
 
 %include "types.inc"
@@ -339,6 +340,7 @@ bus_loop:
         bt eax, ecx
         jnc .skip
         mov [current], ebx
+        mov dword [wd_ticks], 0
         lea rdi, [msg]
         call [bricks + rbx*8]
 .skip:  mov dword [current], -1
@@ -644,8 +646,15 @@ irq:    push rax
         jne .u
 .idle:  inc qword [cpu_idle]
 .u:     test byte [rsp + 95], 0x80      ; in a program: a low address, not the base's
-        jnz .h
+        jnz .k
         inc qword [cpu_user]
+        mov dword [wd_ticks], 0         ; a program runs, so its brick is not stuck
+        jmp .h
+.k:     cmp dword [current], 0          ; in a brick: has it run too long?
+        jl .h
+        inc dword [wd_ticks]
+        cmp dword [wd_ticks], WD_TICKS
+        jae hung
 .h:     cmp qword [tick_hook], 0        ; and a brick may take the CPU back from a program
         je .back
         call [tick_hook]
@@ -676,15 +685,17 @@ fault:  cmp qword [rsp], 14     ; a page fault: a brick may give the page and go
         jz .unplug
         jmp rcx
 .unplug:
-        mov byte [unplugged + rax], 1
-        mov edi, FAULT
         mov esi, [rsp]
-        mov edx, eax
         mov rcx, [rsp + 16]
+.out:   mov byte [unplugged + rax], 1   ; eax = the brick, esi = why, rcx = where
+        mov dword [current], -1         ; so the watchdog does not count the loop's naps
+        mov edi, FAULT
+        mov edx, eax
         xor r8d, r8d
         call post
         lea rsp, [stack_top]
         jmp bus_loop
+
 .base:  lea rsi, [base_broke]
         mov edx, 0x3F8
 .say:   lodsb
@@ -695,6 +706,14 @@ fault:  cmp qword [rsp], 14     ; a page fault: a brick may give the page and go
 .stop:  cli
         hlt
         jmp .stop
+
+; hung: the timer found one brick running for WD_TICKS ticks, with no program running
+; for it: a loop that never ends, or hardware that never answers. Unplug it like a
+; brick that broke, with 256 as the fault, so the rest runs on.
+hung:   mov eax, [current]
+        mov esi, 256
+        mov rcx, [rsp + 88]             ; where it was
+        jmp fault.out
 
 ; files_load: rbx = UEFI's boot services. Read \files from the disk we booted from into
 ; memory UEFI marks as ours (files_at, files_n bytes). No such file: files_n stays 0.
@@ -851,6 +870,7 @@ q_head:         resd 1
 q_tail:         resd 1
 q_lost:         resd 1          ; messages dropped on a full queue
 current:        resd 1          ; the brick running now, -1 for the base
+wd_ticks:       resd 1          ; ticks the brick running now has run, for hung
 rf_who:         resd 1          ; the brick the base refused something,
 rf_what:        resd 1          ; the message type or interrupt line it asked for,
 rf_kind:        resb 1          ; 0 for a message, 1 for a line,

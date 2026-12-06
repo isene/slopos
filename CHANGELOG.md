@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.51 (2026-12-06)
+
+- A watchdog: a brick that runs 10 s without a break, in a loop that
+  never ends or waiting on a card that never answers, is unplugged like
+  a brick that crashed, and the rest runs on. Before, it froze the whole
+  machine. The timer counts each tick a brick spends in its own code;
+  a new message or a running program sets the count back to 0.
+- The test image's shell says "brick spin hung at 0x…" for it.
+- New check: the spin brick loops forever on purpose; after 10 s it is
+  unplugged and the shell answers again. It fails on 0.0.50, which
+  freezes.
+
 ## 0.0.50 (2026-12-06)
 
 - `sync` waits until the disk has every file that changed, for when the

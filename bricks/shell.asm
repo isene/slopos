@@ -72,13 +72,19 @@ shell:
         dec ecx
         jmp .find
 .name:  call print
+        cmp dword [rbx + 4], 256
+        je .hung
         lea rsi, [sh_broke]
         mov edx, sh_broke_len
         call print
         mov eax, [rbx + 4]
         mov ecx, 10
         call sh_num
-        lea rsi, [sh_at]
+        jmp .at
+.hung:  lea rsi, [sh_hung]
+        mov edx, sh_hung_len
+        call print
+.at:    lea rsi, [sh_at]
         mov edx, 6
         call print
         mov rax, [rbx + 16]
@@ -238,7 +244,7 @@ sh_num: lea rsi, [sh_digits + 24]
         sub rdx, rsi
         jmp print
 
-sh_hello:       db "SlopOS 0.0.50", 10
+sh_hello:       db "SlopOS 0.0.51", 10
 sh_hello_len    equ $ - sh_hello
 sh_help_text:   db "help bricks mem echo clear reboot off", 10
 sh_help_len     equ $ - sh_help_text
@@ -246,6 +252,8 @@ sh_what:        db "unknown command: "
 sh_what_len     equ $ - sh_what
 sh_broke:       db " broke: CPU fault "
 sh_broke_len    equ $ - sh_broke
+sh_hung:        db " hung"
+sh_hung_len     equ $ - sh_hung
 sh_off_text:    db " (unplugged)"
 sh_off_len      equ $ - sh_off_text
 sh_mib:         db " MiB of memory", 10

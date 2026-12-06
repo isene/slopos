@@ -28,7 +28,7 @@ is the same map to click through, with the plan to split the linux brick.
 
 ### The base
 
-`slopos.asm` (890 lines) does five jobs and nothing else:
+`slopos.asm` (910 lines) does five jobs and nothing else:
 
 1. Boots as a UEFI program, takes the screen and the memory map, and leaves UEFI.
 2. Builds its own page tables and moves itself to `0xFFFFFFFF80000000`.
@@ -36,7 +36,8 @@ is the same map to click through, with the plan to split the linux brick.
 4. Runs the loop: take the oldest message, hand it to each brick that hears its type, and
    put the CPU to sleep when the queue is empty: as deep as `MWAIT` goes on a
    CPU that has it, else `HLT`.
-5. Unplugs a brick that crashes the CPU, and tells the others with `FAULT`. It
+5. Unplugs a brick that crashes the CPU, or that runs 10 s without a break (a
+   loop that never ends, a card that never answers), and tells the others with `FAULT`. It
    refuses a send or an interrupt line that a brick's manifest does not name, and
    says so.
 
@@ -59,13 +60,14 @@ table). The base hands it only the types it hears.
 | quiet | 353 | cards no brick drives: asleep from the start |
 | disk | 203 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 146 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
-| shell | 265 | a tiny shell: `help bricks mem echo clear reboot off` |
+| shell | 273 | a tiny shell: `help bricks mem echo clear reboot off` |
 | linux | 10,037 | Linux programs (below) |
 | net | 294 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
+| spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 15,069 lines of assembly. The linux brick is
-67% of them.
+The base and the bricks come to 15,111 lines of assembly. The linux brick is
+66% of them.
 
 ### A key press, step by step
 
@@ -244,7 +246,7 @@ Files come from three places, searched in this order:
 | Make | NASM flag | Bricks | Size |
 |------|-----------|--------|-----:|
 | `make` | none | serial, screen, keyboard, usb, shell | 20 KB |
-| `make test` | `-dTEST` | the same, plus crash | |
+| `make test` | `-dTEST` | the same, plus timer (for the watchdog), crash and spin | |
 | `make bare` | `-dBARE` | serial, screen, keyboard, usb, timer, quiet, disk, sound, linux, net; bare, the Fe2O3 programs and the Simpler tools | 17 MB |
 | `make desk` | `-dDESK` | the same, plus the desktop's programs, settings and font | 32 MB |
 

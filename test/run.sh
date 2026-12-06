@@ -146,6 +146,13 @@ seen_re "brick crash broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
 type_line bricks
 seen "crash (unplugged)" && seen "keyboard" \
     && ok "it is unplugged, and the rest runs on" || bad "it is unplugged, and the rest runs on"
+t0=$SECONDS
+printf '~' >&3
+seen_re "brick spin hung at 0xffffffff8[0-9a-f]+"; hung=$?; secs=$((SECONDS - t0))
+type_line bricks
+[ $hung = 0 ] && [ $secs -ge 9 ] && seen "spin (unplugged)" && type_line "echo alive" && seen "alive" \
+    && ok "a brick that hangs is unplugged after 10 s, and the rest runs on (${secs} s)" \
+    || bad "a brick that hangs is unplugged after 10 s, and the rest runs on (${secs} s)"
 type_line off
 for _ in $(seq 100); do kill -0 $Q 2>/dev/null || break; sleep 0.1; done
 kill -0 $Q 2>/dev/null && bad "off switches the machine off" || ok "off switches the machine off"

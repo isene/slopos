@@ -54,8 +54,9 @@ The whole design fits in six lines:
    turn. When no message waits, the CPU sleeps until an interrupt: by
    `MWAIT` in the deepest C-state it lists, or by `HLT` on a CPU without
    `MWAIT`. An interrupt does nothing but post an `IRQ` message.
-6. **A broken brick is unplugged.** If a brick crashes the CPU, the base
-   takes it out, reports it, and the rest runs on.
+6. **A broken brick is unplugged.** If a brick crashes the CPU, or runs
+   10 s without a break, the base takes it out, reports it, and the rest
+   runs on.
 
 Delete a line in `bricks.inc` and that brick is gone; nothing else changes.
 
@@ -89,7 +90,7 @@ as a map to click through, with the plan to split the linux brick.
 | `TEXT`  | `n` bytes (1 to 24) of text, in the data words |
 | `CLEAR` | Wipe the screen |
 | `IRQ`   | Hardware interrupt line `n` fired |
-| `FAULT` | A brick broke and was unplugged: `n` is the CPU fault, then the brick and the address |
+| `FAULT` | A brick broke and was unplugged: `n` is the CPU fault (256: it hung), then the brick and the address |
 | `RESUME` | The linux brick runs its program a bit further (it sends this to itself) |
 | `SIZE`  | How much text the screen fits: `n` columns, the first data word rows |
 | `TICK`  | The timer ticked: the first data word is milliseconds since boot |
