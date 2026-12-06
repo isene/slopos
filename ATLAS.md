@@ -2,7 +2,7 @@
 
 A map of SlopOS: its parts, how a key press travels through them, how it
 compares with Linux and BSD, and where each file lives. It is kept up to
-date with each release (this is 0.0.34). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
+date with each release (this is 0.0.35). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
 is the same map to click through, with the plan to split the linux brick.
 
 ## The picture
@@ -28,7 +28,7 @@ is the same map to click through, with the plan to split the linux brick.
 
 ### The base
 
-`slopos.asm` (677 lines) does five jobs and nothing else:
+`slopos.asm` (680 lines) does five jobs and nothing else:
 
 1. Boots as a UEFI program, takes the screen and the memory map, and leaves UEFI.
 2. Builds its own page tables and moves itself to `0xFFFFFFFF80000000`.
@@ -55,11 +55,11 @@ the table).
 | disk | 199 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 141 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 261 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 8,686 | Linux programs (below) |
+| linux | 8,698 | Linux programs (below) |
 | net | 290 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 8 | breaks on purpose, so `make test` can watch the base unplug it |
 
-The base and the bricks come to 13,020 lines of assembly. The linux brick is
+The base and the bricks come to 13,035 lines of assembly. The linux brick is
 67% of them.
 
 ### A key press, step by step
@@ -95,24 +95,24 @@ loop, and a busy program cannot keep the keyboard brick from hearing keys.
 | Part | What it does | Starts at line |
 |------|--------------|---------------:|
 | Start | finds memory, sets up the system call entry, starts the first program | 392 |
-| Running programs | `RESUME`, switching between programs, the 10 ms turn | 685 |
-| System calls | the table: 130 Linux calls, by Linux's own numbers | 909 |
-| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1091 |
-| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1549 |
-| Time | the clocks, `nanosleep` | 2671 |
-| Open files | the table of open files each program has | 2758 |
-| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 3015 |
-| Reading and writing | `read` and `write` for each kind of file | 3712 |
-| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4053 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 4678 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 5068 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 5405 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 5882 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 6176 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 6297 |
-| Waiting on many files | `poll` and `epoll` | 7571 |
-| Device settings | `ioctl` for terminals, the screen and input | 7892 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 8129 |
+| Running programs | `RESUME`, switching between programs, the 10 ms turn | 687 |
+| System calls | the table: 130 Linux calls, by Linux's own numbers | 911 |
+| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1102 |
+| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1560 |
+| Time | the clocks, `nanosleep` | 2682 |
+| Open files | the table of open files each program has | 2769 |
+| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 3026 |
+| Reading and writing | `read` and `write` for each kind of file | 3723 |
+| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 4064 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 4689 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 5079 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 5416 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 5893 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 6187 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 6308 |
+| Waiting on many files | `poll` and `epoll` | 7582 |
+| Device settings | `ioctl` for terminals, the screen and input | 7903 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 8140 |
 
 ## Memory
 
@@ -139,9 +139,11 @@ memory. Three places bend that:
   it has passed every brick, so the net brick sits after linux.
 - **The base's insides.** The linux brick hooks the timer (`tick_hook`) and
   page faults (`pf_hook`), and edits the base's page tables.
-- **No walls around programs.** Programs run in the CPU's most trusted mode,
-  as the base does, with the base in reach. A program that faults in its own
-  memory is ended; one that writes over the base is not stopped.
+- **A wall with one gap.** Programs run in user mode (ring 3), so they
+  cannot reach the base's memory, a port or the interrupt flag. The linux
+  brick still runs a system call on the program's own stack, where another
+  thread of the same program could change what is saved there. 0.0.36 gives
+  each thread a stack of its own.
 
 ## How Linux-like, how BSD-like
 
@@ -150,7 +152,7 @@ To a program, SlopOS looks like Linux. Inside, it is neither Linux nor BSD.
 | | Linux | FreeBSD | SlopOS |
 |---|---|---|---|
 | Shape | one big kernel, with loadable modules | one big kernel, with modules | a small base and bricks that talk by messages |
-| Walls | programs in user mode, kernel apart | the same | none: programs, bricks and base share the most trusted mode |
+| Walls | programs in user mode, kernel apart | the same | programs in user mode; the base and the bricks share the most trusted mode |
 | System calls | over 400 of its own | its own, plus Linux's through its Linux layer | 130 of Linux's, same numbers |
 | Programs it runs | Linux programs | FreeBSD programs, and Linux ones | Linux programs, unchanged |
 | Files | many file systems under one tree | the same | one list of paths: built-in, from the boot disk, and made by programs |

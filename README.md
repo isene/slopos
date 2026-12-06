@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.34-blue)
+![Version](https://img.shields.io/badge/version-0.0.35-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -73,7 +73,7 @@ as a map to click through, with the plan to split the linux brick.
 | disk     | Drives QEMU's virtio disks: says each one is there with `DRIVE`, reads or writes on `DISK`, answers `DONE` (comes with the linux brick) |
 | sound    | Drives QEMU's AC97 card: plays the samples `SOUND` lends it, and gives them back with `ROOM` once played (comes with the linux brick) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
-| linux    | Runs Linux programs, answering their system calls: bare (`make bare`) or the CHasm desktop (`make desk`) |
+| linux    | Runs Linux programs in user mode (ring 3), walled off from the base and the bricks, answering their system calls: bare (`make bare`) or the CHasm desktop (`make desk`) |
 | net      | Drives QEMU's virtio network card: sends `FRAME` for each frame that comes in, sends the ones `WIRE` lends it, and gives them back with `SENT` (comes with the linux brick, after it) |
 
 ## The message types

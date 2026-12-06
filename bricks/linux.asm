@@ -522,9 +522,9 @@ lx_start:
         mov rdx, rax
         shr rdx, 32
         wrmsr
-        mov ecx, 0xC0000081     ; STAR: our code selector (data is the next one)
-        xor eax, eax
-        mov edx, CODE_SEL
+        mov ecx, 0xC0000081     ; STAR: our code selector (data is the next one), and
+        xor eax, eax            ; the programs' selectors sysret goes back to
+        mov edx, CODE_SEL | USER_SEL << 16
         wrmsr
         mov ecx, 0xC0000084     ; FMASK: interrupts and the direction flag off on entry
         mov eax, 0x600
@@ -663,7 +663,9 @@ lx_spawn:
         call lx_load
         test rax, rax
         jz .fail
-        sub rdx, 56             ; a frame for lx_enter that "returns" to its start
+        sub rdx, 56             ; a frame for lx_enter that "returns" to lx_ustart,
+        mov [rdx], rax          ; with its start in r15
+        lea rax, [lx_ustart]
         mov [rdx + 48], rax
         mov [rbx + P_RSP], rdx
         lea rsi, [lx_fpu0]
@@ -730,7 +732,7 @@ lx_use: mov rax, [rdi + P_PD]
         lea rcx, [image]
         sub rax, rcx
         add rax, [img_phys]
-        or rax, 3
+        or rax, 7               ; 4: the program may use it
         mov [pml4], rax
         mov rax, cr3
         mov cr3, rax
@@ -938,10 +940,19 @@ lx_syscall:
         pop rdx
         pop rsi
         pop rdi
-        popfq                   ; the program's flags
+        pop r11                 ; the program's flags, with no rights to ports
+        and r11d, ~0x3000
         pop rcx                 ; where it goes on
         lea rsp, [rsp + 128]
-        jmp rcx
+        o64 sysret              ; back to ring 3
+
+; lx_ustart: a new program's first step, from lx_enter: into ring 3 at its start (r15).
+lx_ustart:
+        mov rcx, r15
+        xor r15d, r15d
+        xor edx, edx            ; Linux starts a program with rdx = 0
+        mov r11d, 0x202         ; and interrupts on
+        o64 sysret
 
 %macro LXCALL 2
         dd %1
@@ -1193,7 +1204,7 @@ lx_map:
         call lx_chunk
         test rax, rax
         jz .r
-        or rax, 0x83            ; present, writable, 2 MiB
+        or rax, 0x87            ; present, writable, the program's, 2 MiB
         mov [rdx], rax
 .ok:    mov eax, 1
 .r:     ret
@@ -1211,7 +1222,7 @@ lx_pdfor:
         call lx_pdpage
         test rax, rax
         jz .r
-        or rax, 3
+        or rax, 7
         mov [rdx + rcx * 8], rax
         jmp lx_slot
 .r:     ret
@@ -1293,7 +1304,7 @@ lx_pf:  push rax
         call lx_chunk
         test rax, rax
         jz .no
-        or rax, 0x83            ; present, writable, 2 MiB
+        or rax, 0x87            ; present, writable, the program's, 2 MiB
         mov [rdx], rax
         jmp .on
 .no:    pop rdi
@@ -2043,7 +2054,7 @@ lx_copy:
         test rax, rax
         jz .nomem
         mov r11, rax
-        or rax, 3
+        or rax, 7
         mov [r9 + r13 * 8], rax
         mov rax, PHYS
         add r11, rax
@@ -2059,7 +2070,7 @@ lx_copy:
         test rax, rax
         jz .nomem
         mov rdi, rax
-        or rax, 0x83
+        or rax, 0x87
         mov [r11 + rdx * 8], rax
         and rsi, -0x200000
         mov rcx, PHYS
@@ -2322,10 +2333,10 @@ lx_execve:                      ; execve(path, words, settings): replace the pro
         test rax, rax
         jz .nomem
         mov rsp, rdx
+        mov rcx, rax
         xor edx, edx            ; Linux starts a program with rdx = 0
-        push 0x202              ; and interrupts on
-        popfq
-        jmp rax
+        mov r11d, 0x202         ; and interrupts on
+        o64 sysret              ; in ring 3
 .nomem: mov esi, 127 << 8
         jmp lx_die
 .fail:  pop rcx
@@ -4275,7 +4286,7 @@ lx_shmo:
         shr rcx, 21             ; a private piece left above the break goes back
         and ecx, 0x7FFFFFF
         bts [lx_free], rcx
-.set:   or rdx, 0x83 | SHARED
+.set:   or rdx, 0x87 | SHARED
         mov [rax], rdx
         invlpg [rdi]
         inc dword [r8 + MO_REFS]
@@ -8524,6 +8535,7 @@ lx_bare:
         LXF EXE, "/bin/share", "build/share"    ; a test of fd passing, memfd, eventfd, unlink
         LXF EXE, "/bin/net", "build/net"        ; a test of TCP (test/net.asm)
         LXF EXE, "/bin/tone", "build/tone"      ; a test of sound: 1 s of 440 Hz
+        LXF EXE, "/bin/wall", "build/wall"      ; a test of the wall around programs
 %endif
 %ifdef DESK
         LXF EXE, "/bin/frame", "programs/frame"

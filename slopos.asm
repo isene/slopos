@@ -9,6 +9,7 @@ VBASE   equ 0xFFFFFFFF80000000  ; where we run: our own page tables map us here
 PHYS    equ 0xFFFF800000000000  ; all memory is also here: physical address a is at PHYS + a
 IMG_MAX equ 20                  ; the image may be up to this many times 2 MiB
 CODE_SEL equ 0x08               ; our code segment; data is the next one, 0x10
+USER_SEL equ 0x23               ; programs' data is 0x28, their code 0x30, both ring 3
 Q_LEN   equ 256                 ; messages the queue can hold (a power of two)
 MM_MAX  equ 65536               ; room for UEFI's memory map
 
@@ -587,7 +588,9 @@ gdt:    dq 0
         dq 0x00AF9A000000FFFF   ; 0x08: 64-bit code
         dq 0x00CF92000000FFFF   ; 0x10: data
         dq 0, 0                 ; 0x18: the task segment, filled in at boot
-gdtr:   dw 39
+        dq 0x00CFF2000000FFFF   ; 0x28: programs' data, ring 3
+        dq 0x00AFFA000000FFFF   ; 0x30: programs' code, ring 3
+gdtr:   dw 55
         dq gdt
 idtr:   dw 48 * 16 - 1
         dq idt

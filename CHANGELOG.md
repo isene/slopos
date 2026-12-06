@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.35 (2026-12-06)
+
+- Programs run in user mode (ring 3). They can no longer read or write
+  the memory of the base and the bricks, use a port, or turn interrupts
+  off; the linux brick ends a program that tries, as on a CPU fault.
+- A system call goes back to the program with `sysret`, which always
+  lands in user mode, and with the rights to ports taken off its flags.
+- A new test program, `wall`, tries all three and checks that each try
+  is ended.
+- Still open: the linux brick runs a system call on the program's own
+  stack, so another thread of the same program could change what is
+  saved there. 0.0.36 gives each thread a stack of its own.
+
 ## 0.0.34 (2026-12-06)
 
 - The screen brick shows frame's pictures. The linux brick lends each

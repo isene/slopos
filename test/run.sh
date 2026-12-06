@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/files build/bigmem build/share build/net build/tone || exit 1
+make -s build/files build/bigmem build/share build/net build/tone build/wall || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -241,6 +241,10 @@ type_line "bigmem"
 has "bigmem: 8 GiB set aside, 2 GiB used and given back" \
     && ok "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused" \
     || bad "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused"
+type_line "wall"
+has "wall: the base's memory, the ports and the interrupt flag are out of reach" \
+    && ok "programs run in ring 3: one that reads the base's memory, a port or cli is ended" \
+    || bad "programs run in ring 3: one that reads the base's memory, a port or cli is ended"
 type_line "share"
 has "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd, eventfd, line mode, unlink and rename work" \
     && ok "vfork waits, threads share fds, a spinning thread lets others run, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket" \
