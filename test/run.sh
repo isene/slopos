@@ -445,6 +445,19 @@ seen_re "brick disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
 type_line poweroff
 for _ in $(seq 100); do kill -0 $Q 2>/dev/null || break; sleep 0.1; done
 kill -0 $Q 2>/dev/null && bad "poweroff switches the machine off" || ok "poweroff switches the machine off"
+# a save cut short: /back.txt's entry on the disk makes no sense now; /kept.txt, saved before it, stays
+python3 -c '
+import sys
+d = open(sys.argv[1], "r+b"); b = d.read(1026 << 20)
+k, e = b.find(b"/kept.txt\0"), b.find(b"/back.txt\0") - 24
+assert 0 < k < e and e % 8 == 0
+d.seek(e); d.write(b"\x77" * 8)' "$T/disk.img" \
+    && DISK="$T/disk.img" boot "$T/bare.efi" && has "slop@" \
+    && has "linux: a file on the disk is damaged (a save cut short?), so it and those saved after it are gone" \
+    && type_line "dash -c 'echo T2 \$(cat /kept.txt) \$(test -e /back.txt && echo there || echo gone)'" \
+    && seen "T2 kept gone" \
+    && ok "a file damaged on the disk by a save cut short is dropped with those after it, and the rest load" \
+    || bad "a file damaged on the disk by a save cut short is dropped with those after it, and the rest load"
 # the first bare has ended, so QEMU has written all it played: 1 s of a 440 Hz wave from
 # tone, and 1 s more through aplay
 r=$(python3 -c '

@@ -7650,14 +7650,31 @@ lx_fnext:
 
 ; lx_dtidy: after a load, drop the places files left behind (removed, renamed, or
 ; moved to grow) and the files made under /tmp and /dev/shm, and let a file a program made hide
-; the built-in file of the same name.
+; the built-in file of the same name. A save cut short (the power went) can leave an entry
+; that makes no sense: the list ends before it, so the files saved after it are lost but
+; the brick does not break.
 lx_dtidy:
         push rbx
         cld
         mov rsi, lx_ram
         mov rdi, rsi
 .e:     mov rcx, [rsi]
-        jrcxz .end
+        test rcx, rcx
+        jz .end
+        test cl, 7              ; a whole entry: 8-aligned, its header, inside the bytes
+        jnz .cut                ; in use, and its bytes inside it
+        cmp rcx, RAM_HDR
+        jb .cut
+        mov rax, lx_ram
+        add rax, [lx_ram_used]
+        sub rax, rsi
+        cmp rcx, rax
+        ja .cut
+        cmp dword [rsi + 20], RAM_HDR
+        jne .cut
+        lea rax, [rcx - RAM_HDR]
+        cmp [rsi + 8], rax
+        ja .cut
         lea rdx, [rsi + rcx]
         cmp byte [rsi + 24], 0
         je .gone
@@ -7681,6 +7698,14 @@ lx_dtidy:
         je .keep
 .drop:  mov rsi, rdx
         jmp .e
+.cut:   mov qword [rdi], 0      ; the list ends here; all after it is zeroed and given back
+        push rdi
+        lea rsi, [lx_dcut]
+        mov edx, lx_dcut_len
+        call print
+        pop rdi
+        mov rsi, lx_ram
+        add rsi, [lx_ram_used]
 .end:   cmp rsi, rdi
         je .hide
         mov rax, rdi
@@ -10058,6 +10083,8 @@ lx_noroom:      db "linux: no memory for programs", 10
 lx_noroom_len   equ $ - lx_noroom
 lx_nodisk:      db "linux: the files on the disk will not load, so it stays as it is", 10
 lx_nodisk_len   equ $ - lx_nodisk
+lx_dcut:        db "linux: a file on the disk is damaged (a save cut short?), so it and those saved after it are gone", 10
+lx_dcut_len     equ $ - lx_dcut
 lx_nostart:     db "linux: cannot start a program", 10
 lx_nostart_len  equ $ - lx_nostart
 lx_pre:         db "linux: ", 0

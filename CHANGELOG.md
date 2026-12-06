@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.61 (2026-12-06)
+
+- A save cut short, as when the power goes, can leave a file's entry on
+  the disk that makes no sense. Loading it broke the linux brick, so
+  SlopOS never reached bare. Now each entry is checked as it loads: it
+  must line up, fit its header and its bytes, and end inside the bytes
+  in use. The list ends before the first one that fails; the files saved
+  after it are lost, the rest load, and the console says so.
+- New check: with `/back.txt`'s entry on the disk overwritten, the next
+  boot reaches bare, `/kept.txt` (saved before it) is there and
+  `/back.txt` is gone. On 0.0.60 the linux brick breaks, and since it
+  is the brick that reports faults, the screen stays silent.
+
 ## 0.0.60 (2026-12-06)
 
 - `statfs` and `fstatfs` answer with the room for files: the 2 MiB
