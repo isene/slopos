@@ -1,0 +1,55 @@
+// xxd: the bytes of a file as hex, 16 to a line, with the place of the first and
+// the printable ones as text: "00000000: 610a 620a ... a.b.", as Linux's xxd.
+reads args
+
+hex(n : Int, width : Int) : Str {
+  digits = "0123456789abcdef"
+  out = ""
+  for i in 0..width {
+    out = digits.at(n.bitAnd(15)) + out
+    n = n.shr(4)
+  }
+  out
+}
+
+example hex(255, 2) == "ff"
+example hex(16, 8) == "00000010"
+
+shown(b : Int) : Str {
+  if b >= 32 && b < 127 {
+    return b.char
+  }
+  "."
+}
+
+example shown(97) == "a"
+example shown(10) == "."
+
+main(sys) {
+  if sys.args.length != 1 {
+    fail("usage: xxd file")
+  }
+  f = sys.args.at(0)
+  if !sys.files.exists(f) {
+    fail("xxd: no such file: " + f)
+  }
+  b = sys.files.readBytes(f)
+  at = 0
+  while at < b.length {
+    line = hex(at, 8) + ": "
+    text = ""
+    for i in 0..16 {
+      if at + i < b.length {
+        line = line + hex(b.at(at + i), 2)
+        text = text + shown(b.at(at + i))
+      } else {
+        line = line + "  "
+      }
+      if i % 2 == 1 && i < 15 {
+        line = line + " "
+      }
+    }
+    sys.screen.print(line + "  " + text)
+    at = at + 16
+  }
+}

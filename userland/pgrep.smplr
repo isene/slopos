@@ -1,0 +1,31 @@
+// pgrep: the pids of the programs whose name has the text given, from /proc/ps
+// (pid, parent, state, MiB, CPU ticks, name). Exit status 1 when none has it.
+reads "/proc/ps"
+
+// The pids of the programs whose name contains want.
+pids(ps : Str, want : Str) : List[Str] {
+  out : List[Str] = []
+  for line in ps.split("\n") {
+    w = line.split(" ")
+    if w.length >= 6 && w.at(0).isInt && w.at(5).contains(want) {
+      out.push(w.at(0))
+    }
+  }
+  out
+}
+
+example pids("1 0 S 4 9 bare\n7 1 R 2 0 pgrep\n", "bare") == ["1"]
+example pids("1 0 S 4 9 bare\n", "glass").length == 0
+
+main(sys) {
+  if sys.args.length != 1 {
+    fail("usage: pgrep name")
+  }
+  found = pids(sys.files.read("/proc/ps")?, sys.args.at(0))
+  for p in found {
+    sys.screen.print(p)
+  }
+  if found.length == 0 {
+    exit(1)
+  }
+}

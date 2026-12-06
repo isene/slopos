@@ -1,0 +1,40 @@
+// pkill: sends TERM (or the signal given, as -9) to each program whose name has the
+// text given, from /proc/ps, through kill. Exit status 1 when none has it.
+reads "/proc/ps"
+runs "kill"
+
+// The pids of the programs whose name contains want, but not this one's own.
+pids(ps : Str, want : Str) : List[Str] {
+  out : List[Str] = []
+  for line in ps.split("\n") {
+    w = line.split(" ")
+    if w.length >= 6 && w.at(0).isInt && w.at(5).contains(want) && w.at(5) != "pkill" {
+      out.push(w.at(0))
+    }
+  }
+  out
+}
+
+example pids("1 0 S 4 9 bare\n7 1 R 2 0 pkill\n", "k").length == 0
+example pids("3 1 S 4 9 yes\n", "yes") == ["3"]
+
+main(sys) {
+  args = sys.args
+  sig : List[Str] = []
+  if args.length == 2 && args.at(0).startsWith("-") {
+    sig.push(args.at(0))
+    args = args.slice(1)
+  }
+  if args.length != 1 {
+    fail("usage: pkill [-N] name")
+  }
+  found = pids(sys.files.read("/proc/ps")?, args.at(0))
+  if found.length == 0 {
+    exit(1)
+  }
+  for p in found {
+    a = sig.slice(0)
+    a.push(p)
+    sys.programs.status("kill", a)
+  }
+}

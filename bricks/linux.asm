@@ -10172,6 +10172,11 @@ lx_uname_f:
         LXF EXE, "/bin/du", "programs/du"
         LXF EXE, "/bin/nl", "programs/nl"
         LXF EXE, "/bin/rev", "programs/rev"
+        LXF EXE, "/bin/tac", "programs/tac"
+        LXF EXE, "/bin/xxd", "programs/xxd"
+        LXF EXE, "/bin/sha256sum", "programs/sha256sum"
+        LXF EXE, "/bin/pgrep", "programs/pgrep"
+        LXF EXE, "/bin/pkill", "programs/pkill"
         LXF EXE, "/bin/whoami", "programs/whoami"
 %ifdef BARE
         LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)

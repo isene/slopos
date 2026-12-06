@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.63 (2026-12-06)
+
+- Five new tools in Simpler: `tac` (lines last first), `xxd` (a file's
+  bytes as hex, as Linux's xxd prints them), `sha256sum` (to check that a
+  file came through whole; 3 MB in 0.15 s on the host), `pgrep` (the pids
+  of programs by name) and `pkill` (sends them a signal through `kill`).
+- New check: `tac`, `xxd` and `sha256sum` print what Linux's do for the
+  same file, `pgrep` finds a running `yes` and `pkill` ends it. It fails
+  on 0.0.62, which has none of them.
+
 ## 0.0.62 (2026-12-06)
 
 - When a brick breaks, the base says so on the console itself: "brick

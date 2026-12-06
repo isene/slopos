@@ -290,6 +290,12 @@ type_line "ps"
 seen_re " +[0-9]+ +[0-9]+ R +[1-9][0-9]* +[0-9]+:[0-9][0-9] ps" \
     && ok "ps, a tool in Simpler, lists the programs from /proc/ps, with the memory each holds" \
     || bad "ps, a tool in Simpler, lists the programs from /proc/ps, with the memory each holds"
+type_line "dash -c 'echo a > /t1; echo b >> /t1; echo TC \$(tac /t1); xxd /t1; sha256sum /t1; yes > /dev/null & sleep 1; pgrep yes > /dev/null && echo PG yes; pkill yes; sleep 1; pgrep yes > /dev/null || echo PK gone; rm /t1'"
+seen "TC b a" && seen "00000000: 610a 620a                                a.b." \
+    && seen "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2  /t1" \
+    && seen "PG yes" && seen "PK gone" \
+    && ok "tac, xxd and sha256sum agree with Linux's, pgrep finds yes and pkill ends it" \
+    || bad "tac, xxd and sha256sum agree with Linux's, pgrep finds yes and pkill ends it"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \
