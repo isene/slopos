@@ -320,6 +320,10 @@ type_line "poll"
 seen "POLL 1" \
     && ok "poll on a /proc file says it can be read, and the linux brick goes on" \
     || bad "poll on a /proc file says it can be read, and the linux brick goes on"
+type_line "dash -c 'echo hello | base64 | sed s/^/BE/; echo aGk= | base64 -d | sed s/^/BD/'"
+seen "BEaGVsbG8K" && seen "BDhi" \
+    && ok "base64 turns text into base64 and back" \
+    || bad "base64 turns text into base64 and back"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \

@@ -1,0 +1,146 @@
+// base64: a file (or what comes in) as base64 text, 76 letters to a line, as Linux's base64.
+// -d turns base64 back into the bytes; -i then skips letters that are not base64. -w N makes
+// lines N letters long (0: all on one line, with no line end).
+reads args, "/dev/stdin"
+writes "/dev/stdout"
+uses "opts"
+
+// The 64 letters, in the order of their values.
+abc() : List[Int] {
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".bytes
+}
+
+// The base64 letters of b, = at the end to fill the last four.
+encode(b : List[Int]) : List[Int] {
+  a = abc()
+  out : List[Int] = []
+  n = b.length
+  i = 0
+  while i < n {
+    x = b.at(i).shl(16)
+    if i + 1 < n {
+      x = x + b.at(i + 1).shl(8)
+    }
+    if i + 2 < n {
+      x = x + b.at(i + 2)
+    }
+    out.push(a.at(x.shr(18)))
+    out.push(a.at(x.shr(12).bitAnd(63)))
+    if i + 1 < n {
+      out.push(a.at(x.shr(6).bitAnd(63)))
+    } else {
+      out.push(61)
+    }
+    if i + 2 < n {
+      out.push(a.at(x.bitAnd(63)))
+    } else {
+      out.push(61)
+    }
+    i = i + 3
+  }
+  out
+}
+
+example encode("abcd".bytes) == "YWJjZA==".bytes
+
+// letters with a line end after each wrap of them, and after the last line (none for 0).
+lines(letters : List[Int], wrap : Int) : List[Int] {
+  if wrap == 0 {
+    return letters
+  }
+  out : List[Int] = []
+  for k in 0..letters.length {
+    out.push(letters.at(k))
+    if (k + 1) % wrap == 0 {
+      out.push(10)
+    }
+  }
+  if letters.length % wrap != 0 {
+    out.push(10)
+  }
+  out
+}
+
+example lines("abcde".bytes, 2) == "ab\ncd\ne\n".bytes
+
+// The value of a base64 letter, or -1.
+value(c : Int) : Int {
+  if c >= 65 && c <= 90 {
+    return c - 65
+  }
+  if c >= 97 && c <= 122 {
+    return c - 71
+  }
+  if c >= 48 && c <= 57 {
+    return c + 4
+  }
+  if c == 43 {
+    return 62
+  }
+  if c == 47 {
+    return 63
+  }
+  -1
+}
+
+// The bytes base64 text stands for. Line ends are skipped; another letter that is not base64
+// is skipped with skip, else it stops the program. A = ends the text.
+decode(text : List[Int], skip : Bool) : List[Int] {
+  out : List[Int] = []
+  acc = 0
+  bits = 0
+  for c in text {
+    if c == 61 {
+      break
+    }
+    if c == 10 || c == 13 {
+      continue
+    }
+    v = value(c)
+    if v < 0 {
+      if skip {
+        continue
+      }
+      fail("base64: invalid input")
+    }
+    acc = acc.shl(6) + v
+    bits = bits + 6
+    if bits >= 8 {
+      bits = bits - 8
+      out.push(acc.shr(bits).bitAnd(255))
+      acc = acc.bitAnd(1.shl(bits) - 1)
+    }
+  }
+  out
+}
+
+example decode("YWJj\nZA==".bytes, false) == "abcd".bytes
+example decode("Y W*Jj".bytes, true) == "abc".bytes
+
+main(sys) {
+  o = opts.parse(sys.args, "d|decode i|ignore-garbage", "w|wrap")
+  if o.bad != "" || o.rest.length > 1 {
+    fail("usage: base64 [-d [-i]] [-w N] [file]")
+  }
+  path = "/dev/stdin"
+  if o.rest.length == 1 && o.rest.at(0) != "-" {
+    path = o.rest.at(0)
+    if !sys.files.exists(path) {
+      fail("base64: no such file: " + path)
+    }
+  }
+  b = sys.files.readBytes(path)
+  data : List[Int] = []
+  for i in 0..b.length {
+    data.push(b.at(i))
+  }
+  if opts.has(o, "d") {
+    sys.files.writeBytes("/dev/stdout", decode(data, opts.has(o, "i")))
+    return
+  }
+  w = opts.get(o, "w", "76")
+  if !w.isInt || w.toInt < 0 {
+    fail("base64: -w takes a number")
+  }
+  sys.files.writeBytes("/dev/stdout", lines(encode(data), w.toInt))
+}

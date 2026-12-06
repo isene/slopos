@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.74 (2026-12-06)
+
+- New tool in Simpler: `base64`, with -d, -i and -w. It gives the same
+  text as GNU's. It writes its bytes to /dev/stdout (new in 0.0.73),
+  since a Simpler program has no other way to print bytes that are not
+  text. A 10 MB file takes a second and 300 MB of memory.
+- New check: base64 turns text into base64 and back.
+
 ## 0.0.73 (2026-12-06)
 
 - `/dev/stdin`, `/dev/stdout` and `/dev/stderr`: opening one gives a
