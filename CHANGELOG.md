@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.101 (2026-12-06)
+
+- The wifi brick scans: after the setup it sends the commands Linux
+  sends before a scan, scans all 41 channels once and prints each
+  network it hears, with its channel and signal. Then the card
+  sleeps, as before.
+
 ## 0.0.100 (2026-12-06)
 
 - The wifi brick now sets up the BE201's firmware: it gives the
