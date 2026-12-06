@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/files build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/files build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -369,6 +369,10 @@ type_line "dash -c 'cd /tmp; seq 1 5 > sp; split -l 2 sp sq; echo SP\$(cat sqab 
 seen "SP3 4 5" && seen "TS3072 STdirectory" && seen "SH1 2 3 4 5" && seen "WC7" \
     && ok "split cuts a file in pieces, truncate sets a size, stat reads it, shuf mixes numbers, wc -l counts lines" \
     || bad "split cuts a file in pieces, truncate sets a size, stat reads it, shuf mixes numbers, wc -l counts lines"
+type_line "dash -c 'alarm; echo AL\$?'"
+seen "ALARM OK" && seen "AL142" \
+    && ok "alarm and setitimer send SIGALRM: a handler runs and cuts sleeps short, and with none the program ends" \
+    || bad "alarm and setitimer send SIGALRM: a handler runs and cuts sleeps short, and with none the program ends"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \

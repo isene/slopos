@@ -66,12 +66,12 @@ table). The base hands it only the types it hears.
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 10,584 | Linux programs (below) |
+| linux | 10,771 | Linux programs (below) |
 | net | 310 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 15,887 lines of assembly. The linux brick is
+The base and the bricks come to 16,074 lines of assembly. The linux brick is
 67% of them.
 
 ### A key press, step by step
@@ -120,25 +120,25 @@ when it ends. `reboot` and `poweroff` wait the same way, then call the base's
 
 | Part | What it does | Starts at line |
 |------|--------------|---------------:|
-| Start | finds memory, sets up the system call entry, starts the first program | 430 |
-| Running programs | `RESUME`, switching between programs, the 10 ms turn | 766 |
-| System calls | the table: 136 Linux calls, by Linux's own numbers; signals and their handlers | 1003 |
-| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1438 |
-| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1918 |
-| Time | the clocks, `nanosleep` | 3464 |
-| Open files | the table of open files each program has | 3555 |
-| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 3878 |
-| Reading and writing | `read` and `write` for each kind of file | 4845 |
-| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 5223 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 6120 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 6507 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 6851 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 7328 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 7794 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 7931 |
-| Waiting on many files | `poll` and `epoll` | 9215 |
-| Device settings | `ioctl` for terminals, the screen and input | 9547 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 9794 |
+| Start | finds memory, sets up the system call entry, starts the first program | 439 |
+| Running programs | `RESUME`, switching between programs, the 10 ms turn | 775 |
+| System calls | the table: 124 Linux calls, by Linux's own numbers; signals and their handlers | 1012 |
+| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1450 |
+| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 1930 |
+| Time | the clocks, `nanosleep` | 3478 |
+| Open files | the table of open files each program has | 3740 |
+| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 4063 |
+| Reading and writing | `read` and `write` for each kind of file | 5030 |
+| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 5408 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 6305 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 6692 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 7036 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 7513 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 7979 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 8116 |
+| Waiting on many files | `poll` and `epoll` | 9400 |
+| Device settings | `ioctl` for terminals, the screen and input | 9732 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 9979 |
 
 ## Memory
 

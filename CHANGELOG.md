@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.86 (2026-12-06)
+
+- New system calls: `alarm`, `setitimer` and `getitimer` (ITIMER_REAL,
+  the timer that sends SIGALRM, in steps of 1 ms). They used to say
+  ENOSYS. The tick looks at one word while no alarm is set.
+- New test program test/alarm.asm and a check: a handler runs for each
+  SIGALRM and cuts a sleep short with EINTR, getitimer shows the
+  interval, and with no handler SIGALRM ends the program (status 142).
+
 ## 0.0.85 (2026-12-06)
 
 - New tools in asm: `stat` (with -c and --printf; SlopOS keeps no file

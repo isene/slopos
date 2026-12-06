@@ -78,7 +78,9 @@ P_KTOP   equ P_TGID + 8         ; dq: the top of its kernel stack, where its sys
 P_SIGP   equ P_KTOP + 8         ; dq: signals sent to it whose handler has not run yet
 P_UT     equ P_SIGP + 8         ; dq: the timer ticks that found it in its own code,
 P_ST     equ P_UT + 8           ; dq: and in its system calls (a thread's go to its owner)
-P_SIZE   equ (P_ST + 8 + 63) / 64 * 64
+P_ALARM  equ P_ST + 8           ; dq: when its SIGALRM comes (ms since boot), 0 for none
+P_AINT   equ P_ALARM + 8        ; dq: and every how many ms after that, 0 for once
+P_SIZE   equ (P_AINT + 8 + 63) / 64 * 64
 ; A signal's frame on a program's stack, as Linux lays it out (rt_sigframe): the
 ; restorer's address, the ucontext (its registers at +40, its mask at +296), a siginfo
 SF_UC    equ 8
@@ -268,8 +270,15 @@ lx_tick:                        ; wake the programs whose time has come
         call lx_flush
         mov rax, [lx_now]
 .p1:    cmp rax, [lx_lnext]     ; and every 5 s, the load averages
-        jb .p4
+        jb .p2
         call lx_lavg
+        mov rax, [lx_now]
+.p2:    mov rcx, [lx_anext]     ; and SIGALRM for each program whose alarm is due
+        test rcx, rcx
+        jz .p4
+        cmp rax, rcx
+        jb .p4
+        call lx_alarms
         mov rax, [lx_now]
 .p4:    lea rcx, [lx_procs]
 .p:     cmp dword [rcx + P_STATE], SLEEP
@@ -1311,6 +1320,9 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 32, lx_dup
         LXSYS 33, lx_dup2
         LXSYS 35, lx_nanosleep, 3
+        LXSYS 36, lx_getitimer, 2
+        LXSYS 37, lx_alarm
+        LXSYS 38, lx_setitimer, 6
         LXSYS 39, lx_getpid
         LXSYS 41, lx_socket
         LXSYS 42, lx_connect, 2
@@ -1979,6 +1991,8 @@ lx_newproc:
         mov qword [rdx + P_SIGP], 0
         mov qword [rdx + P_UT], 0
         mov qword [rdx + P_ST], 0
+        mov qword [rdx + P_ALARM], 0    ; a child starts with no alarm
+        mov qword [rdx + P_AINT], 0
         mov dword [rdx + P_HELD], 0
         inc dword [lx_nextpid]
         mov eax, [lx_nextpid]
@@ -3550,6 +3564,177 @@ lx_sleepfor:                    ; rdi = a timespec, r9 = ms to take off it
         ret
 .done:  pop rbx
         xor eax, eax
+        ret
+
+; alarm(seconds): SIGALRM comes that many seconds from now, 0 for none. It gives the
+; seconds the last alarm had left, rounded, and 1 for less than half a second.
+lx_alarm:
+        mov eax, edi
+        imul rax, rax, 1000
+        xor edx, edx
+        call lx_aset
+        test rax, rax
+        jz .r
+        add rax, 500
+        xor edx, edx
+        mov ecx, 1000
+        div rcx
+        test rax, rax
+        jnz .r
+        inc eax
+.r:     ret
+
+; setitimer(which, new, old) and getitimer(which, now): only ITIMER_REAL, the timer
+; that sends SIGALRM; SlopOS counts no CPU time for the other two. It keeps ms.
+lx_setitimer:
+        test edi, edi
+        jnz lx_einval
+        push rbx
+        mov rbx, rdx            ; where the old one goes, or 0
+        mov rcx, [lx_cur]
+        push qword [rcx + P_AINT]       ; the old interval
+        test rsi, rsi
+        jz .keep
+        lea rdi, [rsi + 16]     ; it_value
+        call lx_tvms
+        push rax
+        mov rdi, rsi            ; it_interval
+        call lx_tvms
+        mov rdx, rax
+        pop rax
+        call lx_aset            ; rax = what the old one had left
+        jmp .old
+.keep:  call lx_aleft
+.old:   pop rdx
+        test rbx, rbx
+        jz .r
+        mov rdi, rbx
+        call lx_itput
+.r:     pop rbx
+        xor eax, eax
+        ret
+lx_getitimer:
+        test edi, edi
+        jnz lx_einval
+        test rsi, rsi
+        jz lx_efault
+        mov rcx, [lx_cur]
+        mov rdx, [rcx + P_AINT]
+        call lx_aleft
+        mov rdi, rsi
+        call lx_itput
+        xor eax, eax
+        ret
+
+; lx_aleft: rax = the ms the alarm of lx_cur has left, 0 for none, 1 when it is due.
+lx_aleft:
+        mov rcx, [lx_cur]
+        mov rax, [rcx + P_ALARM]
+        test rax, rax
+        jz .r
+        sub rax, [lx_now]
+        ja .r
+        mov eax, 1
+.r:     ret
+
+; lx_aset: the alarm of lx_cur comes rax ms from now (0 for none), then every rdx ms (0
+; for once). rax = what the last one had left. lx_anext stays the first one due.
+lx_aset:
+        push rax
+        call lx_aleft
+        mov r8, rax
+        pop rax
+        mov rcx, [lx_cur]
+        mov [rcx + P_AINT], rdx
+        test rax, rax
+        jz .put
+        add rax, [lx_now]
+        mov rdx, [lx_anext]
+        test rdx, rdx
+        jz .first
+        cmp rax, rdx
+        jae .put
+.first: mov [lx_anext], rax
+.put:   mov [rcx + P_ALARM], rax
+        mov rax, r8
+        ret
+
+; lx_itput: rdi = an itimerval; rdx = its interval and rax = the time left, in ms.
+lx_itput:
+        push rax
+        mov rax, rdx
+        call lx_tvput           ; it_interval
+        pop rax
+        add rdi, 16             ; it_value
+lx_tvput:                       ; rdi = a timeval, rax = ms
+        xor edx, edx
+        mov ecx, 1000
+        div rcx
+        mov [rdi], rax
+        imul rdx, rdx, 1000
+        mov [rdi + 8], rdx
+        ret
+
+; lx_tvms: rdi = a timeval. rax = it in ms; a part of one counts as a whole one.
+lx_tvms:
+        mov rax, [rdi + 8]
+        add rax, 999
+        xor edx, edx
+        mov ecx, 1000
+        div rcx
+        imul rcx, [rdi], 1000
+        add rax, rcx
+        ret
+
+; lx_alarms: from the tick, SIGALRM to each program whose alarm is due; one set to
+; come again gets its next time. lx_anext becomes the first alarm still to come, so
+; the tick does no more than one compare while no alarm is set.
+lx_alarms:
+        push rbx
+        push r12
+        xor r12d, r12d          ; the first one still to come
+        lea rbx, [lx_procs]
+.p:     mov eax, [rbx + P_STATE]
+        dec eax
+        cmp eax, 1              ; RUN or SLEEP
+        ja .n
+        mov rax, [rbx + P_ALARM]
+        test rax, rax
+        jz .n
+        cmp rax, [lx_now]
+        ja .min
+        mov rcx, [rbx + P_AINT] ; due: again after the interval, or never
+        xor edx, edx
+        test rcx, rcx
+        jz .set
+        lea rdx, [rax + rcx]
+        cmp rdx, [lx_now]
+        ja .set
+        mov rdx, [lx_now]       ; it fell behind: from now
+        add rdx, rcx
+.set:   mov [rbx + P_ALARM], rdx
+        mov edi, [rbx + P_TGID]
+        mov esi, 14             ; SIGALRM
+        call lx_kill
+        mov eax, [rbx + P_STATE]        ; it may have ended
+        dec eax
+        cmp eax, 1
+        ja .n
+        mov rax, [rbx + P_ALARM]
+        test rax, rax
+        jz .n
+.min:   test r12, r12
+        jz .take
+        cmp rax, r12
+        jae .n
+.take:  mov r12, rax
+.n:     add rbx, P_SIZE
+        lea rax, [lx_procs + LX_PROCS * P_SIZE]
+        cmp rbx, rax
+        jb .p
+        mov [lx_anext], r12
+        pop r12
+        pop rbx
         ret
 
 ; ---- Open files ----
@@ -10365,6 +10550,7 @@ lx_uname_f:
         LXF EXE, "/bin/orphan", "build/orphan"  ; a test of a vfork child whose parent dies
         LXF EXE, "/bin/poll", "build/poll"      ; a test of poll on a /proc file
         LXF EXE, "/bin/excl", "build/excl"      ; a test of open with O_EXCL
+        LXF EXE, "/bin/alarm", "build/alarm"    ; a test of alarm and setitimer
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"
@@ -10535,6 +10721,7 @@ lx_ptxt:        resb 8192       ; a /proc file as it is read (/proc/ps: 128 line
                 alignb 8
 lx_load3:       resq 3          ; the load averages, in 2048ths
 lx_lnext:       resq 1          ; when to work them out next (ms since boot)
+lx_anext:       resq 1          ; when the first alarm is due (ms since boot), 0 for none
 lx_kb_head:     resd 1
 lx_kb_tail:     resd 1
 lx_kev_head:    resd 1
