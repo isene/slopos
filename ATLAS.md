@@ -40,7 +40,7 @@ is the same map to click through, with the plan to split the linux brick.
    loop that never ends, a card that never answers), says so on the console, and tells
    the others with `FAULT`; the linux brick lists why in `/proc/bricks`. A brick marked
    `RESTART` in `bricks.inc` gets its memory zeroed and START again, three times
-   at most; the disk, keyboard, usb, sound and net bricks are, and after a disk restart the linux
+   at most; the serial, keyboard, usb, disk, sound and net bricks are, and after a disk restart the linux
    brick saves every file again. It
    refuses a send or an interrupt line that a brick's manifest does not name, and
    says so.
@@ -57,7 +57,7 @@ table). The base hands it only the types it hears.
 
 | Brick | Lines | What it owns |
 |-------|------:|--------------|
-| serial | 76 | the first serial port: `TEXT` out, `KEY` in |
+| serial | 82 | the first serial port: `TEXT` out, `KEY` in |
 | screen | 765 | the screen UEFI handed over: draws `TEXT` in the 8x13 font, and the pictures and pointer frame lends with `PICTURE` and `POINTER` |
 | keyboard | 198 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
 | usb | 1,730 | the xHCI USB chip: keyboards, mice, hubs, one stick |
@@ -71,7 +71,7 @@ table). The base hands it only the types it hears.
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 15,696 lines of assembly. The linux brick is
+The base and the bricks come to 15,702 lines of assembly. The linux brick is
 67% of them.
 
 ### A key press, step by step

@@ -49,6 +49,12 @@ serial:                         ; rdi = the message
         jz .done
         mov edx, COM1
         in al, dx
+%ifdef TEST
+        cmp al, 0x0E            ; test/run.sh breaks this brick with Ctrl-N
+        jne .real
+        ud2
+.real:
+%endif
         movzx esi, al
         mov edi, KEY
         call send

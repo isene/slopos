@@ -1,5 +1,5 @@
 ; The bricks, in the order they hear each message. Delete a line to take one out.
-BRICK serial
+BRICK serial, RESTART   ; the console on COM1; started again if it breaks
 BRICK screen
 BRICK keyboard, RESTART ; the PS/2 keyboard and mouse; started again if it breaks
 BRICK usb, RESTART      ; USB keyboards, mice and a stick, through an xHCI controller;

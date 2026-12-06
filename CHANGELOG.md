@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.66 (2026-12-06)
+
+- The serial brick is started again when it breaks, so the console on
+  COM1 comes back. It keeps no memory of its own; START sets the port up
+  again.
+- New check: the serial brick breaks on Ctrl-N in the test image, says so
+  on the console, and a typed line runs and shows. It fails on 0.0.65,
+  where the console stays silent.
+
 ## 0.0.65 (2026-12-06)
 
 - The net brick is started again when it breaks. The linux brick forgets

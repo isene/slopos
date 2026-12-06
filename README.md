@@ -56,8 +56,8 @@ The whole design fits in six lines:
    `MWAIT`. An interrupt does nothing but post an `IRQ` message.
 6. **A broken brick is unplugged.** If a brick crashes the CPU, or runs
    10 s without a break, the base takes it out, reports it, and the rest
-   runs on. A brick marked `RESTART` in `bricks.inc` (disk, keyboard,
-   usb, sound and net) is started again with its memory back to zeros, three times at
+   runs on. A brick marked `RESTART` in `bricks.inc` (serial, keyboard,
+   usb, disk, sound and net) is started again with its memory back to zeros, three times at
    most.
 
 Delete a line in `bricks.inc` and that brick is gone; nothing else changes.

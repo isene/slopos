@@ -412,6 +412,11 @@ seen_re "brick net broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
     && type_line "net" && has "net: failed at s" \
     && ok "with the net brick out for good, a new socket is refused" \
     || bad "with the net brick out for good, a new socket is refused"
+printf '\016' >&3                # the test image's serial brick breaks on Ctrl-N
+seen_re "brick serial broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+    && type_line "echo SER\"\"IAL back" && seen "SERIAL back" \
+    && ok "a serial brick that breaks is started again, and the console types and shows" \
+    || bad "a serial brick that breaks is started again, and the console types and shows"
 type_line "pwd > /tmp/gone"
 type_line "pwd > /README.md"
 type_line "dash -c 'sync && echo SY\"\"NCED'"     # no wait after it: the restart below needs sync
