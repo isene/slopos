@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.85 (2026-12-06)
+
+- New tools in asm: `stat` (with -c and --printf; SlopOS keeps no file
+  times, so those are 0), `truncate` (-s with K, M, G, + and -, and -c)
+  and `shuf` (-n, -e, -i; the order comes from getrandom, and -i over a
+  million numbers keeps only the places it swapped).
+- New tool in Simpler: `split`, with -l, -b, -d and -a.
+- `wc` takes -l, -w and -c (and -m): it read them as file names, so
+  `ls | wc -l` printed zeros. A file that is not there is an error.
+- New check: split cuts a file in pieces, truncate sets a size, stat
+  reads it back, and shuf mixes the numbers 1 to 5.
+
 ## 0.0.84 (2026-12-06)
 
 - New tool in asm: `nohup`. SIGHUP is ignored, and stays ignored in the

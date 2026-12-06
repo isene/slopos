@@ -10322,6 +10322,9 @@ lx_uname_f:
         LXF EXE, "/bin/readlink", "build/realpath"      ; the same program, by its name
         LXF EXE, "/bin/nohup", "build/nohup"
         LXF EXE, "/bin/nice", "build/nohup"             ; the same program, by its name
+        LXF EXE, "/bin/stat", "build/stat"
+        LXF EXE, "/bin/truncate", "build/truncate"
+        LXF EXE, "/bin/shuf", "build/shuf"
         LXF EXE, "/bin/cmp", "programs/cmp"
         LXF EXE, "/bin/diff", "programs/diff"
         LXF EXE, "/bin/du", "programs/du"
@@ -10350,6 +10353,7 @@ lx_uname_f:
         LXF EXE, "/bin/chmod", "programs/chmod"
         LXF EXE, "/bin/sha1sum", "programs/sha1sum"
         LXF EXE, "/bin/whoami", "programs/whoami"
+        LXF EXE, "/bin/split", "programs/split"
 %ifdef BARE
         LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)
         LXF EXE, "/bin/share", "build/share"    ; a test of fd passing, memfd, eventfd, unlink

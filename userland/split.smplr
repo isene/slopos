@@ -1,0 +1,139 @@
+// split: cuts a file (or the input, for - or no name) into pieces named PREFIXaa, PREFIXab, ...
+// with -l N lines each (1000 when not given) or -b N bytes each (N may end in K or M).
+// -d gives the pieces numbers (00, 01, ...), -a N makes the ending N letters long.
+reads args, "/", "./"
+writes "/", "./"
+
+// ending is the end of piece number n, `width` long: letters aa, ab, ... or numbers 00, 01, ...
+ending(n : Int, width : Int, digits : Bool) : Str {
+  base = 26
+  if digits {
+    base = 10
+  }
+  s = ""
+  k = n
+  for i in 0..width {
+    d = k % base
+    if digits {
+      s = d.toStr + s
+    } else {
+      s = "abcdefghijklmnopqrstuvwxyz".at(d) + s
+    }
+    k = k / base
+  }
+  s
+}
+
+example ending(0, 2, false) == "aa" && ending(27, 2, false) == "bb" && ending(5, 3, true) == "005"
+
+// size is a byte count such as 512, 4K or 2M, or -1 when it is none.
+size(t : Str) : Int {
+  if t.isInt {
+    return t.toInt
+  }
+  if t.length < 2 {
+    return -1
+  }
+  n = t.slice(0, t.length - 1)
+  if !n.isInt {
+    return -1
+  }
+  u = t.at(t.length - 1)
+  if u == "K" || u == "k" {
+    return n.toInt * 1024
+  }
+  if u == "M" {
+    return n.toInt * 1024 * 1024
+  }
+  -1
+}
+
+example size("512") == 512 && size("4K") == 4096 && size("2M") == 2097152 && size("x") == -1
+
+// pieces cuts the text into pieces of `lines` lines, or of `bytes` bytes when that is above 0.
+pieces(text : Str, lines : Int, bytes : Int) : List[Str] {
+  out : List[Str] = []
+  if bytes > 0 {
+    at = 0
+    while at < text.length {
+      end = at + bytes
+      if end > text.length {
+        end = text.length
+      }
+      out.push(text.slice(at, end))
+      at = at + bytes
+    }
+    return out
+  }
+  part : List[Str] = []
+  rows = text.split("\n")
+  for i in 0..rows.length {
+    if i == rows.length - 1 && rows.at(i) == "" {
+      continue
+    }
+    part.push(rows.at(i) + "\n")
+    if part.length == lines {
+      out.push(part.join(""))
+      part = []
+    }
+  }
+  if part.length > 0 {
+    out.push(part.join(""))
+  }
+  out
+}
+
+example pieces("a\nb\nc\n", 2, 0).length == 2 && pieces("a\nb\nc\n", 2, 0).at(1) == "c\n"
+example pieces("abcde", 0, 2) == ["ab", "cd", "e"]
+
+main(sys) {
+  lines = 1000
+  bytes = 0
+  width = 2
+  digits = false
+  names : List[Str] = []
+  i = 0
+  while i < sys.args.length {
+    a = sys.args.at(i)
+    if a == "-d" {
+      digits = true
+    } else if (a == "-l" || a == "-b" || a == "-a") && i + 1 < sys.args.length {
+      v = sys.args.at(i + 1)
+      i = i + 1
+      if a == "-l" && v.isInt {
+        lines = v.toInt
+      } else if a == "-b" && size(v) > 0 {
+        bytes = size(v)
+      } else if a == "-a" && v.isInt {
+        width = v.toInt
+      } else {
+        fail("split: invalid number: " + v)
+      }
+    } else if a.startsWith("-") && a != "-" {
+      fail("usage: split [-l N | -b N] [-d] [-a N] [FILE [PREFIX]]")
+    } else {
+      names.push(a)
+    }
+    i = i + 1
+  }
+  if lines < 1 || width < 1 || names.length > 2 {
+    fail("usage: split [-l N | -b N] [-d] [-a N] [FILE [PREFIX]]")
+  }
+  text = ""
+  if names.length == 0 || names.at(0) == "-" {
+    text = sys.stdin
+  } else {
+    if !sys.files.exists(names.at(0)) {
+      fail("split: cannot open '" + names.at(0) + "' for reading: No such file or directory")
+    }
+    text = sys.files.read(names.at(0))?
+  }
+  prefix = "x"
+  if names.length == 2 {
+    prefix = names.at(1)
+  }
+  ps = pieces(text, lines, bytes)
+  for n in 0..ps.length {
+    sys.files.write(prefix + ending(n, width, digits), ps.at(n))
+  }
+}

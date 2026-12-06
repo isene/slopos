@@ -1,4 +1,5 @@
-// wc: lines, words and characters in each file named, or in what comes in.
+// wc: lines, words and characters in each file named, or in what comes in. -l, -w and -c
+// (or -m) print only those counts, always in that order; `ls | wc -l` prints one number.
 reads args
 
 count(text : Str) : List[Int] {
@@ -22,23 +23,90 @@ count(text : Str) : List[Int] {
 
 example count("a b\nc\n") == [2, 3, 6]
 
-show(n : List[Int], name : Str) : Str {
-  n.at(0).toStr.padLeft(7) + " " + n.at(1).toStr.padLeft(7) + " " + n.at(2).toStr.padLeft(7) + " " + name
+// show writes the counts `want` asks for, then the name. One count goes as it is,
+// several each 7 wide; with no name (what came in) the line is trimmed.
+show(n : List[Int], want : List[Bool], name : Str) : Str {
+  shown = 0
+  for i in 0..3 {
+    if want.at(i) {
+      shown = shown + 1
+    }
+  }
+  parts : List[Str] = []
+  for i in 0..3 {
+    if want.at(i) {
+      if shown == 1 {
+        parts.push(n.at(i).toStr)
+      } else {
+        parts.push(n.at(i).toStr.padLeft(7))
+      }
+    }
+  }
+  out = parts.join(" ")
+  if name == "" {
+    return out.trim
+  }
+  out + " " + name
 }
 
+example show([2, 3, 6], [true, false, false], "") == "2"
+example show([2, 3, 6], [true, false, true], "f") == "      2       6 f"
+example show([12, 3, 6], [true, true, true], "") == "12       3       6"
+example show([1, 2, 11], [true, true, true], "/tmp/u") == "      1       2      11 /tmp/u"
+example show([4, 2, 11], [true, false, false], "f") == "4 f"
+
 main(sys) {
-  if sys.args.length == 0 {
-    sys.screen.print(show(count(sys.stdin), "").trim)
+  want = [false, false, false]
+  files : List[Str] = []
+  for a in sys.args {
+    if a == "-l" || a == "--lines" {
+      want.set(0, true)
+    } else if a == "-w" || a == "--words" {
+      want.set(1, true)
+    } else if a == "-c" || a == "-m" || a == "--bytes" || a == "--chars" {
+      want.set(2, true)
+    } else if a.startsWith("-") && a.length > 1 && !a.startsWith("--") {
+      for i in 1..a.length {
+        c = a.at(i)
+        if c == "l" {
+          want.set(0, true)
+        } else if c == "w" {
+          want.set(1, true)
+        } else if c == "c" || c == "m" {
+          want.set(2, true)
+        } else {
+          fail("wc: unknown option -" + c)
+        }
+      }
+    } else {
+      files.push(a)
+    }
+  }
+  if !want.at(0) && !want.at(1) && !want.at(2) {
+    want = [true, true, true]
+  }
+  if files.length == 0 || (files.length == 1 && files.at(0) == "-") {
+    sys.screen.print(show(count(sys.stdin), want, ""))
+    return
   }
   total = [0, 0, 0]
-  for f in sys.args {
+  bad = false
+  for f in files {
+    if !sys.files.exists(f) {
+      sys.screen.error("wc: " + f + ": no such file")
+      bad = true
+      continue
+    }
     n = count(sys.files.read(f)?)
-    sys.screen.print(show(n, f))
+    sys.screen.print(show(n, want, f))
     for i in 0..3 {
       total.set(i, total.at(i) + n.at(i))
     }
   }
-  if sys.args.length > 1 {
-    sys.screen.print(show(total, "total"))
+  if files.length > 1 {
+    sys.screen.print(show(total, want, "total"))
+  }
+  if bad {
+    exit(1)
   }
 }

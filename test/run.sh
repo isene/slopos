@@ -365,6 +365,10 @@ type_line "dash -c 'nohup dash -c \"kill -HUP \\\$\\\$; echo SURV\" | sed s/^/NH
 seen "NHSURV" && seen "NICE" \
     && ok "a command under nohup lives through SIGHUP, and nice runs a command" \
     || bad "a command under nohup lives through SIGHUP, and nice runs a command"
+type_line "dash -c 'cd /tmp; seq 1 5 > sp; split -l 2 sp sq; echo SP\$(cat sqab sqac); truncate -s 3K tr1; echo TS\$(stat -c %s tr1) ST\$(stat -c %F /tmp); echo SH\$(shuf -i 1-5 | sort -n); echo WC\$(seq 1 7 | wc -l)'"
+seen "SP3 4 5" && seen "TS3072 STdirectory" && seen "SH1 2 3 4 5" && seen "WC7" \
+    && ok "split cuts a file in pieces, truncate sets a size, stat reads it, shuf mixes numbers, wc -l counts lines" \
+    || bad "split cuts a file in pieces, truncate sets a size, stat reads it, shuf mixes numbers, wc -l counts lines"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \
