@@ -17,7 +17,7 @@ is the same map to click through, with the plan to split the linux brick.
         │ each message goes to every brick, in the order bricks.inc lists them
         ▼
   serial   screen   keyboard   usb ─┬─ shell          (make)
-                                    └─ timer, disk, sound, linux, net  (make bare, make desk)
+                                    └─ timer, quiet, disk, sound, linux, net  (make bare, make desk)
                                                              │ answers system calls
                                                              ▼
                          Linux programs, unchanged: bare, show, scribe, frame,
@@ -52,6 +52,7 @@ the table).
 | keyboard | 187 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
 | usb | 1,712 | the xHCI USB chip: keyboards, mice, hubs, one stick |
 | timer | 26 | the PIT chip: a `TICK` 100 times a second |
+| quiet | 349 | cards no brick drives: asleep from the start |
 | disk | 199 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 141 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 261 | a tiny shell: `help bricks mem echo clear reboot off` |
@@ -59,8 +60,8 @@ the table).
 | net | 290 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 8 | breaks on purpose, so `make test` can watch the base unplug it |
 
-The base and the bricks come to 14,228 lines of assembly. The linux brick is
-70% of them.
+The base and the bricks come to 14,577 lines of assembly. The linux brick is
+68% of them.
 
 ### A key press, step by step
 
@@ -135,7 +136,7 @@ and ends.
 Every buffer in the base and the bricks has a fixed size. Only the linux
 brick hands out memory, and only to programs: 2 MiB the first time a program
 touches a part of its room. Each program's memory is a compartment of its
-own: no other program can reach it, and it holds at most half of the
+own: no other program can reach it, and it may have at most half of the
 machine, so one that eats memory is ended before the others run short.
 
 ## Where the Lego rules bend
@@ -235,7 +236,7 @@ Files come from three places, searched in this order:
 |------|-----------|--------|-----:|
 | `make` | none | serial, screen, keyboard, usb, shell | 20 KB |
 | `make test` | `-dTEST` | the same, plus crash | |
-| `make bare` | `-dBARE` | serial, screen, keyboard, usb, timer, disk, sound, linux, net; bare, the Fe2O3 programs and the Simpler tools | 17 MB |
+| `make bare` | `-dBARE` | serial, screen, keyboard, usb, timer, quiet, disk, sound, linux, net; bare, the Fe2O3 programs and the Simpler tools | 17 MB |
 | `make desk` | `-dDESK` | the same, plus the desktop's programs, settings and font | 32 MB |
 
 `make web` boots the desk image with a bigger `\files` that adds WebKit.

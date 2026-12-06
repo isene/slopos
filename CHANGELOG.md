@@ -1,12 +1,25 @@
 # Changelog
 
+## 0.0.44 (2026-12-06)
+
+- A new brick, quiet, puts the PCI cards no brick drives to sleep at
+  start (D3hot): a display card that does not show the screen (a
+  laptop's second GPU), a network card other than QEMU's virtio one
+  (wifi), and an NVMe disk. It looks under every bridge, and says on
+  the console which cards sleep, which shows the screen, and which have
+  no power switch. On a real laptop this should cut the power those
+  cards draw for nothing; it is not measured yet.
+- New check: a boot with an e1000e network card, an NVMe disk and a
+  second display finds the first two asleep, the second display without
+  a power switch, and the screen's card awake.
+
 ## 0.0.43 (2026-12-06)
 
 - Each program has a share of memory: at most half of the machine. One
   that asks for more is ended with SIGKILL, as Linux ends a program when
   memory runs out. Before, a program that ate memory took it all, and
   then whichever program touched new memory next was ended, frame too.
-- `ps` shows the MiB each program holds; `/proc/ps` has it after R, S
+- `ps` shows the MiB each program uses; `/proc/ps` has it after R, S
   or Z.
 - New check: in `bigmem`, a child eats memory until it is ended, and must
   stop at half. Without the share it takes all of it and fails.

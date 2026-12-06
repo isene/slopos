@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.43-blue)
+![Version](https://img.shields.io/badge/version-0.0.44-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -70,6 +70,7 @@ as a map to click through, with the plan to split the linux brick.
 | keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout), and passes each raw code on as `SCAN`; turns the PS/2 mouse's moves into `MOUSE` |
 | usb      | Drives the USB chip (xHCI): turns what USB keyboards and mice report into the same `SCAN`, `KEY` and `MOUSE`; answers `DISK` for one USB stick, writing in the background; finds them behind USB 2 hubs too, and when they are plugged in later |
 | timer    | Ticks 100 times a second and sends `TICK` (comes with the linux brick) |
+| quiet    | At start, puts the cards no brick drives to sleep (D3hot): a laptop's second GPU, wifi, an NVMe disk. The card that shows the screen stays awake (comes with the linux brick) |
 | disk     | Drives QEMU's virtio disks: says each one is there with `DRIVE`, reads or writes on `DISK`, answers `DONE` (comes with the linux brick) |
 | sound    | Drives QEMU's AC97 card: plays the samples `SOUND` lends it, and gives them back with `ROOM` once played (comes with the linux brick) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
@@ -180,7 +181,7 @@ The everyday tools are there too: `ls`, `cat`, `echo`, `head`, `tail`,
 and `sleep`. They are written in [Simpler](https://github.com/isene/simpler)
 (`userland/`) and use the glibc that `\files` brings along;
 `make userland` builds them again. `ps` reads `/proc/ps`, a line per
-program with the memory it holds.
+program with the memory it uses.
 
 ![show on SlopOS](img/show.png)
 
@@ -191,7 +192,7 @@ starts. `munmap` gives whole pieces back, `fork` copies the pieces a
 program has, `execve` replaces them, and when a program waits (for a
 key, a byte from another program, a child) the next one runs.
 
-No program may hold more than half of the memory. One that asks for
+No program may have more than half of the memory. One that asks for
 more is ended, the way Linux ends a program when memory runs out, so a
 program that eats memory never leaves frame or the others with none.
 

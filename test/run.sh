@@ -23,7 +23,7 @@ boot() {
     cp $OVMF/OVMF_VARS_4M.fd "$T/vars.fd"
     mkfifo "$T/s.in" "$T/s.out" "$T/m.in" "$T/m.out"
     # An IDE disk made one boot in three stall in the firmware; virtio does not.
-    qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m "${2:-256}" ${NET:--net none} ${SND:-} ${USB:-} -display none \
+    qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m "${2:-256}" ${NET:--net none} ${SND:-} ${USB:-} ${CARDS:-} -display none \
         -drive if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd \
         -drive if=pflash,format=raw,file="$T/vars.fd" \
         -drive if=virtio,format=raw,file=fat:rw:"$T/esp" ${DISK:+-drive if=virtio,format=raw,file=$DISK} \
@@ -158,11 +158,17 @@ E=$!
 trap 'kill $Q $E 2>/dev/null; rm -rf "$T"' EXIT
 printf SLOPDISK > "$T/disk.img"        # a disk for the files programs make
 truncate -s 1026M "$T/disk.img"
+truncate -s 1M "$T/nv.img"
 HP=$((20000 + RANDOM % 20000))        # this machine's port for port 7 in SlopOS
-# and a sound card whose sound QEMU writes to tone.wav
+# a sound card whose sound QEMU writes to tone.wav, and cards no brick drives
+CARDS="-device e1000e -device bochs-display -drive if=none,id=nv,format=raw,file=$T/nv.img -device nvme,serial=slop,drive=nv" \
 SND="-audiodev wav,id=snd,path=$T/tone.wav -device AC97,audiodev=snd" \
 NET="-nic user,model=virtio-net-pci,guestfwd=tcp:10.0.2.100:80-cmd:cat,hostfwd=tcp:127.0.0.1:$HP-:7" DISK="$T/disk.img" boot "$T/bare.efi"
 has "slop@" && ok "bare, the CHasm shell, starts unchanged" || bad "bare, the CHasm shell, starts unchanged"
+has "quiet: 00:02.0 1234:1111 shows the screen: awake" && has " 1234:1111 has no power switch" \
+    && has " 8086:10d3 asleep (D3hot)" && has " 1b36:0010 asleep (D3hot)" \
+    && ok "quiet puts the cards no brick drives to sleep (a network card, an NVMe disk) and keeps the screen's" \
+    || bad "quiet puts the cards no brick drives to sleep (a network card, an NVMe disk) and keeps the screen's"
 type_line pwd
 seen "/" && ok "bare runs pwd" || bad "bare runs pwd"
 red=$(ink "$T/c.ppm" ff0000)
