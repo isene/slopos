@@ -434,6 +434,12 @@ seen_re "brick timer broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" 
     && u2=$(lines | grep -a '^UP2 ' | tail -1) && u2=${u2#UP2 } && [ "$u2" -ge "$((u1 + 1))" ] \
     && ok "a timer brick that breaks is started again: sleep wakes, and the clock goes on ($u1 s, then $u2 s)" \
     || bad "a timer brick that breaks is started again: sleep wakes, and the clock goes on (${u1:-} s, then ${u2:-} s)"
+printf '\001' >&3                # the test image's quiet brick breaks on Ctrl-A
+seen_re "brick quiet broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+    && count " 8086:10d3 asleep (D3hot)" 2 && count " 1b36:0010 asleep (D3hot)" 2 \
+    && count "quiet: 00:02.0 1234:1111 shows the screen: awake" 2 \
+    && ok "a quiet brick that breaks is started again and puts the cards to sleep again" \
+    || bad "a quiet brick that breaks is started again and puts the cards to sleep again"
 type_line "pwd > /tmp/gone"
 type_line "pwd > /README.md"
 type_line "dash -c 'sync && echo SY\"\"NCED'"     # no wait after it: the restart below needs sync

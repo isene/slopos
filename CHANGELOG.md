@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.70 (2026-12-06)
+
+- The quiet brick is started again when it breaks. START walks the PCI
+  cards again and puts the same ones to sleep; a card already asleep
+  stays so. Only the screen and linux bricks are not started again now.
+- New check: the quiet brick breaks on Ctrl-A in the test image and says
+  again which cards sleep. It fails on 0.0.69.
+
 ## 0.0.69 (2026-12-06)
 
 - New tools in Simpler: `paste` (with -d, -s, and - named more than once),

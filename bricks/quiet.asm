@@ -8,10 +8,22 @@
 QT_MAX  equ 16                  ; the cards it keeps track of
 
 ; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+%ifdef TEST
+quiet_hears equ bit(START) | bit(TICK) | bit(KEY)
+%else
 quiet_hears equ bit(START) | bit(TICK)
+%endif
 quiet_sends equ bit(TEXT)
 quiet_lines equ 0
 quiet:  mov eax, [rdi]
+%ifdef TEST
+        cmp eax, KEY            ; test/run.sh breaks this brick with Ctrl-A
+        jne .real
+        cmp dword [rdi + 4], 0x01
+        jne .real
+        ud2
+.real:
+%endif
         cmp eax, TICK
         je qt_tick
         cmp eax, START

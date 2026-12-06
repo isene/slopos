@@ -335,7 +335,7 @@ const SYSTEM = {
           ['keyboard', '187', 'the PS/2 chip', 'SCAN, KEY, MOUSE', 'IRQ 1, 12'],
           ['usb', '1,712', 'xHCI: keyboards, mice, hubs, one stick', 'SCAN, KEY, MOUSE, DRIVE, DONE', 'IRQ, DISK'],
           ['timer', '119', 'the PIT chip, or the HPET', 'TICK, 100 a second', 'IRQ 0'],
-          ['quiet', '349', 'puts the PCI cards no brick drives to sleep: a second GPU, wifi, NVMe', 'TEXT', 'START, TICK'],
+          ['quiet', '365', 'puts the PCI cards no brick drives to sleep: a second GPU, wifi, NVMe', 'TEXT', 'START, TICK'],
           ['disk', '199', "QEMU's virtio disks", 'DRIVE, DONE', 'DISK'],
           ['sound', '158', 'the AC97 sound card', 'ROOM', 'SOUND, TICK'],
           ['net', '310', "QEMU's virtio network card, after linux", 'FRAME, SENT', 'IRQ, WIRE, its own FRAME'],
@@ -565,7 +565,7 @@ const FLOWS = {
         comes even when the brick that broke is linux, which runs the console. FAULT tells the others:
         n = CPU fault, a = which brick, b = the address.
         A brick that runs 10 s without a break is unplugged the same way, with n = 256 (the spin brick tests it).
-        A brick marked RESTART (serial, keyboard, usb, timer, disk, sound, net) gets its memory zeroed and a START of its own, three times at most; then c = 1.</p>`),
+        A brick marked RESTART (serial, keyboard, usb, timer, quiet, disk, sound, net) gets its memory zeroed and a START of its own, three times at most; then c = 1.</p>`),
       step('f-5-5', 'part', 'Shell asks again', 'shell', `<p>It drops the half-typed line. The loop goes on with the bricks that are left.</p>`),
     ]},
     { id: 'f-6', title: 'A busy program', sub: 'the 10 ms turn', steps: [
