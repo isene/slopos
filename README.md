@@ -257,8 +257,8 @@ The brick plays the parts of Linux they use:
 - `/proc/log`, the last 4 KiB of what the base and the bricks printed,
   but not what programs printed (`dmesg` shows it);
 - `/proc/bricks`, a line per brick with why the base unplugged it, if
-  it did; the console says so too, as "brick disk broke: CPU fault 6 at
-  0x…";
+  it did; the base says so on the console too, as "brick disk broke: CPU
+  fault 6 at 0x…", even when the brick that broke is linux;
 - shared memory (`memfd_create`), counts to wait on (`eventfd`), timers
   (`timerfd`), sockets that keep each message apart, and open files sent
   through a socket, which WebKit's helper programs use;

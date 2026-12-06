@@ -458,6 +458,10 @@ d.seek(e); d.write(b"\x77" * 8)' "$T/disk.img" \
     && seen "T2 kept gone" \
     && ok "a file damaged on the disk by a save cut short is dropped with those after it, and the rest load" \
     || bad "a file damaged on the disk by a save cut short is dropped with those after it, and the rest load"
+printf '\037' >&3                # the test image's linux brick breaks on Ctrl-_
+seen_re "brick linux broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
+    && ok "when the linux brick breaks, the base itself says so on the console" \
+    || bad "when the linux brick breaks, the base itself says so on the console"
 # the first bare has ended, so QEMU has written all it played: 1 s of a 440 Hz wave from
 # tone, and 1 s more through aplay
 r=$(python3 -c '

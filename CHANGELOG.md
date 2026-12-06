@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.62 (2026-12-06)
+
+- When a brick breaks, the base says so on the console itself: "brick
+  linux broke: CPU fault 14 at 0x…". Before, the linux brick (or the
+  shell brick) printed that line, so when linux itself broke the screen
+  went silent, as a damaged disk showed on 0.0.60.
+- The line is made by one helper in the base, `brick_why`, which
+  `/proc/bricks` uses too; the copies in the linux and shell bricks are
+  gone.
+- New check: the test image's linux brick breaks on Ctrl-_, and the
+  console says "brick linux broke: CPU fault 6 at 0x…". It fails on
+  0.0.61.
+
 ## 0.0.61 (2026-12-06)
 
 - A save cut short, as when the power goes, can leave a file's entry on

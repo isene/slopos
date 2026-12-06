@@ -285,6 +285,12 @@ lx_tick:                        ; wake the programs whose time has come
         jmp lx_kick
 
 lx_key:                         ; a typed key, for whoever reads the console
+%ifdef TEST
+        cmp dword [rdi + 4], 0x1F       ; test/run.sh breaks this brick with Ctrl-_
+        jne .notest
+        ud2
+.notest:
+%endif
         test byte [lx_termios + 12], 0x0A       ; ICANON or ECHO: line mode
         jnz .line
         mov eax, [lx_kb_tail]
@@ -7361,24 +7367,9 @@ lx_doff:
 ; lx_fault: the base unplugged a brick (n = why, a = which, b = where). Say so on the
 ; console. If it was the brick with the disk in use, that disk failed: what waits for
 ; its DONE hears so, and the saves stop, so a sync or a reboot does not wait forever.
+; lx_fault: a brick broke; the base said so on the console. If it was the disk brick, the
+; disk is lost, or comes back when the base started the brick again.
 lx_fault:
-        push rdi
-        lea rdi, [lx_fline]     ; a line of its own: a prompt may wait at the end of this one
-        mov byte [rdi], 10
-        mov dword [rdi + 1], 'bric'
-        mov word [rdi + 5], 'k '
-        add rdi, 7
-        mov rax, [rsp]
-        mov ecx, [rax + 8]
-        mov r8d, [rax + 24]
-        call lx_bwhy
-        mov al, 10
-        stosb
-        lea rsi, [lx_fline]
-        mov rdx, rdi
-        sub rdx, rsi
-        call print
-        pop rdi
         mov ecx, [lx_ddrive]
         test ecx, ecx
         jz linux.ret
@@ -7395,66 +7386,6 @@ lx_fault:
         jz lx_doff
         jmp rcx
 
-; lx_bwhy: write brick ecx's name at rdi and, if the base unplugged it, why: " broke: CPU
-; fault 6 at 0x..." or " hung at 0x...", then ", started again" if r8d is not 0. rdi =
-; the end. For lx_fault and /proc/bricks.
-lx_bwhy:
-        push rbx
-        cld
-        mov ebx, ecx
-        lea rsi, [brick_names]  ; a length byte, then the name
-        xor edx, edx
-.find:  movzx ecx, byte [rsi]
-        inc rsi
-        cmp edx, ebx
-        je .name
-        add rsi, rcx
-        inc edx
-        jmp .find
-.name:  rep movsb
-        test r8d, r8d
-        jnz .why
-        cmp byte [unplugged + rbx], 0
-        je .out
-.why:
-        mov eax, [unplug_why + rbx * 4]
-        cmp eax, 256
-        je .hung
-        lea rsi, [lx_tbroke]
-        mov ecx, lx_tbroke_len
-        rep movsb
-        call lx_dec
-        jmp .at
-.hung:  mov dword [rdi], ' hun'
-        mov byte [rdi + 4], 'g'
-        add rdi, 5
-.at:    mov dword [rdi], ' at '
-        mov word [rdi + 4], '0x'
-        add rdi, 6
-        mov rdx, [unplug_at + rbx * 8]
-        mov ecx, 16
-.hex:   rol rdx, 4
-        mov eax, edx
-        and eax, 15
-        add eax, '0'
-        cmp eax, '9'
-        jbe .d
-        add eax, 'a' - '9' - 1
-.d:     stosb
-        dec ecx
-        jnz .hex
-        test r8d, r8d
-        jz .out
-        lea rsi, [lx_tagain]
-        mov ecx, lx_tagain_len
-        rep movsb
-.out:   pop rbx
-        ret
-lx_tbroke:      db " broke: CPU fault "
-lx_tbroke_len   equ $ - lx_tbroke
-lx_tagain:      db ", started again"
-lx_tagain_len   equ $ - lx_tagain
-
 ; lx_pbricks: /proc/bricks: a line per brick, in the order they hear a message, with why
 ; the base unplugged it if it did.
 lx_pbricks:
@@ -7465,7 +7396,7 @@ lx_pbricks:
         cmp byte [unplugged + rbx], 0
         jne .w
         movzx r8d, byte [restarts + rbx]
-.w:     call lx_bwhy
+.w:     call brick_why
         mov al, 10
         stosb
         inc ebx
@@ -10448,7 +10379,6 @@ lx_termios:     resb 36
 lx_pbuf:        resb 256        ; a whole path, made by lx_find
 lx_nbuf:        resb 112        ; a socket name
 lx_line:        resb 128        ; a message being put together
-lx_fline:       resb 128        ; the console line for a brick the base unplugged
         alignb 4096
 lx_ntx:         resb NET_BUFS * 2048    ; frames out, lent to the card with WIRE
 lx_pds:         resb LX_PROCS * 4096    ; each program's table of page directories

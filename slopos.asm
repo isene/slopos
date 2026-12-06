@@ -541,6 +541,95 @@ refuse_say:
         mov rdx, rdi
         sub rdx, rsi
         jmp print
+; fault_say: say on a line of its own that brick ecx broke or hung, and ", started
+; again" if r8d is not 0. The base says it, so it is said even when the brick that
+; runs the console is the one that broke.
+fault_say:
+        cld
+        lea rdi, [fs_line]
+        mov byte [rdi], 10
+        mov dword [rdi + 1], 'bric'
+        mov word [rdi + 5], 'k '
+        add rdi, 7
+        call brick_why
+        mov al, 10
+        stosb
+        lea rsi, [fs_line]
+        mov rdx, rdi
+        sub rdx, rsi
+        jmp print
+
+; brick_why: write brick ecx's name at rdi and, if the base unplugged it, why: " broke: CPU
+; fault 6 at 0x..." or " hung at 0x...", then ", started again" if r8d is not 0. rdi =
+; the end. For fault_say and the linux brick's /proc/bricks.
+brick_why:
+        push rbx
+        cld
+        mov ebx, ecx
+        lea rsi, [brick_names]  ; a length byte, then the name
+        xor edx, edx
+.find:  movzx ecx, byte [rsi]
+        inc rsi
+        cmp edx, ebx
+        je .name
+        add rsi, rcx
+        inc edx
+        jmp .find
+.name:  rep movsb
+        test r8d, r8d
+        jnz .why
+        cmp byte [unplugged + rbx], 0
+        je .out
+.why:   mov eax, [unplug_why + rbx * 4]
+        cmp eax, 256
+        je .hung
+        lea rsi, [bw_broke]
+        mov ecx, bw_broke_len
+        rep movsb
+        xor ecx, ecx            ; the fault, in decimal
+.dig:   xor edx, edx
+        div dword [bw_ten]
+        add edx, '0'
+        push rdx
+        inc ecx
+        test eax, eax
+        jnz .dig
+.dout:  pop rax
+        stosb
+        dec ecx
+        jnz .dout
+        jmp .at
+.hung:  mov dword [rdi], ' hun'
+        mov byte [rdi + 4], 'g'
+        add rdi, 5
+.at:    mov dword [rdi], ' at '
+        mov word [rdi + 4], '0x'
+        add rdi, 6
+        mov rdx, [unplug_at + rbx * 8]
+        mov ecx, 16
+.hex:   rol rdx, 4
+        mov eax, edx
+        and eax, 15
+        add eax, '0'
+        cmp eax, '9'
+        jbe .d
+        add eax, 'a' - '9' - 1
+.d:     stosb
+        dec ecx
+        jnz .hex
+        test r8d, r8d
+        jz .out
+        lea rsi, [bw_again]
+        mov ecx, bw_again_len
+        rep movsb
+.out:   pop rbx
+        ret
+bw_broke:       db " broke: CPU fault "
+bw_broke_len    equ $ - bw_broke
+bw_again:       db ", started again"
+bw_again_len    equ $ - bw_again
+bw_ten:         dd 10
+
 rf_txt: db "refused: "
 rf_txt_len equ $ - rf_txt
 rf_msg: db " may not send a message of type "
@@ -726,7 +815,13 @@ fault:  cmp qword [rsp], 14     ; a page fault: a brick may give the page and go
         jae .post                       ; breaks stays out
         inc byte [restarts + rbx]
         inc r8d
-.post:  mov edi, FAULT
+.post:  mov r12d, r8d
+        mov ecx, ebx
+        call fault_say                  ; the base says it: the brick that runs the
+        mov r8d, r12d                   ; console may be the one that broke
+        mov esi, [unplug_why + rbx * 4]
+        mov rcx, [unplug_at + rbx * 8]
+        mov edi, FAULT
         mov edx, ebx
         call post
         test r8d, r8d
@@ -941,6 +1036,7 @@ rf_what:        resd 1          ; the message type or interrupt line it asked fo
 rf_kind:        resb 1          ; 0 for a message, 1 for a line,
 refused:        resb 1          ; and 1 until the bus loop has said so
 rf_line:        resb 96         ; what refuse_say says
+fs_line:        resb 96         ; and fault_say
 unplugged:      resb NBRICKS    ; 1 for a brick that broke
 restarts:       resb NBRICKS    ; the times it was started again
         alignb 8

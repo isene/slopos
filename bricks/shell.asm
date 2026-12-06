@@ -56,50 +56,8 @@ shell:
         call sh_run
         mov dword [sh_len], 0
         jmp sh_prompt
-.fault: push rbx                ; "brick NAME broke: CPU fault N at 0xADDRESS"
-        mov rbx, rdi
-        mov dword [sh_len], 0   ; drop the half-typed line
-        lea rsi, [sh_brick]
-        mov edx, 7
-        call print
-        mov ecx, [rbx + 8]
-        lea rsi, [brick_names]
-.find:  movzx edx, byte [rsi]
-        inc rsi
-        test ecx, ecx
-        jz .name
-        add rsi, rdx
-        dec ecx
-        jmp .find
-.name:  call print
-        cmp dword [rbx + 4], 256
-        je .hung
-        lea rsi, [sh_broke]
-        mov edx, sh_broke_len
-        call print
-        mov eax, [rbx + 4]
-        mov ecx, 10
-        call sh_num
-        jmp .at
-.hung:  lea rsi, [sh_hung]
-        mov edx, sh_hung_len
-        call print
-.at:    lea rsi, [sh_at]
-        mov edx, 6
-        call print
-        mov rax, [rbx + 16]
-        mov ecx, 16
-        call sh_num
-        cmp dword [rbx + 24], 0 ; the base started it again
-        je .nl
-        lea rsi, [sh_again]
-        mov edx, sh_again_len
-        call print
-.nl:    lea rsi, [sh_nl]
-        mov edx, 1
-        call print
-        pop rbx
-        jmp sh_prompt
+.fault: mov dword [sh_len], 0   ; the base said which brick broke: drop the
+        jmp sh_prompt           ; half-typed line and ask again
 .ret:   ret
 
 sh_prompt:
@@ -249,18 +207,12 @@ sh_num: lea rsi, [sh_digits + 24]
         sub rdx, rsi
         jmp print
 
-sh_hello:       db "SlopOS 0.0.61", 10
+sh_hello:       db "SlopOS 0.0.62", 10
 sh_hello_len    equ $ - sh_hello
 sh_help_text:   db "help bricks mem echo clear reboot off", 10
 sh_help_len     equ $ - sh_help_text
 sh_what:        db "unknown command: "
 sh_what_len     equ $ - sh_what
-sh_broke:       db " broke: CPU fault "
-sh_broke_len    equ $ - sh_broke
-sh_hung:        db " hung"
-sh_hung_len     equ $ - sh_hung
-sh_again:       db ", started again"
-sh_again_len    equ $ - sh_again
 sh_off_text:    db " (unplugged)"
 sh_off_len      equ $ - sh_off_text
 sh_mib:         db " MiB of memory", 10
@@ -268,8 +220,6 @@ sh_mib_len      equ $ - sh_mib
 sh_ps:          db "slop> "
 sh_rubout:      db 8, " ", 8
 sh_nl:          db 10
-sh_brick:       db 10, "brick "
-sh_at:          db " at 0x"
 sh_hex:         db "0123456789abcdef"
 
 section .bss
