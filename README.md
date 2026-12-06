@@ -197,7 +197,7 @@ The everyday tools are there too: `ls`, `cat`, `echo`, `head`, `tail`,
 `dmesg`, `free`, `uptime`, `date`, `sleep`, `diff`, `cmp`, `du`, `nl`, `rev`,
 `tac`, `xxd`, `sha256sum`, `md5sum`, `pgrep`, `pkill`, `sed`, `awk`, `tar`, `base64`, `paste`, `fold`, `comm`,
 `expand`, `cal`, `nproc`, `whoami`, `id`,
-`printenv`, `factor`, `strings`, `chmod`, `split`,
+`printenv`, `factor`, `strings`, `chmod`, `split`, `lspci`,
 `sha1sum`, `true` and `false`. They are written in
 [Simpler](https://github.com/isene/simpler) (`userland/`) and use the
 glibc that `\files` brings along; `make userland` builds them again.
@@ -261,6 +261,7 @@ The brick plays the parts of Linux they use:
   segments (`bits-cpu` and `bits-mem` from chasm-bits);
 - `/proc/log`, the last 4 KiB of what the base and the bricks printed,
   but not what programs printed (`dmesg` shows it);
+- `/proc/pci`, a line per card on the PCI bus, which `lspci` names;
 - `/proc/bricks`, a line per brick with why the base unplugged it, if
   it did; the base says so on the console too, as "brick disk broke: CPU
   fault 6 at 0x…", even when the brick that broke is linux;

@@ -5777,7 +5777,7 @@ lx_procread:
         pop rbx
         ret
 lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup, lx_pps, lx_ppcomm, lx_ppstat, lx_ppcmd
-        dq lx_ppstatus, lx_pmodes, lx_pbricks, lx_plog
+        dq lx_ppstatus, lx_pmodes, lx_pbricks, lx_plog, lx_ppci
 
 ; /proc/N/comm, stat, status and cmdline, N a pid or self: written at each read from
 ; the program's slot. launch reads them to find its window and wait for it.
@@ -6030,6 +6030,115 @@ lx_pstat:                       ; /proc/stat: where the timer found the CPU, in 
         jmp lx_cat
 lx_tnice: db " 0 ", 0
 lx_tzeros: db " 0 0 0 0 0 0", 10, 0
+
+; lx_ppci: /proc/pci: a line per card on the PCI bus, "BB:SS.F CCCC VVVV:DDDD", in
+; hex: bus, slot and function, class, vendor and device. lspci names them. It reads
+; only what each card says about itself, so it wakes none.
+lx_ppci:
+        push rbx
+        push r12
+        push r13
+        cld
+        xor ebx, ebx            ; bus * 32 + slot, as pci takes it
+        mov r13d, 32            ; where to stop: past bus 0, or past the last bridged bus
+.slot:  xor r12d, r12d          ; the function
+.fn:    lea rax, [lx_ptxt + 8192 - 32]
+        cmp rdi, rax
+        jae .out                ; no room for another line
+        mov ecx, r12d
+        shl ecx, 8
+        call pci
+        cmp ax, 0xFFFF
+        je .none
+        mov r8d, eax            ; vendor, and device above it
+        mov ecx, r12d
+        shl ecx, 8
+        or ecx, 0x0C
+        call pci
+        shr eax, 16
+        mov r9d, eax            ; its header type: bit 7 on function 0 = it has more
+        and al, 0x7F
+        cmp al, 1
+        jne .line
+        mov ecx, r12d           ; a bridge: the buses under it
+        shl ecx, 8
+        or ecx, 0x18
+        call pci
+        shr eax, 16
+        movzx eax, al           ; the last bus under it
+        inc eax
+        shl eax, 5
+        cmp eax, r13d
+        cmova r13d, eax
+.line:  mov eax, ebx
+        shr eax, 5
+        mov ecx, 2
+        call lx_hex             ; bus
+        mov al, ':'
+        stosb
+        mov eax, ebx
+        and eax, 31
+        mov ecx, 2
+        call lx_hex             ; slot
+        mov al, '.'
+        stosb
+        lea eax, [r12 + '0']    ; function
+        stosb
+        mov al, ' '
+        stosb
+        mov ecx, r12d
+        shl ecx, 8
+        or ecx, 8
+        call pci
+        shr eax, 16
+        mov ecx, 4
+        call lx_hex             ; class and subclass
+        mov al, ' '
+        stosb
+        mov eax, r8d
+        mov ecx, 4
+        call lx_hex             ; vendor
+        mov al, ':'
+        stosb
+        mov eax, r8d
+        shr eax, 16
+        mov ecx, 4
+        call lx_hex             ; device
+        mov al, 10
+        stosb
+        test r12d, r12d
+        jnz .more
+        test r9b, 0x80
+        jz .nexts
+.more:  inc r12d
+        cmp r12d, 8
+        jb .fn
+        jmp .nexts
+.none:  test r12d, r12d         ; no function 0: no card in the slot
+        jnz .more
+.nexts: inc ebx
+        cmp ebx, r13d
+        jb .slot
+.out:   pop r13
+        pop r12
+        pop rbx
+        ret
+
+; lx_hex: write the low ecx hex digits of eax at rdi. Changes rax rcx rdx.
+lx_hex: mov edx, eax
+        shl ecx, 2              ; in bits
+.d:     sub ecx, 4
+        mov eax, edx
+        shr eax, cl
+        and eax, 15
+        add al, '0'
+        cmp al, '9'
+        jbe .p
+        add al, 'a' - '9' - 1
+.p:     stosb
+        test ecx, ecx
+        jnz .d
+        ret
 
 lx_pload:                       ; /proc/loadavg: "0.12 0.08 0.02 1/9 42"
         xor r8d, r8d
@@ -10538,6 +10647,7 @@ lx_uname_f:
         LXF EXE, "/bin/chmod", "programs/chmod"
         LXF EXE, "/bin/sha1sum", "programs/sha1sum"
         LXF EXE, "/bin/whoami", "programs/whoami"
+        LXF EXE, "/bin/lspci", "programs/lspci"
         LXF EXE, "/bin/split", "programs/split"
 %ifdef BARE
         LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)
@@ -10596,6 +10706,7 @@ lx_uname_f:
         LXDEV FT_PROC + 4 * 256, "/proc/ps"
         LXDEV FT_PROC + 10 * 256, "/proc/bricks"
         LXDEV FT_PROC + 11 * 256, "/proc/log"
+        LXDEV FT_PROC + 12 * 256, "/proc/pci"
         LXF DIR, "/sys"                 ; the one screen, which astro sizes the wallpaper to
         LXF DIR, "/sys/class"
         LXF DIR, "/sys/class/drm"

@@ -66,12 +66,12 @@ table). The base hands it only the types it hears.
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 10,771 | Linux programs (below) |
+| linux | 10,882 | Linux programs (below) |
 | net | 310 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 16,074 lines of assembly. The linux brick is
+The base and the bricks come to 16,185 lines of assembly. The linux brick is
 67% of them.
 
 ### A key press, step by step
@@ -130,15 +130,15 @@ when it ends. `reboot` and `poweroff` wait the same way, then call the base's
 | Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 4063 |
 | Reading and writing | `read` and `write` for each kind of file | 5030 |
 | eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 5408 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 6305 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 6692 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 7036 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 7513 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 7979 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 8116 |
-| Waiting on many files | `poll` and `epoll` | 9400 |
-| Device settings | `ioctl` for terminals, the screen and input | 9732 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 9979 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 6414 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 6801 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 7145 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 7622 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 8088 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 8225 |
+| Waiting on many files | `poll` and `epoll` | 9509 |
+| Device settings | `ioctl` for terminals, the screen and input | 9841 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 10088 |
 
 ## Memory
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.87 (2026-12-06)
+
+- New file `/proc/pci`: a line per card on the PCI bus, with its bus,
+  slot and function, class, vendor and device, in hex. It reads only
+  what each card says about itself, so a sleeping card stays asleep.
+- New tool `lspci` (Simpler): the same lines with the type of card and
+  its maker, such as "00:02.0 VGA display [0300]: Intel 8086:9a49";
+  `lspci -n` prints them as they are.
+
 ## 0.0.86 (2026-12-06)
 
 - New system calls: `alarm`, `setitimer` and `getitimer` (ITIMER_REAL,

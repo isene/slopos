@@ -1,0 +1,87 @@
+// lspci: the cards on the PCI bus, from /proc/pci, with what type each is and who made it:
+// "00:02.0 VGA display [0300]: Intel 8086:9a49". -n prints /proc/pci as it is.
+reads "/proc/pci"
+
+// look finds `key` in a table of "key=value" texts: its value, or "" when it is not there.
+look(table : List[Str], key : Str) : Str {
+  for t in table {
+    if t.startsWith(key + "=") {
+      return t.slice(key.length + 1)
+    }
+  }
+  ""
+}
+
+example look(["a=1", "bc=2"], "bc") == "2" && look(["a=1"], "b") == ""
+
+// ctype is what a card of class `c` (four hex digits, such as 0300) is.
+ctype(c : Str) : Str {
+  k = look(["0100=SCSI storage", "0101=IDE", "0106=SATA", "0108=NVMe", "0200=Ethernet",
+    "0280=network", "0300=VGA display", "0302=3D display", "0401=audio", "0403=audio",
+    "0600=host bridge", "0601=ISA bridge", "0604=PCI bridge", "0c03=USB", "0c05=SMBus",
+    "0d80=wireless"], c)
+  if k != "" {
+    return k
+  }
+  k = look(["01=storage", "02=network", "03=display", "04=multimedia", "05=memory",
+    "06=bridge", "07=communication", "08=system", "09=input", "0c=serial bus",
+    "0d=wireless", "10=encryption", "11=signal processing", "12=accelerator"], c.slice(0, 2))
+  if k != "" {
+    return k
+  }
+  "card"
+}
+
+example ctype("0300") == "VGA display" && ctype("0c80") == "serial bus" && ctype("ff00") == "card"
+
+// maker is who makes cards with vendor number `v`, or "" when it is not on the list.
+maker(v : Str) : Str {
+  look(["8086=Intel", "8087=Intel", "10de=NVIDIA", "1002=AMD", "1022=AMD", "1af4=virtio",
+    "1b36=QEMU", "1234=QEMU", "14e4=Broadcom", "10ec=Realtek", "144d=Samsung",
+    "15b7=SanDisk", "1e0f=KIOXIA", "168c=Qualcomm Atheros", "17cb=Qualcomm",
+    "1179=Toshiba", "1c5c=SK hynix", "1987=Phison", "126f=Silicon Motion", "1344=Micron",
+    "1b21=ASMedia", "1217=O2 Micro", "1912=Renesas", "1106=VIA",
+    "104c=Texas Instruments", "1d6a=Aquantia"], v)
+}
+
+// line turns "BB:SS.F CCCC VVVV:DDDD" into the line lspci prints.
+line(raw : Str) : Str {
+  parts = raw.split(" ")
+  if parts.length != 3 {
+    return raw
+  }
+  m = maker(parts.at(2).slice(0, 4))
+  if m != "" {
+    m = m + " "
+  }
+  parts.at(0) + " " + ctype(parts.at(1)) + " [" + parts.at(1) + "]: " + m + parts.at(2)
+}
+
+example line("00:02.0 0300 8086:9a49") == "00:02.0 VGA display [0300]: Intel 8086:9a49"
+example line("01:00.0 0108 1e0f:0001") == "01:00.0 NVMe [0108]: KIOXIA 1e0f:0001"
+example line("00:1f.4 0c05 abcd:1234") == "00:1f.4 SMBus [0c05]: abcd:1234"
+
+main(sys) {
+  raw = false
+  for a in sys.args {
+    if a == "-n" {
+      raw = true
+    } else {
+      fail("usage: lspci [-n]")
+    }
+  }
+  if !sys.files.exists("/proc/pci") {
+    fail("lspci: no /proc/pci here")
+  }
+  text = sys.files.read("/proc/pci")?
+  for l in text.split("\n") {
+    if l == "" {
+      continue
+    }
+    if raw {
+      sys.screen.print(l)
+    } else {
+      sys.screen.print(line(l))
+    }
+  }
+}
