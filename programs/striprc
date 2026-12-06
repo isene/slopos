@@ -1,4 +1,5 @@
-# tile-strip on SlopOS: built-in segments and asmites from chasm-bits
+# tile-strip on SlopOS: built-in segments and asmites from chasm-bits,
+# in the LCARS look (black letters on bars of orange, peach, lilac, blue)
 height     = 22
 bg         = #000000
 fg         = #cccccc
@@ -9,3 +10,7 @@ segment time     +16 #eeeeee @clock          60
 segment moon     #a5a5f3 /bin/bits-moonphase 1900
 segment cpu      #aaaaaa /bin/bits-cpu 4
 segment mem      #aaaaaa /bin/bits-mem 10
+blocks     = 1
+bold       = 1
+colours    = #ff9900, #ffcc99, #cc99cc, #9999ff, #99ccff, #cc6666
+block_text = #000000

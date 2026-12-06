@@ -237,6 +237,10 @@ seen_re "P cpu  [0-9]+ 0 [0-9]+ [1-9][0-9]* 0 0 0 0 0 0" \
     && seen_re "P MemTotal: [1-9][0-9]* kB" \
     && ok "SlopOS writes /proc/stat, uptime, loadavg and meminfo" \
     || bad "SlopOS writes /proc/stat, uptime, loadavg and meminfo"
+type_line "sh -c 'echo sh is \$0; cat /proc/self/stat'"
+has "sh is sh" && seen_re "[1-9][0-9]* \(cat\) R [1-9][0-9]* .*" \
+    && ok "/bin/sh is dash, and /proc/self/stat names the program that reads it" \
+    || bad "/bin/sh is dash, and /proc/self/stat names the program that reads it"
 type_line "bigmem"
 has "bigmem: 8 GiB set aside, 2 GiB used and given back" \
     && ok "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused" \
@@ -388,15 +392,16 @@ has "frame: first PAGE_FLIP rc=0" && ok "frame, the CHasm display server, takes 
     || bad "frame, the CHasm display server, takes the screen"
 has "tile: fork-exec: glass" && ok "tile starts the status bar and glass" || bad "tile starts the status bar and glass"
 sleep 3
-clock=$(ink "$T/f.ppm" eeeeee 22)
-[ "$clock" -gt 100 ] && ok "the status bar draws the clock ($clock pixels)" \
-    || bad "the status bar draws the clock ($clock pixels)"
-moon=$(ink "$T/f.ppm" a5a5f3 22)
-[ "$moon" -gt 20 ] && ok "the status bar shows the moon ($moon pixels)" \
+clock=$(ink "$T/f.ppm" cc99cc 22)       # LCARS blocks: a colour for each segment
+[ "$clock" -gt 1500 ] && ok "the status bar draws the clock in its block ($clock pixels)" \
+    || bad "the status bar draws the clock in its block ($clock pixels)"
+moon=$(ink "$T/f.ppm" 9999ff 22)
+[ "$moon" -gt 300 ] && ok "the status bar shows the moon ($moon pixels)" \
     || bad "the status bar shows the moon ($moon pixels)"
-cpumem=$(ink "$T/f.ppm" aaaaaa 22)
-[ "$cpumem" -gt 60 ] && ok "the status bar shows CPU and memory ($cpumem pixels)" \
-    || bad "the status bar shows CPU and memory ($cpumem pixels)"
+cpu=$(ink "$T/f.ppm" 99ccff 22)
+mem=$(ink "$T/f.ppm" cc6666 22)
+[ "$cpu" -gt 600 ] && [ "$mem" -gt 600 ] && ok "the status bar shows CPU and memory ($cpu, $mem pixels)" \
+    || bad "the status bar shows CPU and memory ($cpu, $mem pixels)"
 red=$(ink "$T/f.ppm" ff0000 130)      # below a tip, if bare shows one
 [ "$red" -gt 100 ] && ok "glass shows bare's red prompt ($red red pixels)" \
     || bad "glass shows bare's red prompt ($red red pixels)"
@@ -429,7 +434,7 @@ sleep 3
 md=$(ink "$T/h.ppm" 5fd7ff -30)
 [ "$md" -gt 20 ] && ok "scribe in glass fits its status bar to glass's width ($md pixels of ft:md)" \
     || bad "scribe in glass fits its status bar to glass's width ($md pixels of ft:md)"
-keys esc shift-semicolon q shift-1 ret
+keys caps_lock shift-semicolon q shift-1 ret      # frame makes Caps Lock the Esc key
 sleep 2
 keys a s t r o ret
 sleep 4
@@ -460,5 +465,15 @@ sleep 4
 win=$(ink "$T/l.ppm" ffffff 20)
 [ "$win" -gt 500 ] && ok "xmessage, a Debian X11 program, opens its window ($win pixels)" \
     || bad "xmessage, a Debian X11 program, opens its window ($win pixels)"
+o0=$(ink "$T/n.ppm" ff9900 -778)       # below the status bar
+keys esc                                # frame sends Esc as F12, and tile runs launch
+sleep 4
+o1=$(ink "$T/o.ppm" ff9900 -778)
+keys esc                                # launch finds the one that runs and ends it
+sleep 3
+o2=$(ink "$T/p.ppm" ff9900 -778)
+[ "$o1" -gt $((o0 + 20000)) ] && [ "$o2" -lt $((o1 - 20000)) ] \
+    && ok "Esc opens launch, the Fe2O3 launcher, and Esc again closes it ($o0 -> $o1 -> $o2 orange pixels)" \
+    || bad "Esc opens launch, the Fe2O3 launcher, and Esc again closes it ($o0 -> $o1 -> $o2 orange pixels)"
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; tail -c 800 "$T/serial"; }
 exit $fails

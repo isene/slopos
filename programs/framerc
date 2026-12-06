@@ -1,2 +1,5 @@
 # frame on SlopOS: the screen never blanks
 blank_timeout = 0
+# Esc sends F12, which opens the launcher (tile binds it); Caps Lock is Esc
+keycode 9 = F12
+keycode 66 = Escape

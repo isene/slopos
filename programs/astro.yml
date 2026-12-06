@@ -1,8 +1,8 @@
-location: Oslo
-tz_name: Europe/Oslo
-lat: 59.91
-lon: 10.75
-tz: 1.0
+location: Greenwich
+tz_name: Europe/London
+lat: 51.48
+lon: 0.0
+tz: 0.0
 cloud_limit: 40
 humidity_limit: 80.0
 temp_limit: -10.0

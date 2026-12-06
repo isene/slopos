@@ -2,6 +2,7 @@
 exec tile-strip
 exec glass
 bind Mod4+Return        exec glass
+bind F12                exec launch     # the launcher: frame sends the Esc key as F12
 bind Mod4+q             kill
 bind Mod4+Tab           layout toggle
 bind Mod4+Right         workspace next-populated
@@ -16,4 +17,16 @@ strip_height     = 22
 gap_inner        = 4
 bar_bg           = #111111
 tab_palette      = #ee4444,#44ee44,#4444ee,#dddd00,#cc00ee,#ff5c00,#00b7ff,#c58f4f
-border_focused   = #ffffff
+border_focused   = #ff9900
+border_unfocused = #000000
+ws_dim_factor    = 60
+ws_color_1       = #e68718
+ws_color_2       = #c17b2a
+ws_color_3       = #b1714d
+ws_color_4       = #ef46dd
+ws_color_5       = #c057b5
+ws_color_6       = #9c6396
+ws_color_7       = #bfb1a9
+ws_color_8       = #a88c7a
+ws_color_9       = #916a51
+ws_color_10      = #fced87

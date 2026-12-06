@@ -1,0 +1,14 @@
+# launch on SlopOS: the LCARS colours
+accent = #ff9900
+text = #ffcc99
+dim = #9999ff
+dark = #666699
+bar_bg = #ff9900
+bar_title = #000000
+bar_text = #000000
+foot_bg = #cc99cc
+foot_text = #000000
+foot_dim = #000000
+pick_fg = #000000
+pick_bg = #ff9900
+side = #ff9900

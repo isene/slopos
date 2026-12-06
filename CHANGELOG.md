@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.0.38 (2026-12-06)
+
+- The desk wears the LCARS look: the status bar draws each segment as a
+  coloured block with black text, and tile's focused border is orange.
+- Esc opens launch, the Fe2O3 launcher, in a glass, and Esc again closes
+  it. frame sends the Esc key as F12, which tile binds to `launch`, and
+  Caps Lock becomes Esc for the programs. launch lists programs, games
+  and the four settings tools in LCARS colours.
+- `/bin/sh` is dash when the boot disk brings it, so scripts written for
+  Linux run; tile starts every command through it. Without the boot
+  disk it is bare, as before.
+- `/proc/<pid>/comm`, `stat` and `cmdline`, for a pid or `self`.
+  `readlink("/proc/self/exe")` gives a program its own path.
+- Fix: a glass whose program had ended spun at full speed and never
+  closed. poll told it both "bytes wait" and "hung up"; now it says only
+  "hung up", as Linux does.
+- `/usr/local/bin/bare` points at bare, where glass looks for a shell.
+- The sky planner's sample place is Greenwich.
+- Three new checks: dash runs as `sh` and `/proc/self/stat` names `cat`;
+  Esc opens launch and Esc closes it (fails without the poll fix); the
+  status bar's checks look for the LCARS blocks.
+
 ## 0.0.37 (2026-12-06)
 
 - Each thread has a kernel stack of its own (16 KiB), and its system

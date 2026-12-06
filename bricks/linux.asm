@@ -61,7 +61,8 @@ P_FILES  equ P_CLOEX + LX_FDS   ; dq: the slot whose P_FD and P_CLOEX it uses; t
                                 ; made with CLONE_FILES use their program's
 P_CWD    equ P_FILES + 8        ; 256 bytes: its folder
 P_NAME   equ P_CWD + 256        ; 16 bytes: its name, for messages
-P_FS     equ P_NAME + 16        ; dq: its FS base, where musl keeps thread-local data
+P_EXE    equ P_NAME + 16        ; 64 bytes: the path of its program, for /proc/self/exe
+P_FS     equ P_EXE + 64         ; dq: its FS base, where musl keeps thread-local data
 P_FUTEX  equ P_FS + 8           ; dq: the futex word it waits on, 0 once woken
 P_CTID   equ P_FUTEX + 8        ; dq: its tid word, zeroed when the thread ends
 P_FX     equ (P_CTID + 8 + 63) / 64 * 64       ; FX_SIZE: its SSE and AVX registers while
@@ -429,7 +430,14 @@ lx_start:
         mov byte [rdx + 24], 0
 .fn:    add rdx, [rdx]
         jmp .fd
-.nof:   lea rsi, [lx_tio0]      ; the console starts in line mode, as Linux's does
+.nof:   lea rdi, [lx_dashp]     ; /bin/sh is dash when the boot disk brings it, so
+        call lx_find            ; scripts written for Linux run; else it is bare
+        test rax, rax
+        jz .sh
+        lea rcx, [lx_sh]
+        sub rax, rcx
+        mov [lx_sh + 8], rax
+.sh:    lea rsi, [lx_tio0]      ; the console starts in line mode, as Linux's does
         lea rdi, [lx_termios]
         mov ecx, 36
         rep movsb
@@ -659,6 +667,15 @@ lx_spawn:
         mov [rbx + P_FD], rax
         mov [rbx + P_FD + 8], rax
         mov [rbx + P_FD + 16], rax
+%ifdef DESK
+        mov eax, FT_NULL        ; on the desktop fd 0 reads nothing, as under a login
+        call lx_fnew            ; screen, so a program started from a key knows it
+        test rax, rax           ; has no terminal (launch opens its own glass then)
+        jz .r
+        mov [rbx + P_FD], rax
+        mov rax, [rbx + P_FD + 8]
+        dec dword [rax + F_REFS]
+%endif
         mov [lx_cur], rbx
         mov rdi, rbx
         call lx_use
@@ -1073,7 +1090,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 84, lx_zero      ; rmdir
         LXSYS 85, lx_creat, 1
         LXSYS 87, lx_unlink, 1
-        LXSYS 89, lx_einval    ; readlink: there are no links
+        LXSYS 89, lx_readlink, 3
         LXSYS 90, lx_zero      ; chmod
         LXSYS 91, lx_zero      ; fchmod
         LXSYS 95, lx_umask
@@ -2546,7 +2563,19 @@ lx_load:
         push r15
         mov eax, [rsi + 20]
         lea rbx, [rsi + rax]    ; the ELF file
-        lea rsi, [rsi + 24]     ; its name: the last part of the path
+        lea rsi, [rsi + 24]     ; its path, kept whole for /proc/self/exe
+        push rsi
+        mov rdi, [lx_cur]
+        add rdi, P_EXE
+        mov ecx, 63
+.ec:    lodsb
+        stosb
+        test al, al
+        jz .ece
+        dec ecx
+        jnz .ec
+        mov byte [rdi], 0
+.ece:   pop rsi                 ; its name: the last part of the path
         mov rdi, rsi
 .nm:    lodsb
         test al, al
@@ -3201,7 +3230,14 @@ lx_find:
         ret
 .next:  add rbx, [rbx]
         jmp .look
-.none:  xor eax, eax
+.none:  cmp dword [lx_pbuf], "/pro"
+        jne .no
+        cmp word [lx_pbuf + 4], "c/"
+        jne .no
+        call lx_ppfind
+        pop rbx
+        ret
+.no:    xor eax, eax
         pop rbx
         ret
 
@@ -3286,6 +3322,8 @@ lx_open:                        ; open(path, flags)
         test rax, rax
         jz lx_enfile
         mov [rax + F_A], rcx
+        mov rdx, [lx_pppid]     ; for /proc/N/...: N, as lx_find just saw it
+        mov [rax + F_B], rdx
         jmp lx_install
 
 lx_creat:                       ; creat(path, mode)
@@ -3780,6 +3818,34 @@ lx_getdents:
         pop r12
         pop rbp
         pop rbx
+        ret
+
+lx_readlink:                    ; readlink(path, buf, size): the one link is
+        push rsi                ; /proc/self/exe, the program's own file. launch
+        push rdx                ; hands it to glass to open its window
+        call lx_find
+        pop rdx
+        pop rdi
+        mov rax, "/proc/se"
+        cmp [lx_pbuf], rax
+        jne lx_einval
+        mov rax, "elf/exe"      ; with its 0
+        cmp [lx_pbuf + 7], rax
+        jne lx_einval
+        mov rsi, [lx_cur]
+        add rsi, P_EXE
+        xor ecx, ecx
+.n:     cmp byte [rsi + rcx], 0
+        je .l
+        inc ecx
+        jmp .n
+.l:     test ecx, ecx
+        jz lx_einval
+        cmp rcx, rdx
+        jbe .c
+        mov rcx, rdx
+.c:     mov rax, rcx
+        rep movsb
         ret
 
 lx_getcwd:                      ; getcwd(buf, size)
@@ -4532,7 +4598,119 @@ lx_procread:
         pop r12
         pop rbx
         ret
-lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup, lx_pps
+lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup, lx_pps, lx_ppcomm, lx_ppstat, lx_ppcmd
+
+; /proc/N/comm, stat and cmdline, N a pid or self: written at each read from
+; the program's slot. launch reads them to find its window and wait for it.
+; lx_ppfind: lx_pbuf = a path under /proc/ that no entry has. rax = the entry
+; for that kind of file, with lx_pppid = N, or 0. Changes rcx rdx rsi rdi.
+lx_ppfind:
+        lea rsi, [lx_pbuf + 6]  ; after "/proc/"
+        mov rax, [lx_cur]
+        mov edi, [rax + P_TGID]
+        cmp dword [rsi], "self"
+        jne .num
+        add rsi, 4
+        jmp .end
+.num:   xor edi, edi
+        mov ecx, 8              ; a pid has at most 7 digits
+.dig:   movzx eax, byte [rsi]
+        sub eax, '0'
+        cmp eax, 9
+        ja .end
+        imul edi, edi, 10
+        add edi, eax
+        inc rsi
+        dec ecx
+        jnz .dig
+        jmp .no
+.end:   cmp byte [rsi], '/'
+        jne .no
+        inc rsi
+        xor edx, edx            ; which: 0 comm, 1 stat, 2 cmdline
+        cmp dword [rsi], "comm"
+        je .four
+        inc edx
+        cmp dword [rsi], "stat"
+        je .four
+        inc edx
+        cmp dword [rsi], "cmdl"
+        jne .no
+        cmp dword [rsi + 4], "ine"      ; with its 0
+        jne .no
+        jmp .ok
+.four:  cmp byte [rsi + 4], 0
+        jne .no
+.ok:    call lx_proc            ; is the program there?
+        test rax, rax
+        jz .r
+        mov [lx_pppid], rdi
+        lea rax, [lx_ppes]
+        mov rax, [rax + rdx * 8]
+.r:     ret
+.no:    xor eax, eax
+        ret
+lx_ppes: dq lx_ppe5, lx_ppe6, lx_ppe7
+
+lx_ppget:                       ; rax = the slot of the program the open file rbx
+        push rdi                ; names, or 0 once it has gone
+        mov edi, [rbx + F_B]
+        call lx_proc
+        pop rdi
+        ret
+
+lx_ppcomm:                      ; /proc/N/comm: its name
+        call lx_ppget
+        test rax, rax
+        jz .r
+        lea rsi, [rax + P_NAME]
+        call lx_cat
+        mov al, 10
+        stosb
+.r:     ret
+
+lx_ppcmd:                       ; /proc/N/cmdline: its name, ended by a 0
+        call lx_ppget
+        test rax, rax
+        jz .r
+        lea rsi, [rax + P_NAME]
+        call lx_cat
+        xor eax, eax
+        stosb
+.r:     ret
+
+lx_ppstat:                      ; /proc/N/stat: pid (name) state ppid pgid, then
+        push r12                ; zeros up to the 22nd field
+        call lx_ppget
+        test rax, rax
+        jz .r
+        mov r12, rax
+        mov eax, [r12 + P_PID]
+        call lx_dec
+        mov ax, " ("
+        stosw
+        lea rsi, [r12 + P_NAME]
+        call lx_cat
+        mov ax, ") "
+        stosw
+        mov eax, [r12 + P_STATE]
+        lea rcx, [lx_pst]
+        mov al, [rcx + rax]
+        stosb
+        mov al, ' '
+        stosb
+        mov eax, [r12 + P_PPID]
+        call lx_dec
+        mov al, ' '
+        stosb
+        mov eax, [r12 + P_PGID]
+        call lx_dec
+        lea rsi, [lx_pzero]
+        call lx_cat
+.r:     pop r12
+        ret
+lx_pzero: db " 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0", 10, 0
+lx_dashp: db "/bin/dash", 0
 
 lx_pmem:                        ; /proc/meminfo, in kB (a piece is 2048 kB); no swap
         call lx_freepcs
@@ -8018,8 +8196,12 @@ lx_ptab: dq .none, .tty, .both, .pr, .pw, .sock, .lsn, .ptm, .pts, .drm, .kbd, .
 .ptm:   mov ecx, [rax + F_A]
         imul ecx, ecx, PT_SIZE
         mov ecx, [lx_ptys + rcx + PT_S2M]
-        call lx_cin
-        or eax, 4
+        call lx_cin             ; ecx is now the channel times 16
+        mov edx, [lx_chans + rcx + CH_TAIL]
+        cmp edx, [lx_chans + rcx + CH_HEAD]
+        jne .pm
+        and eax, ~1             ; its program ended, nothing to read: POLLHUP alone,
+.pm:    or eax, 4               ; as on Linux. glass then closes instead of spinning
         ret
 .pts:   mov ecx, [rax + F_A]
         imul ecx, ecx, PT_SIZE
@@ -8692,12 +8874,15 @@ lx_boot_len     equ $ - lx_boot
 %%next:
 %endmacro
         align 8, db 0
+lx_ppe5: LXDEV FT_PROC + 5 * 256, "/proc/N/comm"        ; what lx_ppfind finds; not in
+lx_ppe6: LXDEV FT_PROC + 6 * 256, "/proc/N/stat"        ; the list, so never listed
+lx_ppe7: LXDEV FT_PROC + 7 * 256, "/proc/N/cmdline"
 lx_files:
         LXF DIR, "/"
         LXF DIR, "/bin"
 lx_bare:
         LXF EXE, "/bin/bare", "programs/bare"
-        LXALIAS "/bin/sh", lx_bare
+lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk brings it
         LXF EXE, "/bin/show", "programs/show"
         LXF EXE, "/bin/scribe", "programs/scribe"
         LXF EXE, "/bin/pointer", "programs/pointer"
@@ -8736,6 +8921,7 @@ lx_bare:
         LXF EXE, "/bin/glass", "programs/glass"
         LXF EXE, "/bin/tock", "programs/tock"
         LXF EXE, "/bin/astro", "programs/astro"
+        LXF EXE, "/bin/launch", "programs/launch"
         LXF EXE, "/bin/bits-moonphase", "programs/bits-moonphase"
         LXF EXE, "/bin/bits-cpu", "programs/bits-cpu"
         LXF EXE, "/bin/bits-mem", "programs/bits-mem"
@@ -8771,10 +8957,15 @@ lx_bare:
         LXF TXT, "/home/slop/.tilerc", "programs/tilerc"
         LXF TXT, "/home/slop/.striprc", "programs/striprc"
         LXF TXT, "/home/slop/.glassrc", "programs/glassrc"
+        LXF TXT, "/home/slop/.launch", "programs/launchlist"
+        LXF TXT, "/home/slop/.launchrc", "programs/launchrc"
         LXF DIR, "/home/slop/.astro"
         LXF TXT, "/home/slop/.astro/config.yml", "programs/astro.yml"
         LXF DIR, "/tmp/.X11-unix"
         LXF DIR, "/usr"
+        LXF DIR, "/usr/local"
+        LXF DIR, "/usr/local/bin"
+        LXALIAS "/usr/local/bin/bare", lx_bare  ; glass's shell when it cannot run its command
         LXF DIR, "/usr/share"
         LXF DIR, "/usr/share/fonts"
         LXF DIR, "/usr/share/fonts/truetype"
@@ -8846,6 +9037,7 @@ lx_chtcb:       resb LX_CHANS   ; a channel's TCP connection + 1, or 0
 lx_tcbs:        resb LX_TCBS * TC_SIZE
 lx_tcbrst:      resb TC_SIZE    ; for answering a stray segment with a reset
 lx_nextpid:     resd 1
+lx_pppid:       resq 1          ; the N of the last /proc/N/... found
 lx_ptxt:        resb 8192       ; a /proc file as it is read (/proc/ps: 128 lines)
                 alignb 8
 lx_load3:       resq 3          ; the load averages, in 2048ths
