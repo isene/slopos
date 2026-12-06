@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.42-blue)
+![Version](https://img.shields.io/badge/version-0.0.43-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -180,7 +180,7 @@ The everyday tools are there too: `ls`, `cat`, `echo`, `head`, `tail`,
 and `sleep`. They are written in [Simpler](https://github.com/isene/simpler)
 (`userland/`) and use the glibc that `\files` brings along;
 `make userland` builds them again. `ps` reads `/proc/ps`, a line per
-program.
+program with the memory it holds.
 
 ![show on SlopOS](img/show.png)
 
@@ -190,6 +190,10 @@ aside more room than the machine has; WebKit sets aside 8 GiB as it
 starts. `munmap` gives whole pieces back, `fork` copies the pieces a
 program has, `execve` replaces them, and when a program waits (for a
 key, a byte from another program, a child) the next one runs.
+
+No program may hold more than half of the memory. One that asks for
+more is ended, the way Linux ends a program when memory runs out, so a
+program that eats memory never leaves frame or the others with none.
 
 ## Running the CHasm desktop
 

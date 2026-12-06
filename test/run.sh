@@ -250,17 +250,17 @@ has "sh is sh" && seen_re "[1-9][0-9]* \(cat\) R [1-9][0-9]* .*" \
     && ok "/bin/sh is dash, and /proc/self/stat names the program that reads it" \
     || bad "/bin/sh is dash, and /proc/self/stat names the program that reads it"
 type_line "bigmem"
-has "bigmem: 8 GiB set aside, 2 GiB used and given back" \
-    && ok "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused" \
-    || bad "a program sets aside 8 GiB on a 256 MiB machine, and memory it hands back is reused"
+has "bigmem: 8 GiB set aside, 2 GiB used and given back, and a program that ate memory stopped at half" \
+    && ok "a program sets aside 8 GiB on a 256 MiB machine, memory it hands back is reused, and one that eats memory ends at half" \
+    || bad "a program sets aside 8 GiB on a 256 MiB machine, memory it hands back is reused, and one that eats memory ends at half"
 type_line "wall"
 has "wall: the base's memory, the ports, the interrupt flag and a thread's saved registers are out of reach, also through system calls" \
     && ok "programs run in ring 3 (reading the base's memory, a port or cli ends them), and system calls on kernel stacks, with each address checked" \
     || bad "programs run in ring 3 (reading the base's memory, a port or cli ends them), and system calls on kernel stacks, with each address checked"
 type_line "ps"
-has " R ps" \
-    && ok "ps, a tool in Simpler, lists the programs from /proc/ps" \
-    || bad "ps, a tool in Simpler, lists the programs from /proc/ps"
+seen_re " +[0-9]+ +[0-9]+ R +[1-9][0-9]* ps" \
+    && ok "ps, a tool in Simpler, lists the programs from /proc/ps, with the memory each holds" \
+    || bad "ps, a tool in Simpler, lists the programs from /proc/ps, with the memory each holds"
 type_line "echo slop tools > /tmp/t"
 type_line "cp /tmp/t /tmp/u"
 type_line "wc /tmp/u"

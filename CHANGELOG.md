@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.43 (2026-12-06)
+
+- Each program has a share of memory: at most half of the machine. One
+  that asks for more is ended with SIGKILL, as Linux ends a program when
+  memory runs out. Before, a program that ate memory took it all, and
+  then whichever program touched new memory next was ended, frame too.
+- `ps` shows the MiB each program holds; `/proc/ps` has it after R, S
+  or Z.
+- New check: in `bigmem`, a child eats memory until it is ended, and must
+  stop at half. Without the share it takes all of it and fails.
+
 ## 0.0.42 (2026-12-06)
 
 - gluon, the Fe2O3 app for mail, calendar, tasks and Claude, runs on

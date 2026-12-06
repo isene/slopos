@@ -71,6 +71,7 @@ P_FUTEX  equ P_FS + 8           ; dq: the futex word it waits on, 0 once woken
 P_CTID   equ P_FUTEX + 8        ; dq: its tid word, zeroed when the thread ends
 P_FX     equ (P_CTID + 8 + 63) / 64 * 64       ; FX_SIZE: its SSE and AVX registers while
 P_TGID   equ P_FX + FX_SIZE     ; it waits. dd: its program's pid; a thread has its own P_PID
+P_HELD   equ P_TGID + 4         ; dd: the 2 MiB pieces its memory holds (kept on the owner)
 P_KTOP   equ P_TGID + 8         ; dq: the top of its kernel stack, where its system calls run
 P_SIGP   equ P_KTOP + 8         ; dq: signals sent to it whose handler has not run yet
 P_SIZE   equ (P_SIGP + 8 + 63) / 64 * 64
@@ -892,10 +893,17 @@ lx_caught:
         mov rdi, rbx
         lea rsi, [lx_broke]
         mov edx, [rsp]
-        call lx_note
+        mov r12d, 11            ; as if killed by SIGSEGV
+        cmp byte [lx_over], 0
+        je .say
+        mov byte [lx_over], 0   ; it wanted more than its share of memory: ended as
+        lea rsi, [lx_greedy]    ; Linux ends a program when memory runs out
+        mov edx, -1
+        mov r12d, 9             ; SIGKILL
+.say:   call lx_note
         pop rsi
         mov rdi, rbx
-        mov esi, 11             ; as if killed by SIGSEGV
+        mov esi, r12d
         call lx_endgrp
         sti
         jmp lx_host
@@ -1478,21 +1486,32 @@ lx_slot:
 .r:     ret
 
 ; lx_map: rdi = an address in the current program's room. Give its 2 MiB piece memory
-; if it has none. rax = 0 if the machine has no memory left. Changes rax rcx rdx.
+; if it has none. rax = 0 if the machine has no memory left, or the program has its
+; whole share. Changes rax rcx rdx.
 lx_map:
         call lx_pdfor
         test rax, rax
         jz .r
         cmp qword [rax], 0
         jne .ok
-        mov rdx, rax
-        call lx_chunk
+        push rax
+        call lx_owner           ; rcx = whose memory it is
+        pop rdx
+        mov rax, [lx_total]
+        shr rax, 1              ; its share: half the machine, so one program that
+        cmp [rcx + P_HELD], eax ; eats memory never leaves the others none
+        jae .over
+        call lx_chunk           ; it keeps rcx and rdx
         test rax, rax
         jz .r
+        inc dword [rcx + P_HELD]
         or rax, 0x87            ; present, writable, the program's, 2 MiB
         mov [rdx], rax
 .ok:    mov eax, 1
 .r:     ret
+.over:  mov byte [lx_over], 1   ; lx_caught says why it ends
+        xor eax, eax
+        ret
 
 ; lx_pdfor: rdi = an address in the current program's room. rax = where the page entry
 ; of its 2 MiB piece is, making a page directory for that GiB if need be, or 0 if the
@@ -1656,6 +1675,10 @@ lx_drop:
         shr rcx, 21
         and ecx, 0x7FFFFFF
         bts [lx_free], rcx
+        push rdx
+        call lx_owner           ; one piece less in its share
+        dec dword [rcx + P_HELD]
+        pop rdx
         jmp .n
 .sh:    call lx_shput
 .n:     mov rdi, rdx
@@ -1709,6 +1732,9 @@ lx_wipe:
 .gn:    inc ecx
         cmp ecx, LX_GIB
         jb .g
+        mov rax, rsi            ; its owner holds no memory now
+        call lx_pdowner
+        mov dword [rcx + P_HELD], 0
         mov rax, cr3
         mov cr3, rax
         mov qword [rdi + P_BRK], 0
@@ -1894,6 +1920,7 @@ lx_newproc:
         lea rax, [rcx + rax * 4]
         mov [rdx + P_KTOP], rax
         mov qword [rdx + P_SIGP], 0
+        mov dword [rdx + P_HELD], 0
         inc dword [lx_nextpid]
         mov eax, [lx_nextpid]
         mov [rdx + P_PID], eax
@@ -1928,6 +1955,9 @@ lx_ownpd:
 lx_owner:
         mov rcx, [lx_cur]
         mov rax, [rcx + P_PD]
+; lx_pdowner: rax = a table of page directories (a P_PD). rcx = the slot that owns
+; it. Changes rax rdx.
+lx_pdowner:
         lea rdx, [lx_pds]
         sub rax, rdx
         shr rax, 12
@@ -2426,6 +2456,7 @@ lx_copy:
         call lx_chunk
         test rax, rax
         jz .nomem
+        inc dword [rbx + P_HELD]
         mov rdi, rax
         or rax, 0x87
         mov [r11 + rdx * 8], rax
@@ -5456,8 +5487,8 @@ lx_pup:                         ; /proc/uptime: seconds since boot, and seconds 
         stosb
         ret
 
-lx_pps:                         ; /proc/ps: a line per program (not per thread):
-        push rbx                ; its pid, its parent's, R, S or Z, and its name
+lx_pps:                         ; /proc/ps: a line per program (not per thread): its
+        push rbx                ; pid, its parent's, R, S or Z, its MiB, and its name
         lea rbx, [lx_procs]
 .p:     mov eax, [rbx + P_STATE]
         test eax, eax
@@ -5476,6 +5507,13 @@ lx_pps:                         ; /proc/ps: a line per program (not per thread):
         lea rcx, [lx_pst]
         mov al, [rcx + rax]
         stosb
+        mov al, ' '
+        stosb
+        mov rax, [rbx + P_PD]
+        call lx_pdowner
+        mov eax, [rcx + P_HELD]
+        add eax, eax            ; 2 MiB pieces
+        call lx_dec
         mov al, ' '
         stosb
         lea rsi, [rbx + P_NAME]
@@ -9523,6 +9561,7 @@ lx_nostart:     db "linux: cannot start a program", 10
 lx_nostart_len  equ $ - lx_nostart
 lx_pre:         db "linux: ", 0
 lx_broke:       db " broke: CPU fault ", 0
+lx_greedy:      db " had half the memory, the most one program may have, and was ended", 0
 lx_ended:       db " has ended]", 10, 0
 lx_cpr:         db 27, "[1;1R"
 lx_cpr_len      equ $ - lx_cpr
@@ -9753,6 +9792,7 @@ lx_dumb:        resb (LX_DUMBS + 1) * DB_SIZE
 lx_fbdead:      resq 1          ; a freed picture still on the screen: its memory
 lx_bootat:      resq 1          ; when the desk's first program started (lx_now)
 lx_again:       resb 1          ; it ended: lx_run starts it again
+lx_over:        resb 1          ; lx_map found the program had its whole share
         alignb 8
 lx_ending:      resq 1          ; the program lx_end closes the files of
 lx_kevs:        resb 128 * 24   ; input events from the keyboard
