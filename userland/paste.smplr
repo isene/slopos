@@ -1,0 +1,98 @@
+// paste: the lines of the files named side by side, split by a tab (or by the letters of -d,
+// used in turn). - is what comes in; named twice, its lines are dealt out in turn. -s puts the
+// lines of each file on one line instead.
+reads args
+uses "opts"
+
+example "a\nb\nc\n", "a\tb\tc\n", "-s"
+example "a\nb\nc\nd\n", "a,b\nc,d\n", "-d", ",", "-", "-"
+
+lines_of(text : Str) : List[Str] {
+  lines = text.split("\n")
+  if text.endsWith("\n") {
+    lines.remove(lines.length - 1)
+  }
+  lines
+}
+
+// The letter of d that goes after column k.
+sep(d : Str, k : Int) : Str {
+  if d.length == 0 {
+    return ""
+  }
+  d.at(k % d.length)
+}
+
+example sep(",;", 3) == ";"
+
+main(sys) {
+  o = opts.parse(sys.args, "s|serial", "d|delimiters")
+  if o.bad != "" {
+    fail("paste: " + o.bad)
+  }
+  d = opts.get(o, "d", "\t").replace("\\t", "\t").replace("\\n", "\n")
+  names = o.rest
+  if names.length == 0 {
+    names = ["-"]
+  }
+  dashes = 0
+  for f in names {
+    if f == "-" {
+      dashes = dashes + 1
+    } else if !sys.files.exists(f) {
+      fail("paste: no such file: " + f)
+    }
+  }
+  given : List[Str] = []
+  if dashes > 0 {
+    given = lines_of(sys.stdin)
+  }
+  files : List[List[Str]] = []
+  seen = 0
+  for f in names {
+    if f == "-" {
+      mine : List[Str] = []
+      k = seen
+      while k < given.length {
+        mine.push(given.at(k))
+        k = k + dashes
+      }
+      files.push(mine)
+      seen = seen + 1
+    } else {
+      files.push(lines_of(sys.files.read(f)?))
+    }
+  }
+  if opts.has(o, "s") {
+    for ls in files {
+      out = ""
+      for i in 0..ls.length {
+        if i > 0 {
+          out = out + sep(d, i - 1)
+        }
+        out = out + ls.at(i)
+      }
+      sys.screen.print(out)
+    }
+  } else {
+    most = 0
+    for ls in files {
+      if ls.length > most {
+        most = ls.length
+      }
+    }
+    for i in 0..most {
+      out = ""
+      for k in 0..files.length {
+        if k > 0 {
+          out = out + sep(d, k - 1)
+        }
+        ls = files.at(k)
+        if i < ls.length {
+          out = out + ls.at(i)
+        }
+      }
+      sys.screen.print(out)
+    }
+  }
+}

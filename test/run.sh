@@ -300,6 +300,10 @@ type_line "dash -c 'echo S0 one two | sed s/o/0/g; echo SR \$(seq 5 | sed -n 2,3
 seen "S0 0ne tw0" && seen "SR 2 3" && seen "SE bar foo" && seen "SY xyz" && seen "SI ho" \
     && ok "sed changes text as Linux's does: s with g, -n with a range, -E groups, y, and -i on a file" \
     || bad "sed changes text as Linux's does: s with g, -n with a range, -E groups, y, and -i on a file"
+type_line "dash -c 'echo PA \$(seq 4 | paste -d, - -); echo FO \$(echo abcdef | fold -w 3); seq 3 > /t3; seq 2 4 > /t4; echo CM \$(comm -12 /t3 /t4) / \$(comm -3 /t3 /t4); rm /t3 /t4'"
+seen "PA 1,2 3,4" && seen "FO abc def" && seen "CM 2 3 / 1 4" \
+    && ok "paste, fold and comm agree with Linux's" \
+    || bad "paste, fold and comm agree with Linux's"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \

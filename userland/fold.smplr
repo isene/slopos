@@ -1,0 +1,57 @@
+// fold: each line of the files named, or of what comes in, broken into lines of at most -w
+// letters (80 if not given). -s breaks after the last space that fits, when there is one.
+reads args
+uses "opts"
+
+example "abcdef\n", "abc\ndef\n", "-w", "3"
+example "ab cd ef\n", "ab \ncd \nef\n", "-s", "-w", "4"
+
+pieces(l : Str, w : Int, spaces : Bool) : List[Str] {
+  out : List[Str] = []
+  rest = l
+  while rest.length > w {
+    cut = w
+    if spaces {
+      k = w - 1
+      while k >= 0 && rest.at(k) != " " {
+        k = k - 1
+      }
+      if k >= 0 {
+        cut = k + 1
+      }
+    }
+    out.push(rest.slice(0, cut))
+    rest = rest.slice(cut)
+  }
+  out.push(rest)
+  out
+}
+
+example pieces("", 5, false).length == 1
+
+main(sys) {
+  o = opts.parse(sys.args, "s|spaces", "w|width")
+  if o.bad != "" || !opts.get(o, "w", "80").isInt || opts.get(o, "w", "80").toInt < 1 {
+    fail("usage: fold [-s] [-w width] [file ...]")
+  }
+  w = opts.get(o, "w", "80").toInt
+  text = ""
+  if o.rest.length == 0 {
+    text = sys.stdin
+  }
+  for f in o.rest {
+    if !sys.files.exists(f) {
+      fail("fold: no such file: " + f)
+    }
+    text = text + sys.files.read(f)?
+  }
+  lines = text.split("\n")
+  if text.endsWith("\n") {
+    lines.remove(lines.length - 1)
+  }
+  for l in lines {
+    for p in pieces(l, w, opts.has(o, "s")) {
+      sys.screen.print(p)
+    }
+  }
+}

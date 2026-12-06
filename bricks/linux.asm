@@ -10227,6 +10227,9 @@ lx_uname_f:
         LXF EXE, "/bin/pgrep", "programs/pgrep"
         LXF EXE, "/bin/pkill", "programs/pkill"
         LXF EXE, "/bin/sed", "programs/sed"
+        LXF EXE, "/bin/paste", "programs/paste"
+        LXF EXE, "/bin/fold", "programs/fold"
+        LXF EXE, "/bin/comm", "programs/comm"
         LXF EXE, "/bin/whoami", "programs/whoami"
 %ifdef BARE
         LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)

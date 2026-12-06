@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.69 (2026-12-06)
+
+- New tools in Simpler: `paste` (with -d, -s, and - named more than once),
+  `fold` (with -w and -s) and `comm` (with -1, -2, -3). All 20 tries give
+  the same text as GNU's.
+- New check: paste, fold and comm on short input.
+
 ## 0.0.68 (2026-12-06)
 
 - New tool in Simpler: `sed`. It takes addresses (a line, `$`, a
