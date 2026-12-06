@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/files build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/files build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -323,6 +323,10 @@ seen "FREED"; read -r m1 m2 <<< "$(lines | grep -a '^MemFree:' | tail -2 | grep 
 seen "FULL 0" && has "linux: wc found no free memory and was ended" && [ $((${m2:-0} - ${m1:-0})) -gt 40000 ] \
     && ok "files that fill the memory get ENOSPC, programs still start, and rm gives the memory back (${m1:-?} -> ${m2:-?} kB free)" \
     || bad "files that fill the memory get ENOSPC, programs still start, and rm gives the memory back (${m1:-?} -> ${m2:-?} kB free)"
+type_line "dash -c 'orphan; sleep 1'"
+has "orphan: the vfork child ran on after its parent was killed" \
+    && ok "a vfork child whose parent is killed runs on, and new programs leave its memory alone" \
+    || bad "a vfork child whose parent is killed runs on, and new programs leave its memory alone"
 type_line "sig"
 has "sig: a handler ran and kept every register, a blocked signal waited, poll ended with EINTR, /proc lists this program, kill reached a group, and a closed terminal hung up its program" \
     && ok "a signal handler keeps every register, a blocked signal waits, a signal ends poll, kill reaches a group, and a closed terminal hangs up" \

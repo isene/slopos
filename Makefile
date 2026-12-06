@@ -62,7 +62,7 @@ build/files: files.list tools/mkfiles
 	tools/mkfiles files.list build/files.asm
 	nasm -f bin build/files.asm -o $@
 
-build/bigmem build/share build/net build/tone build/wall build/churn build/sig: build/%: test/%.asm
+build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan: build/%: test/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $@.o -o $@
 
@@ -73,7 +73,7 @@ $(ASMTOOLS) build/greet-session build/greet-auth: build/%: userland/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $@.o -o $@
 
-slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md build/bigmem build/share build/net build/tone build/wall build/churn build/sig $(ASMTOOLS)
+slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan $(ASMTOOLS)
 	nasm -f bin -dBARE slopos.asm -o $@
 	@$(FITS)
 

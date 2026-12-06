@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.54 (2026-12-06)
+
+- A vfork child whose parent was killed runs on in the parent's memory.
+  The next program to start could take the parent's free place and wipe
+  that memory from under the child, which then died. A free place whose
+  memory another program still runs in now waits until it is truly free.
+- New test program `orphan` kills its own parent from a vfork child,
+  then starts 40 programs and says it still runs. New check: it does.
+  It fails on 0.0.53, where the child dies without a word.
+
 ## 0.0.53 (2026-12-06)
 
 - Files that fill the memory no longer break the machine. A write that

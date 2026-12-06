@@ -1908,19 +1908,31 @@ lx_fdcopy:
 
 ; lx_newproc: rax = a free program slot, cleared, with a new pid, or 0.
 lx_newproc:
-        lea rax, [lx_procs]
+        push rdi
+        lea rdi, [lx_procs]
+.f:     cmp dword [rdi + P_STATE], 0
+        jne .n
+        call lx_ownpd           ; a thread's slot may point at another's memory
+        lea rcx, [lx_procs]     ; a free place whose memory another program still
+.u:     mov edx, [rcx + P_STATE] ; runs in (a vfork child whose parent was killed)
+        dec edx                 ; is not free yet: its page tables would be wiped
+        cmp edx, 1              ; RUN or SLEEP
+        ja .un
+        cmp [rcx + P_PD], rax
+        je .n
+.un:    add rcx, P_SIZE
+        lea rdx, [lx_procs + LX_PROCS * P_SIZE]
+        cmp rcx, rdx
+        jb .u
+        jmp .got
+.n:     add rdi, P_SIZE
         lea rcx, [lx_procs + LX_PROCS * P_SIZE]
-.f:     cmp dword [rax + P_STATE], 0
-        je .got
-        add rax, P_SIZE
-        cmp rax, rcx
+        cmp rdi, rcx
         jb .f
+        pop rdi
         xor eax, eax
         ret
-.got:   push rdi
-        mov rdi, rax
-        call lx_ownpd           ; a thread's slot may point at another's memory
-        mov rdx, rdi
+.got:   mov rdx, rdi
         push rax
         mov ecx, P_FX / 8
         xor eax, eax
@@ -10069,6 +10081,7 @@ lx_uname_f:
         LXF EXE, "/bin/wall", "build/wall"      ; a test of the wall around programs
         LXF EXE, "/bin/churn", "build/churn"    ; a test of room a deleted file gives back
         LXF EXE, "/bin/sig", "build/sig"        ; a test of signal handlers
+        LXF EXE, "/bin/orphan", "build/orphan"  ; a test of a vfork child whose parent dies
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"
