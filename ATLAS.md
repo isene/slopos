@@ -40,7 +40,7 @@ is the same map to click through, with the plan to split the linux brick.
    loop that never ends, a card that never answers), says so on the console, and tells
    the others with `FAULT`; the linux brick lists why in `/proc/bricks`. A brick marked
    `RESTART` in `bricks.inc` gets its memory zeroed and START again, three times
-   at most; the serial, keyboard, usb, timer, quiet, disk, sound and net bricks are, and after a disk restart the linux
+   at most; every brick but linux and shell is, and after a disk restart the linux
    brick saves every file again. It
    refuses a send or an interrupt line that a brick's manifest does not name, and
    says so.
@@ -58,7 +58,7 @@ table). The base hands it only the types it hears.
 | Brick | Lines | What it owns |
 |-------|------:|--------------|
 | serial | 82 | the first serial port: `TEXT` out, `KEY` in |
-| screen | 765 | the screen UEFI handed over: draws `TEXT` in the 8x13 font, and the pictures and pointer frame lends with `PICTURE` and `POINTER` |
+| screen | 777 | the screen UEFI handed over: draws `TEXT` in the 8x13 font, and the pictures and pointer frame lends with `PICTURE` and `POINTER` |
 | keyboard | 198 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
 | usb | 1,730 | the xHCI USB chip: keyboards, mice, hubs, one stick |
 | timer | 119 | the PIT chip, or the HPET when the PIT stands still: a `TICK` 100 times a second |
@@ -66,12 +66,12 @@ table). The base hands it only the types it hears.
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 10,482 | Linux programs (below) |
+| linux | 10,498 | Linux programs (below) |
 | net | 310 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 15,773 lines of assembly. The linux brick is
+The base and the bricks come to 15,801 lines of assembly. The linux brick is
 67% of them.
 
 ### A key press, step by step
@@ -134,11 +134,11 @@ when it ends. `reboot` and `poweroff` wait the same way, then call the base's
 | Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 6449 |
 | Sockets | Unix sockets, and TCP and UDP when there is a network card | 6793 |
 | The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 7270 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 7720 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 7857 |
-| Waiting on many files | `poll` and `epoll` | 9141 |
-| Device settings | `ioctl` for terminals, the screen and input | 9473 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 9720 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 7736 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 7873 |
+| Waiting on many files | `poll` and `epoll` | 9157 |
+| Device settings | `ioctl` for terminals, the screen and input | 9489 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 9736 |
 
 ## Memory
 

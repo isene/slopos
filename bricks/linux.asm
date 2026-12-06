@@ -7392,6 +7392,10 @@ lx_doff:
 ; lx_fault: a brick broke; the base said so on the console. If it was the disk brick, the
 ; disk is lost, or comes back when the base started the brick again.
 lx_fault:
+%ifdef screen_id
+        cmp dword [rdi + 8], screen_id
+        je lx_scfault
+%endif
 %ifdef sound_id
         cmp dword [rdi + 8], sound_id
         je lx_sdfault
@@ -7419,6 +7423,18 @@ lx_fault:
         test rcx, rcx
         jz lx_doff
         jmp rcx
+
+; lx_scfault: the screen brick broke. Started again, it shows text; the picture a program
+; showed and the pointer go to it once more.
+lx_scfault:
+        cmp dword [rdi + 24], 0
+        je .r                   ; out for good
+        mov edi, [lx_fbshown]
+        test edi, edi
+        jz .r                   ; no program draws the screen
+        call lx_show
+        jmp lx_dcursor.say
+.r:     ret
 
 ; lx_tmfault: the timer brick broke. Started again, it counts from 0, so what it sends
 ; from now on goes on top of the last time it gave: the clock never runs back.

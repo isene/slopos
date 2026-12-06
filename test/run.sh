@@ -460,6 +460,14 @@ seen_re "brick quiet broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" 
     && count "quiet: 00:02.0 1234:1111 shows the screen: awake" 2 \
     && ok "a quiet brick that breaks is started again and puts the cards to sleep again" \
     || bad "a quiet brick that breaks is started again and puts the cards to sleep again"
+i1=$(ink "$T/s1.ppm")
+printf '\030\025' >&3            # the test image's screen brick breaks on Ctrl-X; Ctrl-U
+                                 # takes it out of bare's line
+seen_re "brick screen broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+    && type_line "echo SC\"\"REEN" && seen "SCREEN" && i2=$(ink "$T/s2.ppm") \
+    && [ "$i2" -gt 0 ] && [ "$i2" -lt "$i1" ] \
+    && ok "a screen brick that breaks is started again: a clean screen, and new text on it ($i1 -> $i2 pixels)" \
+    || bad "a screen brick that breaks is started again: a clean screen, and new text on it (${i1:-} -> ${i2:-} pixels)"
 type_line "pwd > /tmp/gone"
 type_line "pwd > /README.md"
 type_line "dash -c 'sync && echo SY\"\"NCED'"     # no wait after it: the restart below needs sync

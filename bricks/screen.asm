@@ -9,10 +9,22 @@ SC_INK  equ 0xF2E8CF            ; colours as 0xRRGGBB
 SC_PAPER equ 0x1B2340
 
 ; What this brick may hear and send, and the interrupt lines it may open (types.inc)
+%ifdef TEST
+screen_hears equ bit(START) | bit(TEXT) | bit(CLEAR) | bit(PICTURE) | bit(POINTER) | bit(KEY)
+%else
 screen_hears equ bit(START) | bit(TEXT) | bit(CLEAR) | bit(PICTURE) | bit(POINTER)
+%endif
 screen_sends equ bit(SIZE)
 screen_lines equ 0
 screen:
+%ifdef TEST
+        cmp dword [rdi], KEY    ; test/run.sh breaks this brick with Ctrl-X
+        jne .real
+        cmp dword [rdi + 4], 0x18
+        jne .real
+        ud2
+.real:
+%endif
         cmp qword [fb_base], 0
         je .done                ; no screen
         mov eax, [rdi]

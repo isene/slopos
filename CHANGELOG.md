@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.75 (2026-12-06)
+
+- The screen brick is started again when it breaks. START clears the
+  screen; then the linux brick hands it the picture a program showed
+  and the pointer once more. Every brick but linux and shell restarts now.
+- New check: in the test image Ctrl-X breaks the screen brick; the old
+  text is gone and new text shows. It fails on 0.0.74.
+
 ## 0.0.74 (2026-12-06)
 
 - New tool in Simpler: `base64`, with -d, -i and -w. It gives the same
