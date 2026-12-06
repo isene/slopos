@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.79 (2026-12-06)
+
+- New tool in asm: `dd`, with if=, of=, bs= (at most 1M), count=,
+  skip= and status=none. It skips by seeking in a file and by reading
+  in a pipe. 500 blocks of 1M from /dev/zero take 0.02 s on Linux.
+- New check: dd copies blocks from a file and from a pipe.
+
 ## 0.0.78 (2026-12-06)
 
 - New tools in Simpler: `id` (user 0, named by USER), `printenv`,
