@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.99 (2026-12-06)
+
+- A new wifi brick drives Intel's BE201 card (the family Linux's iwlwifi
+  driver calls BZ). It copies the firmware from the boot disk, starts it
+  and says "the firmware is alive"; then the card sleeps until scanning
+  and joining work. Tested on a real BE201 lent to QEMU.
+- quiet no longer puts the BE201 to sleep at start: the wifi brick
+  drives it.
+- tools/wifirig boots an image in QEMU with a real PCI card lent to it
+  by vfio-pci, types commands at bare and saves the serial log.
+
 ## 0.0.98 (2026-12-06)
 
 - Your own settings on the stick: `make homefiles` copies your tile,

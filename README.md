@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.98-blue)
+![Version](https://img.shields.io/badge/version-0.0.99-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -83,7 +83,8 @@ as a map to click through, with the plan to split the linux brick.
 | keyboard | Turns PS/2 keyboard scan codes into `KEY`s (US layout), and passes each raw code on as `SCAN`; turns the PS/2 mouse's moves into `MOUSE` |
 | usb      | Drives the USB chip (xHCI): turns what USB keyboards and mice report into the same `SCAN`, `KEY` and `MOUSE`; answers `DISK` for one USB stick, writing in the background; finds them behind USB 2 hubs too, and when they are plugged in later |
 | timer    | Ticks 100 times a second, by the PIT or by the HPET when the PIT stands still, and sends `TICK` (comes with the linux brick) |
-| quiet    | At start, puts the cards no brick drives to sleep (D3hot): a laptop's second GPU, wifi, an NVMe disk. The card that shows the screen stays awake; on Meteor Lake and Arrow Lake its GPU gets RC6, so it rests when idle. On one laptop, whose firmware it checks byte for byte, it cuts the NVIDIA card's power (D3cold) (comes with the linux brick) |
+| quiet    | At start, puts the cards no brick drives to sleep (D3hot): a laptop's second GPU, a wifi card the wifi brick does not drive, an NVMe disk. The card that shows the screen stays awake; on Meteor Lake and Arrow Lake its GPU gets RC6, so it rests when idle. On one laptop, whose firmware it checks byte for byte, it cuts the NVIDIA card's power (D3cold) (comes with the linux brick) |
+| wifi     | Drives Intel's BE201 wifi card: starts its firmware (`/lib/firmware/iwlwifi-bz-b0-fm-c0-c101.ucode` from linux-firmware, on the boot disk) and says when it is alive; then the card sleeps (D3hot) until scanning and joining come (comes with the linux brick) |
 | disk     | Drives QEMU's virtio disks: says each one is there with `DRIVE`, reads or writes on `DISK`, answers `DONE` (comes with the linux brick) |
 | sound    | Drives QEMU's AC97 card: plays the samples `SOUND` lends it, and gives them back with `ROOM` once played (comes with the linux brick) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
@@ -425,7 +426,8 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 USB only for keyboards, mice and one stick, straight into the computer or through
 USB 2 hubs (a USB 3 hub's USB 3 half is skipped). The files stay on the disk or stick
 found at boot: one plugged in later is not used for them. No disk but QEMU's own (virtio) or that stick, and
-no sound card but QEMU's AC97. Ctrl-C in a
+no sound card but QEMU's AC97. Wifi only starts the firmware of Intel's BE201 card:
+it cannot scan or join a network yet. Ctrl-C in a
 terminal stops nothing: it reaches the program as a key. Power saving is the CPU's
 deep sleep between interrupts and the quiet brick's sleeping cards; neither is
 measured on a laptop yet.

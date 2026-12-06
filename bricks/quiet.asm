@@ -1,10 +1,10 @@
 ; quiet: cards that no brick drives still draw power. At START it puts each such card
 ; to sleep (D3hot, the deepest sleep a card enters by itself): a display card that does
-; not show the screen (a laptop's second GPU), a network card that is not QEMU's virtio
-; one (wifi), and an NVMe disk (UEFI has read the files by then). It looks at bus 0 and
-; the buses under its bridges. Two TICKs later it reads each card back and says which
-; sleep, which card shows the screen, and which have no power switch. After that it
-; does nothing. The Intel graphics of Meteor Lake and Arrow Lake show the screen and
+; not show the screen (a laptop's second GPU), a network card neither the net nor the
+; wifi brick drives, and an NVMe disk (UEFI has read the files by then). It looks at
+; bus 0 and the buses under its bridges. Two TICKs later it reads each card back and
+; says which sleep, which card shows the screen, and which have no power switch. After
+; that it does nothing. The Intel graphics of Meteor Lake and Arrow Lake show the screen and
 ; stay awake, but their GPU gets RC6, the state where it cuts its own power when idle.
 ; On one laptop, whose firmware it checks byte for byte, it then cuts the power of the
 ; NVIDIA card under root port 00:01.0, with the steps of the firmware's own PXP._OFF.
@@ -134,8 +134,13 @@ qt_maybe:
         je qt_sleep
         ret
 .net:   cmp r8w, 0x1AF4         ; QEMU's virtio card: the net brick drives it
-        jne qt_sleep
-        ret
+        je .drv
+%ifdef wifi_id
+        cmp r8d, 0x77408086     ; Intel's BE201 wifi card: the wifi brick drives it
+        je .drv
+%endif
+        jmp qt_sleep
+.drv:   ret
 .display:
         call qt_screen
         jc .shows

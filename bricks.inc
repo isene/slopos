@@ -13,6 +13,7 @@ BRICK usb, RESTART      ; USB keyboards, mice and a stick, through an xHCI contr
 %ifdef LINUX
 BRICK timer, RESTART    ; started again if it breaks
 BRICK quiet, RESTART    ; cards no brick drives go to sleep; started again if it breaks
+BRICK wifi, RESTART     ; Intel's BE201 wifi card; started again if it breaks
 BRICK disk, RESTART     ; QEMU's virtio disk, for the files programs make; started again if it breaks
 BRICK sound, RESTART    ; an AC97 card, for /dev/dsp; started again if it breaks
 BRICK linux             ; make bare / make desk: runs Linux programs in place of shell

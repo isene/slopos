@@ -1,0 +1,34 @@
+#!/bin/bash
+# wifirig DEV IMAGE FILES WAIT CMD...: boot a SlopOS image in QEMU with the PCI card DEV
+# lent to it by vfio-pci, type each CMD at bare over the serial port, wait WAIT seconds
+# after the last, then save the serial log in /tmp/wifirig.log and show its end.
+# Run it through a root helper that binds DEV to vfio-pci first and gives it back after,
+# since the host has no wifi while the test has the card.
+set -u
+dev=$1 img=$2 files=$3 wait=$4
+shift 4
+OVMF=/usr/share/OVMF
+T=$(mktemp -d /tmp/wifirig.XXXX)
+mkdir -p "$T/esp/EFI/BOOT"
+cp "$img" "$T/esp/EFI/BOOT/BOOTX64.EFI"
+cp "$files" "$T/esp/files"
+cp $OVMF/OVMF_VARS_4M.fd "$T/vars.fd"
+mkfifo "$T/s.in" "$T/s.out"
+qemu-system-x86_64 -accel kvm -cpu max -m 2048 -nic none -display none \
+    -drive if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd \
+    -drive if=pflash,format=raw,file="$T/vars.fd" \
+    -drive if=virtio,format=raw,file=fat:rw:"$T/esp" \
+    -device vfio-pci,host="$dev" \
+    -serial pipe:"$T/s" -monitor none 2> "$T/qemu.err" &
+q=$!
+cat "$T/s.out" > "$T/serial" &
+exec 3> "$T/s.in"
+for _ in $(seq 300); do grep -q 'slop@' "$T/serial" 2> /dev/null && break; sleep 0.1; done
+for c in "$@"; do printf '%s\r' "$c" >&3; sleep 2; done
+sleep "$wait"
+kill "$q"
+wait "$q" 2> /dev/null
+tr -d '\r' < "$T/serial" > /tmp/wifirig.log
+tail -40 /tmp/wifirig.log
+[[ -s $T/qemu.err ]] && { echo "--- qemu:"; cat "$T/qemu.err"; }
+rm -rf "$T"
