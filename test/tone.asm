@@ -1,15 +1,24 @@
 ; tone: plays a 440 Hz tone for one second through /dev/dsp, as 16-bit stereo samples
 ; at 48 kHz, the sound card's own rate. A second of them is more than the card's ring
 ; takes at once, so the write must wait for the card to play some.
+; `tone -` writes the second to its output instead, as 16-bit mono at 22050 Hz, the
+; way funkey's games hand their sound to aplay: `tone - | aplay -r 22050 -c 1`.
 ; Build: nasm -f elf64 tone.asm -o tone.o && ld tone.o -o tone
 RATE    equ 48000
 HALF    equ RATE / 440 / 2              ; samples in half a wave
+MRATE   equ 22050                       ; for `tone -`
+MHALF   equ MRATE / 440 / 2
 
 default rel
 section .text
 global _start
 _start:
-        mov r15b, 'o'
+        cmp qword [rsp], 2
+        jne .card
+        mov rax, [rsp + 16]             ; argv[1]
+        cmp word [rax], "-"             ; with its 0
+        je mono
+.card:  mov r15b, 'o'
         mov eax, 2                      ; open("/dev/dsp", O_WRONLY)
         lea rdi, [dsp]
         mov esi, 1
@@ -70,6 +79,45 @@ set:    mov r13d, [arg]
         jne fail
         ret
 
+mono:   lea rdi, [wave]                 ; a square wave of 25 samples a half: 441 Hz
+        xor ecx, ecx
+        xor edx, edx
+        mov ax, 8000
+.w:     mov [rdi], ax
+        add rdi, 2
+        inc edx
+        cmp edx, MHALF
+        jb .n
+        xor edx, edx
+        neg ax
+.n:     inc ecx
+        cmp ecx, MRATE
+        jb .w
+        mov r15b, 'p'
+        lea rsi, [wave]
+        mov edx, MRATE * 2
+.put:   mov eax, 1                      ; write(1, ...) until all of it went
+        mov edi, 1
+        push rsi
+        push rdx
+        syscall
+        pop rdx
+        pop rsi
+        test rax, rax
+        jle fail
+        add rsi, rax
+        sub rdx, rax
+        jnz .put
+        lea rsi, [okm]
+        mov edx, okm_len
+        xor ebx, ebx
+        mov edi, 2                      ; the message on stderr: stdout is the sound
+        mov eax, 1
+        syscall
+        xor edi, edi
+        mov eax, 60
+        syscall
+
 fail:   mov [no + no_len - 2], r15b
         lea rsi, [no]
         mov edx, no_len
@@ -85,6 +133,8 @@ section .data
 dsp:    db "/dev/dsp", 0
 ok:     db "tone: 1 s of 440 Hz went to /dev/dsp", 10
 ok_len  equ $ - ok
+okm:    db "tone: 1 s of 441 Hz went out at 22050 Hz", 10
+okm_len equ $ - okm
 no:     db "tone: failed at ?", 10
 no_len  equ $ - no
 

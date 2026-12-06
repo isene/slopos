@@ -9,6 +9,10 @@ Editor = glass --class Scribe -- /bin/scribe
 Calendar = glass --class Tock -- /bin/tock
 Sky = glass --class Astro -- /bin/astro
 
+## Games #cc99cc
+Funkeys = glass --class Funkeys -- /bin/funkeys
+Bigger = glass --class Bigger -- /bin/bigger
+
 ## Settings #9999ff
 Terminal settings = glass -- /bin/glassconf
 Window settings = glass -- /bin/tileconf

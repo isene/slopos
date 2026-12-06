@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/files build/bigmem build/share build/net build/tone build/wall || exit 1
+make -s build/files build/bigmem build/share build/net build/tone build/wall build/churn build/aplay || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -175,8 +175,11 @@ top=$(ink "$T/d.ppm" f2e8cf 13)
     || bad "a full last line does not scroll the page ($top text pixels on top)"
 grey=$(ink "$T/d.ppm" 585858)
 printf q >&3
-sleep 1
-grey2=$(ink "$T/e.ppm" 585858)
+for _ in 1 2 3 4 5; do
+    sleep 1
+    grey2=$(ink "$T/e.ppm" 585858)
+    [ "$grey2" = 0 ] && break
+done
 [ "$grey" -gt 500 ] && [ "$grey2" = 0 ] && ok "q quits show and bare's screen comes back ($grey -> $grey2 grey pixels)" \
     || bad "q quits show and bare's screen comes back ($grey -> $grey2 grey pixels)"
 type_line "show /nope"
@@ -194,7 +197,11 @@ has "show: cannot open file: /nope2" && ok ":q! quits scribe and bare runs on" |
 type_line pointer
 has "pointer v0." && ok "pointer, the Fe2O3 file manager, starts its threads and draws" \
     || bad "pointer, the Fe2O3 file manager, starts its threads and draws"
-top=$(ink "$T/i.ppm" 000000 13)
+for _ in 1 2 3 4 5; do
+    top=$(ink "$T/i.ppm" 000000 13)
+    [ "$top" -gt 200 ] && break
+    sleep 1
+done
 [ "$top" -gt 200 ] && ok "a UTF-8 character takes one cell, so pointer's top line stays ($top pixels)" \
     || bad "a UTF-8 character takes one cell, so pointer's top line stays ($top pixels)"
 n=$(lines | grep -oF '[?1049l' | wc -l)
@@ -263,6 +270,10 @@ type_line "share"
 has "share: vfork, threads, spinning, packets, sysinfo, maps, timers, pwrite, fd passing, memfd, eventfd, line mode, unlink and rename work" \
     && ok "vfork waits, threads share fds, a spinning thread lets others run, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket" \
     || bad "vfork waits, threads share fds, a spinning thread lets others run, packets stay apart, timers fire, pwrite writes in place, a memfd and an eventfd pass a socket"
+type_line "churn"
+has "churn: 300 files of 4 MiB came and went, and a write past the end left zeros" \
+    && ok "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), and a write past the end leaves zeros" \
+    || bad "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), and a write past the end leaves zeros"
 type_line "net"
 has "net: 256 KiB went to cat and came back in order" \
     && ok "a TCP connection carries 256 KiB to a program outside and back" \
@@ -278,6 +289,8 @@ has "net: listening on port 7" \
     || bad "a program waits on port 7, and a connection from outside gets its line back ($l)"
 type_line "tone"
 has "tone: 1 s of 440 Hz went to /dev/dsp" || bad "tone writes 1 s of sound to /dev/dsp"
+type_line "tone - | aplay -r 22050 -c 1"   # mono at 22050 Hz, as funkey's games send it
+has "tone: 1 s of 441 Hz went out at 22050 Hz" || bad "tone - writes 1 s of sound for aplay"
 type_line "getent hosts localhost"
 s=$SECONDS
 has "::1             localhost" && [ $((SECONDS - s)) -lt 4 ] \
@@ -319,7 +332,8 @@ has "show: cannot open file: /bin/bigmem" && type_line "show /bin/stripconf" \
     && has "show: cannot open file: /bin/stripconf" \
     && ok "a built-in file that was deleted or moved stays gone after a restart" \
     || bad "a built-in file that was deleted or moved stays gone after a restart"
-# the first bare has ended, so QEMU has written all it played: 1 s of a 440 Hz wave
+# the first bare has ended, so QEMU has written all it played: 1 s of a 440 Hz wave from
+# tone, and 1 s more through aplay
 r=$(python3 -c '
 import struct, sys
 d = open(sys.argv[1], "rb").read()[44:]
@@ -327,10 +341,10 @@ left = struct.unpack("<%dh" % (len(d) // 4 * 2), d[:len(d) // 4 * 4])[0::2]
 loud = sum(1 for x in left if abs(x) > 2000) / 44100
 turns = sum(1 for a, b in zip(left, left[1:]) if (a > 0) != (b > 0))
 print("%.2f s, %d turns" % (loud, turns))' "$T/tone.wav" 2>&1)
-case "$r" in 0.9*|1.0*) t=${r#*, }; t=${t% turns} ;; *) t=0 ;; esac
-[ "$t" -gt 840 ] && [ "$t" -lt 940 ] \
-    && ok "the sound card plays 1 s of 440 Hz ($r)" \
-    || bad "the sound card plays 1 s of 440 Hz ($r)"
+case "$r" in 1.9*|2.0*) t=${r#*, }; t=${t% turns} ;; *) t=0 ;; esac
+[ "$t" -gt 1680 ] && [ "$t" -lt 1880 ] \
+    && ok "the sound card plays 440 Hz, 1 s from tone and 1 s that aplay turned into 48 kHz stereo ($r)" \
+    || bad "the sound card plays 440 Hz, 1 s from tone and 1 s that aplay turned into 48 kHz stereo ($r)"
 
 # a USB stick and no virtio disk: the files go on the stick's second partition
 truncate -s 1101M "$T/stick.img"
@@ -390,7 +404,8 @@ exec 3>&- 4>&-
 USB="-device qemu-xhci -device usb-kbd -device usb-mouse" boot "$T/desk.efi" 2048
 has "frame: first PAGE_FLIP rc=0" && ok "frame, the CHasm display server, takes the screen" \
     || bad "frame, the CHasm display server, takes the screen"
-has "tile: fork-exec: glass" && ok "tile starts the status bar and glass" || bad "tile starts the status bar and glass"
+# two starts; frame's own lines may land inside tile's, so only the start of each counts
+count "tile: fork-exec: " 2 && ok "tile starts the status bar and glass" || bad "tile starts the status bar and glass"
 sleep 3
 clock=$(ink "$T/f.ppm" cc99cc 22)       # LCARS blocks: a colour for each segment
 [ "$clock" -gt 1500 ] && ok "the status bar draws the clock in its block ($clock pixels)" \

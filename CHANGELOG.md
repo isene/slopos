@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.0.39 (2026-12-06)
+
+- Games: Esc, then Funkeys in launch's new Games group, shows funkey's
+  game cards; Enter starts one in a glass. bigger is there too. Both are
+  static builds of funkey.
+- `aplay` (in asm) plays the raw sound funkey's games pipe to it: 16-bit
+  mono or stereo at any rate, turned into the card's 48 kHz stereo.
+  Without a sound card it reads its input to the end, so the game never
+  waits.
+- `/dev/shm`, where glow hands glass each picture of a game.
+- Fix: a deleted file never gave its room back, so a game that draws each
+  frame as a new file used about 3 MB a frame until memory ran out, and
+  bigger ended with "CPU fault 14". A new file now takes the smallest
+  room a deleted one left. A write past a file's end leaves zeros, never
+  what the deleted file had there. Files in `/dev/shm` are dropped at a
+  restart, as those in `/tmp` are.
+- An image too big for the memory the loader gives it restarted the
+  machine at boot with no word why. The loader gives up to 128 MiB now,
+  and `make` refuses an image past that.
+- Two new checks: `churn` puts 2.4 GiB of files through the 1 GiB the
+  files have, then writes past a file's end (each half fails without its
+  fix); the sound check plays 1 s more through aplay.
+
 ## 0.0.38 (2026-12-06)
 
 - The desk wears the LCARS look: the status bar draws each segment as a

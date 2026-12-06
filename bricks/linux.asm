@@ -3466,9 +3466,9 @@ lx_mkent:
 .no:    xor eax, eax
         ret
 
-; lx_move: a new place for file rcx at the end of lx_ram, with room for rdx
-; bytes, twice over. Its old place loses its name, and open files follow.
-; rax = the new entry, 0 when lx_ram is full.
+; lx_move: a new place for file rcx, with room for rdx bytes, twice over: the room
+; of a deleted file when one is big enough, else the end of lx_ram. Its old place
+; loses its name, and open files follow. rax = the new entry, 0 when lx_ram is full.
 lx_move:
         push rbx
         push r12
@@ -3497,14 +3497,18 @@ lx_move:
         mov [lx_ram_used], rax
         mov rax, rbx
         jmp .out
-.new:   lea rax, [r12 + rdx + RAM_HDR + 8]      ; 8: the 0 that ends the list stays
+.new:   call lx_hole
+        mov rdi, rax
+        test rax, rax
+        jnz .fill               ; it keeps the distance to the next entry
+        lea rax, [r12 + rdx + RAM_HDR + 8]      ; 8: the 0 that ends the list stays
         cmp rax, LX_RAM
         ja .full
         lea rdi, [lx_ram + r12]
         lea rax, [rdx + RAM_HDR]
         add [lx_ram_used], rax
         mov [rdi], rax          ; the distance to the next entry
-        mov rax, [rbx + 8]
+.fill:  mov rax, [rbx + 8]
         mov [rdi + 8], rax
         mov eax, [rbx + 16]
         mov [rdi + 16], eax
@@ -3539,6 +3543,37 @@ lx_move:
         pop rbx
         ret
 
+; lx_hole: rax = the smallest place in lx_ram a deleted file left, with room for rdx
+; bytes, or 0. A place a deleted built-in keeps (TOMB) stays, and so does one an open
+; file still reads. It changes rcx rsi rdi r8 r9.
+lx_hole:
+        xor eax, eax
+        mov r8, -1              ; r8 = the smallest room found
+        mov rsi, lx_ram
+.e:     mov rcx, [rsi]
+        jrcxz .r
+        cmp byte [rsi + 24], 0
+        jne .n
+        cmp dword [rsi + 16], TOMB
+        je .n
+        sub rcx, RAM_HDR        ; its room
+        cmp rcx, rdx
+        jb .n
+        cmp rcx, r8
+        jae .n
+        lea rdi, [lx_ofiles]
+        mov r9d, LX_FILES
+.o:     cmp [rdi + F_A], rsi
+        je .n
+        add rdi, F_SIZE
+        dec r9d
+        jnz .o
+        mov r8, rcx
+        mov rax, rsi
+.n:     add rsi, [rsi]
+        jmp .e
+.r:     ret
+
 lx_fwrite:                      ; a file: rax = it, rsi = buf, rdx = n
         push rbx
         mov rbx, rax
@@ -3570,7 +3605,16 @@ lx_fwrite:                      ; a file: rax = it, rsi = buf, rdx = n
 .copy:  mov r9, rcx
         mov eax, [rcx + 20]
         lea rdi, [rcx + rax]
-        add rdi, [rbx + F_POS]
+        mov rcx, [rbx + F_POS]
+        mov r8, [r9 + 8]
+        sub rcx, r8             ; a write past the end leaves zeros between, as on
+        jbe .put                ; Linux, never the bytes a deleted file left there
+        push rdi
+        add rdi, r8
+        xor eax, eax
+        rep stosb
+        pop rdi
+.put:   add rdi, [rbx + F_POS]
         mov rcx, rdx
         mov rax, rdx
         rep movsb
@@ -6461,7 +6505,7 @@ lx_fnext:
         ret
 
 ; lx_dtidy: after a load, drop the places files left behind (removed, renamed, or
-; moved to grow) and the files made under /tmp, and let a file a program made hide
+; moved to grow) and the files made under /tmp and /dev/shm, and let a file a program made hide
 ; the built-in file of the same name.
 lx_dtidy:
         push rbx
@@ -6474,8 +6518,13 @@ lx_dtidy:
         cmp byte [rsi + 24], 0
         je .gone
         cmp dword [rsi + 24], '/tmp'
-        jne .keep
+        jne .shm
         cmp byte [rsi + 28], '/'
+        je .drop
+.shm:   mov rax, '/dev/shm'
+        cmp [rsi + 24], rax
+        jne .keep
+        cmp byte [rsi + 32], '/'
         je .drop
 .keep:  cmp rsi, rdi
         je .same
@@ -8907,12 +8956,14 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXF EXE, "/bin/touch", "programs/touch"
         LXF EXE, "/bin/uptime", "programs/uptime"
         LXF EXE, "/bin/wc", "programs/wc"
+        LXF EXE, "/bin/aplay", "build/aplay"    ; plays sound piped to it (userland/aplay.asm)
 %ifdef BARE
         LXF EXE, "/bin/bigmem", "build/bigmem"  ; a test of program memory (test/bigmem.asm)
         LXF EXE, "/bin/share", "build/share"    ; a test of fd passing, memfd, eventfd, unlink
         LXF EXE, "/bin/net", "build/net"        ; a test of TCP (test/net.asm)
         LXF EXE, "/bin/tone", "build/tone"      ; a test of sound: 1 s of 440 Hz
         LXF EXE, "/bin/wall", "build/wall"      ; a test of the wall around programs
+        LXF EXE, "/bin/churn", "build/churn"    ; a test of room a deleted file gives back
 %endif
 %ifdef DESK
         LXF EXE, "/bin/frame", "programs/frame"
@@ -8922,6 +8973,8 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXF EXE, "/bin/tock", "programs/tock"
         LXF EXE, "/bin/astro", "programs/astro"
         LXF EXE, "/bin/launch", "programs/launch"
+        LXF EXE, "/bin/funkeys", "programs/funkeys"     ; the funkey games' launcher
+        LXF EXE, "/bin/bigger", "programs/bigger"       ; a funkey game
         LXF EXE, "/bin/bits-moonphase", "programs/bits-moonphase"
         LXF EXE, "/bin/bits-cpu", "programs/bits-cpu"
         LXF EXE, "/bin/bits-mem", "programs/bits-mem"
@@ -8934,6 +8987,7 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXDEV FT_TTY, "/dev/tty"
         LXDEV FT_PTM, "/dev/ptmx"
         LXF DIR, "/dev/pts"
+        LXF DIR, "/dev/shm"             ; pictures a program hands glass by name
         LXF DIR, "/proc"                ; glibc finds the main thread's stack here
         LXF DIR, "/proc/self"
         LXTXT "/proc/self/maps", {"ffe000000-1000000000 rw-p 00000000 00:00 0 [stack]", 10}
