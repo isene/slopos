@@ -1,6 +1,8 @@
 // ls: the names in each folder named (this one when none), in columns. -a shows
-// the names that start with a dot, -1 one name a line.
+// the names that start with a dot, -1 one name a line, -r backwards, -l one file a line
+// with its mode, links, owner, size and time (stat reads them, one run per folder).
 reads "/", "./", "../"
+runs "stat"
 uses "opts"
 
 columns(names : List[Str], width : Int) : List[Str] {
@@ -35,8 +37,60 @@ columns(names : List[Str], width : Int) : List[Str] {
 example columns(["a", "bb", "c"], 80).length == 1
 example columns(["a", "bb", "c"], 4).length == 3
 
+// long turns the lines stat printed (mode, links, size, blocks, time, name with tabs
+// between) into ls -l lines, links and size lined up; for a folder the total comes first.
+long(stat : Str, owner : Str, clock : Clock, now : Int, base : Str) : List[Str] {
+  rows : List[List[Str]] = []
+  blocks = 0
+  wl = 1
+  ws = 1
+  for line in stat.split("\n") {
+    f = line.split("\t")
+    if f.length < 6 {
+      continue
+    }
+    rows.push(f)
+    if f.at(3).isInt {
+      blocks = blocks + f.at(3).toInt
+    }
+    if f.at(1).length > wl {
+      wl = f.at(1).length
+    }
+    if f.at(2).length > ws {
+      ws = f.at(2).length
+    }
+  }
+  out : List[Str] = []
+  if base != "" {
+    out.push("total " + (blocks / 2).toStr)
+  }
+  for f in rows {
+    t = 0
+    if f.at(4).isInt {
+      t = f.at(4).toInt
+    }
+    when = clock.dateAs(t, "%b %e %H:%M")
+    if now - t > 15552000 || t > now {
+      when = clock.dateAs(t, "%b %e  %Y")
+    }
+    out.push(f.at(0) + " " + f.at(1).padLeft(wl) + " " + owner + " " + owner + " " + f.at(2).padLeft(ws) + " " + when + " " + short(f.at(5), base))
+  }
+  out
+}
+
+// short is the name ls shows for path: the part after the folder it was asked about.
+short(path : Str, d : Str) : Str {
+  if d != "" && path.startsWith(d) {
+    return path.slice(d.length)
+  }
+  path
+}
+
+example short("src/a.txt", "src/") == "a.txt"
+example short("a.txt", "") == "a.txt"
+
 main(sys) {
-  o = opts.parse(sys.args, "a|all 1", "")
+  o = opts.parse(sys.args, "a|all 1 l r|reverse", "")
   if o.bad != "" {
     fail("ls: " + o.bad)
   }
@@ -44,17 +98,61 @@ main(sys) {
   if dirs.length == 0 {
     dirs = ["./"]
   }
+  owner = sys.env.var("USER")
+  if owner == "" {
+    owner = "root"
+  }
+  bad = false
   for d in dirs {
-    if dirs.length > 1 {
-      sys.screen.print(d + ":")
-    }
     names : List[Str] = []
-    for n in sys.files.list(d) {
-      if opts.has(o, "a") || !n.startsWith(".") {
-        names.push(n)
+    base = d
+    dir = sys.files.exists(d) && (d.endsWith("/") || sys.files.exists(d + "/"))
+    if dir {
+      if dirs.length > 1 {
+        sys.screen.print(d + ":")
       }
+      if !base.endsWith("/") {
+        base = base + "/"
+      }
+      for n in sys.files.list(base) {
+        if opts.has(o, "a") || !n.startsWith(".") {
+          names.push(n)
+        }
+      }
+    } else if sys.files.exists(d) {
+      names.push(d)
+      base = ""
+    } else {
+      sys.screen.error("ls: no such file: " + d)
+      bad = true
+      continue
     }
-    if opts.has(o, "1") {
+    if opts.has(o, "r") {
+      back : List[Str] = []
+      i = names.length - 1
+      while i >= 0 {
+        back.push(names.at(i))
+        i = i - 1
+      }
+      names = back
+    }
+    if opts.has(o, "l") {
+      args = ["-c", "%A\t%h\t%s\t%b\t%Y\t%n"]
+      for n in names {
+        p = base + n
+        if p.endsWith("/") && p.length > 1 {
+          p = p.slice(0, p.length - 1)
+        }
+        args.push(p)
+      }
+      text = ""
+      if names.length > 0 {
+        text = sys.programs.output("stat", args, "")
+      }
+      for l in long(text, owner, sys.clock, sys.clock.now, base) {
+        sys.screen.print(l)
+      }
+    } else if opts.has(o, "1") {
       for n in names {
         sys.screen.print(n)
       }
@@ -63,5 +161,8 @@ main(sys) {
         sys.screen.print(line)
       }
     }
+  }
+  if bad {
+    exit(2)
   }
 }

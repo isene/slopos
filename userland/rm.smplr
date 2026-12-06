@@ -1,15 +1,66 @@
-// rm: delete each file named.
-reads args
-writes args
+// rm: delete each file named. -r deletes a folder and all in it, -f says nothing of a
+// name that is not there and is not an error then.
+reads "/", "./", "../"
+writes "/", "./", "../"
+uses "opts"
+
+// bare is path without the "/" it may end in.
+bare(p : Str) : Str {
+  f = p
+  while f.length > 1 && f.endsWith("/") {
+    f = f.slice(0, f.length - 1)
+  }
+  f
+}
+
+example bare("a/b//") == "a/b"
+example bare("/") == "/"
+
+// all deletes the folder at path and everything in it.
+all(files : Files, path : Str) !IO {
+  for n in files.list(path) {
+    p = path + "/" + n
+    if n.endsWith("/") {
+      all(files, bare(p))
+    } else {
+      files.delete(p)
+    }
+  }
+  files.delete(path)
+}
 
 main(sys) {
-  if sys.args.length == 0 {
-    fail("usage: rm file ...")
+  o = opts.parse(sys.args, "r|R|recursive f|force", "")
+  if o.bad != "" || (o.rest.length == 0 && !opts.has(o, "f")) {
+    fail("usage: rm [-rf] file ...")
   }
-  for f in sys.args {
-    if !sys.files.exists(f) {
-      fail("rm: no such file: " + f)
+  bad = false
+  for a in o.rest {
+    if !sys.files.exists(a) {
+      if !opts.has(o, "f") {
+        sys.screen.error("rm: no such file: " + a)
+        bad = true
+      }
+      continue
     }
-    sys.files.delete(f)
+    if sys.files.exists(bare(a) + "/") {
+      if !opts.has(o, "r") {
+        sys.screen.error("rm: " + a + " is a folder; -r deletes it")
+        bad = true
+        continue
+      }
+      f = bare(a)
+      if f == "/" || f == "." || f == ".." {
+        sys.screen.error("rm: will not delete " + a)
+        bad = true
+        continue
+      }
+      all(sys.files, f)
+    } else {
+      sys.files.delete(a)
+    }
+  }
+  if bad {
+    exit(1)
   }
 }

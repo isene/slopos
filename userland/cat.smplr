@@ -1,14 +1,72 @@
 // cat: each file named, one after the other, or what comes in when none is named.
+// -n numbers the lines, as Linux's cat does: six wide, then a tab.
 reads args
 
-main(sys) {
-  if sys.args.length == 0 {
-    sys.screen.part(sys.stdin)
+// numbered puts a number in front of each line of text, counting on from `start`.
+numbered(text : Str, start : Int) : Str {
+  lines = text.split("\n")
+  end = text.endsWith("\n")
+  if end {
+    lines.remove(lines.length - 1)
   }
-  for f in sys.args {
-    if !sys.files.exists(f) {
-      fail("cat: no such file: " + f)
+  out : List[Str] = []
+  for i in 0..lines.length {
+    out.push((start + i).toStr.padLeft(6) + "\t" + lines.at(i))
+  }
+  t = out.join("\n")
+  if end {
+    t = t + "\n"
+  }
+  t
+}
+
+example numbered("a\nb\n", 1) == "     1\ta\n     2\tb\n"
+example numbered("x", 5) == "     5\tx"
+
+// lines counts the lines of text, a last one with no new line too.
+lines(text : Str) : Int {
+  if text == "" {
+    return 0
+  }
+  n = text.split("\n").length
+  if text.endsWith("\n") {
+    n = n - 1
+  }
+  n
+}
+
+example lines("a\nb\n") == 2
+example lines("") == 0
+
+main(sys) {
+  num = false
+  files : List[Str] = []
+  for a in sys.args {
+    if a == "-n" {
+      num = true
+    } else {
+      files.push(a)
     }
-    sys.screen.part(sys.files.read(f)?)
+  }
+  if files.length == 0 {
+    files.push("-")
+  }
+  next = 1
+  for f in files {
+    text = ""
+    if f == "-" {
+      text = sys.stdin
+    } else {
+      if !sys.files.exists(f) {
+        fail("cat: no such file: " + f)
+      }
+      text = sys.files.read(f)?
+    }
+    if num {
+      sys.screen.part(numbered(text, next))
+      next = next + lines(text)
+    } else {
+      sys.screen.part(text)
+    }
   }
 }

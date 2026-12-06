@@ -1,15 +1,84 @@
-// cp: copy a file, byte for byte.
-reads args
-writes args
+// cp: copy a file, byte for byte. cp a b dir copies into dir; -r copies a folder and
+// all in it (-a and -R do too).
+reads "/", "./", "../"
+writes "/", "./", "../"
+runs "mkdir"
+uses "opts"
 
-main(sys) {
-  if sys.args.length != 2 {
-    fail("usage: cp from to")
+// bare is path without the "/" it may end in.
+bare(p : Str) : Str {
+  f = p
+  while f.length > 1 && f.endsWith("/") {
+    f = f.slice(0, f.length - 1)
   }
-  b = sys.files.readBytes(sys.args.at(0))
+  f
+}
+
+example bare("a/b//") == "a/b"
+
+// last is the last part of path: "c" for "a/b/c/".
+last(p : Str) : Str {
+  parts = bare(p).split("/")
+  parts.at(parts.length - 1)
+}
+
+example last("a/b/c/") == "c"
+example last("f") == "f"
+
+one(files : Files, from : Str, to : Str) !IO {
+  b = files.readBytes(from)
   out : List[Int] = []
   for i in 0..b.length {
     out.push(b.at(i))
   }
-  sys.files.writeBytes(sys.args.at(1), out)
+  files.writeBytes(to, out)
+}
+
+// tree copies the folder from and all in it to a new folder to.
+tree(files : Files, programs : Programs, from : Str, to : Str) !IO {
+  programs.run("mkdir", ["-p", to])
+  for n in files.list(from + "/") {
+    if n.endsWith("/") {
+      tree(files, programs, from + "/" + bare(n), to + "/" + bare(n))
+    } else {
+      one(files, from + "/" + n, to + "/" + n)
+    }
+  }
+}
+
+main(sys) {
+  o = opts.parse(sys.args, "r|R|recursive a|archive p f|force v", "")
+  if o.bad != "" || o.rest.length < 2 {
+    fail("usage: cp [-r] from ... to")
+  }
+  deep = opts.has(o, "r") || opts.has(o, "a")
+  to = o.rest.at(o.rest.length - 1)
+  froms = o.rest.slice(0, o.rest.length - 1)
+  into = sys.files.exists(bare(to) + "/")
+  if froms.length > 1 && !into {
+    fail("cp: " + to + " is no folder")
+  }
+  bad = false
+  for f in froms {
+    dest = to
+    if into {
+      dest = bare(to) + "/" + last(f)
+    }
+    if sys.files.exists(bare(f) + "/") {
+      if !deep {
+        sys.screen.error("cp: " + f + " is a folder; -r copies it")
+        bad = true
+      } else {
+        tree(sys.files, sys.programs, bare(f), dest)
+      }
+    } else if !sys.files.exists(f) {
+      sys.screen.error("cp: no such file: " + f)
+      bad = true
+    } else {
+      one(sys.files, f, dest)
+    }
+  }
+  if bad {
+    exit(1)
+  }
 }

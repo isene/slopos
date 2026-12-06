@@ -1,30 +1,89 @@
 // grep: the lines that match a pattern, in each file named or in what comes in.
 // -i ignores case, -v gives the lines that do not match, -n puts the line number first,
-// -c gives only how many lines matched.
+// -c gives only how many lines matched, -q prints nothing and only answers by its exit
+// status, -l names the files that have a match, -w and -x match whole words or lines,
+// -F takes the pattern as plain text, -e gives the pattern, -h and -H leave out or put
+// in the file names, -s says nothing of files that are not there. -E is the default.
 reads args
 uses "opts"
 
-main(sys) {
-  o = opts.parse(sys.args, "i v n c", "")
-  if o.bad != "" || o.rest.length == 0 {
-    fail("usage: grep [-ivnc] pattern [file ...]")
+// plain makes text a pattern that matches only that text.
+plain(t : Str) : Str {
+  out = ""
+  for i in 0..t.length {
+    c = t.at(i)
+    if ".^$*+?()[]{}|\\/".contains(c) {
+      out = out + "\\"
+    }
+    out = out + c
   }
-  p = o.rest.at(0)
+  out
+}
+
+example plain("a.b*") == "a\\.b\\*"
+
+main(sys) {
+  o = opts.parse(sys.args, "i v n c q|quiet|silent l E F x w s h H", "e")
+  rest = o.rest
+  // a pattern of one line never holds a newline, so "\n" says -e was not given
+  p = opts.get(o, "e", "\n")
+  if p == "\n" {
+    if rest.length == 0 {
+      fail("usage: grep [-ivncqlwxFhHs] [-e pattern] pattern [file ...]")
+    }
+    p = rest.at(0)
+    rest = rest.slice(1)
+  }
+  if o.bad != "" {
+    fail("usage: grep [-ivncqlwxFhHs] [-e pattern] pattern [file ...]")
+  }
+  if opts.has(o, "F") {
+    p = plain(p)
+  }
+  if opts.has(o, "w") {
+    p = "\\b(?:" + p + ")\\b"
+  }
+  if opts.has(o, "x") {
+    p = "^(?:" + p + ")$"
+  }
   if opts.has(o, "i") {
     p = "(?i)" + p
   }
-  files = o.rest.slice(1)
+  files = rest
+  names = files.length > 1
+  if opts.has(o, "h") {
+    names = false
+  }
+  if opts.has(o, "H") {
+    names = true
+  }
+  quiet = opts.has(o, "q")
   texts : List[Str] = []
   if files.length == 0 {
     texts.push(sys.stdin)
-    files.push("")
+    files.push("(standard input)")
   } else {
     for f in files {
-      texts.push(sys.files.read(f)?)
+      if f == "-" {
+        texts.push(sys.stdin)
+      } else if sys.files.exists(f) {
+        texts.push(sys.files.read(f)?)
+      } else {
+        texts.push("")
+      }
     }
   }
   found = 0
+  bad = false
   for k in 0..files.length {
+    f = files.at(k)
+    if f != "-" && f != "(standard input)" && !sys.files.exists(f) {
+      if !opts.has(o, "s") {
+        sys.screen.error("grep: " + f + ": no such file")
+      }
+      bad = true
+      continue
+    }
     lines = texts.at(k).split("\n")
     if texts.at(k).endsWith("\n") {
       lines.remove(lines.length - 1)
@@ -34,10 +93,17 @@ main(sys) {
       l = lines.at(i)
       if l.reTest(p) != opts.has(o, "v") {
         hits = hits + 1
+        if quiet {
+          exit(0)
+        }
+        if opts.has(o, "l") {
+          sys.screen.print(f)
+          break
+        }
         if !opts.has(o, "c") {
           pre = ""
-          if files.length > 1 {
-            pre = files.at(k) + ":"
+          if names {
+            pre = f + ":"
           }
           if opts.has(o, "n") {
             pre = pre + (i + 1).toStr + ":"
@@ -46,14 +112,17 @@ main(sys) {
         }
       }
     }
-    if opts.has(o, "c") {
-      if files.length > 1 {
-        sys.screen.print(files.at(k) + ":" + hits.toStr)
+    if opts.has(o, "c") && !opts.has(o, "l") {
+      if names {
+        sys.screen.print(f + ":" + hits.toStr)
       } else {
         sys.screen.print(hits.toStr)
       }
     }
     found = found + hits
+  }
+  if bad {
+    exit(2)
   }
   if found == 0 {
     exit(1)

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.89 (2026-12-06)
+
+- The Simpler tools take the options scripts use most:
+  - `rm` -r and -f, `cp` -r (and copies several files into a folder),
+    `mv` into a folder, `ls` -l and -r.
+  - `grep` -q, -l, -w, -x, -F, -e, -h, -H and -s.
+  - `sort` -t and -k, `uniq` -d and -u, `head` -c, `tail` -n +N,
+    `cat` -n, `seq` -s and -w, `tr` -s, `du` -h.
+  - `date` +FORMAT (with %s) and -d @SECONDS.
+- Two new checks run most of them.
+
 ## 0.0.88 (2026-12-06)
 
 - A wall between bricks: each brick's memory starts on a page of its

@@ -1,9 +1,12 @@
 // uniq: what comes in, or the file named, with each run of the same line kept once.
-// -c puts how many times it came in front.
+// -c puts how many times it came in front, -d keeps only lines that came more than
+// once, -u only lines that came once.
 reads args
 uses "opts"
 example "a\na\nb\na\n", "a\nb\na"
 example "a\na\nb\n", "      2 a\n      1 b", "-c"
+example "a\na\nb\n", "a", "-d"
+example "a\na\nb\n", "b", "-u"
 
 Run = type { line : Str, times : Int }
 
@@ -31,9 +34,9 @@ example squeeze("a\na\nb\n").at(0).times == 2
 example squeeze("").length == 0
 
 main(sys) {
-  o = opts.parse(sys.args, "c|count", "")
+  o = opts.parse(sys.args, "c|count d|repeated u|unique", "")
   if o.bad != "" || o.rest.length > 1 {
-    fail("usage: uniq [-c] [file]")
+    fail("usage: uniq [-cdu] [file]")
   }
   text = ""
   if o.rest.length == 0 {
@@ -42,6 +45,9 @@ main(sys) {
     text = sys.files.read(o.rest.at(0))?
   }
   for r in squeeze(text) {
+    if (opts.has(o, "d") && r.times == 1) || (opts.has(o, "u") && r.times > 1) {
+      continue
+    }
     if opts.has(o, "c") {
       sys.screen.print(r.times.toStr.padLeft(7) + " " + r.line)
     } else {

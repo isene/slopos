@@ -1,8 +1,10 @@
 // tr: what comes in, with each character of the first set swapped for the one at the
 // same place in the second; when the second is shorter, its last character fills in.
 // a-z is a range, \n a new line, \t a tab, \\ a backslash. -d deletes the first set.
+// -s squeezes a run of one character of the last set given into one.
 example "hello\n", "HELLO", "a-z", "A-Z"
 example "a-b-c\n", "abc", "-d", "-"
+example "heello  you\n", "hello you\n", "-s", "e "
 
 expand(set : Str) : List[Str] {
   out : List[Str] = []
@@ -63,15 +65,58 @@ swap(text : Str, from : List[Str], to : List[Str], del : Bool) : Str {
 example swap("abc", ["a", "b"], ["x"], false) == "xxc"
 example swap("abc", ["b"], [], true) == "ac"
 
+// squeeze makes each run of one character of `set` one character.
+squeeze(text : Str, set : List[Str]) : Str {
+  m = Map[Str]()
+  for c in set {
+    m.set(c, c)
+  }
+  out : List[Str] = []
+  last = ""
+  for i in 0..text.length {
+    c = text.at(i)
+    if !(c == last && m.has(c)) {
+      out.push(c)
+    }
+    last = c
+  }
+  out.join("")
+}
+
+example squeeze("aabbcc", ["a", "c"]) == "abbc"
+
 main(sys) {
-  a = sys.args
-  del = a.length == 2 && a.at(0) == "-d"
-  if !del && (a.length != 2 || a.at(1) == "") {
-    fail("usage: tr set1 set2, or tr -d set")
+  del = false
+  sq = false
+  sets : List[Str] = []
+  for x in sys.args {
+    if sets.length == 0 && x.length > 1 && x.startsWith("-") && x.slice(1).replace("d", "").replace("s", "") == "" {
+      del = del || x.contains("d")
+      sq = sq || x.contains("s")
+    } else {
+      sets.push(x)
+    }
   }
+  usage = "usage: tr [-s] set1 set2, tr -d [-s] set1 [set2], or tr -s set"
+  text = sys.stdin
   if del {
-    sys.screen.part(swap(sys.stdin, expand(a.at(1)), [], true))
+    if sets.length < 1 || sets.length > 2 || (sets.length == 2 && !sq) {
+      fail(usage)
+    }
+    text = swap(text, expand(sets.at(0)), [], true)
+    if sq && sets.length == 2 {
+      text = squeeze(text, expand(sets.at(1)))
+    }
+  } else if sq && sets.length == 1 {
+    text = squeeze(text, expand(sets.at(0)))
   } else {
-    sys.screen.part(swap(sys.stdin, expand(a.at(0)), expand(a.at(1)), false))
+    if sets.length != 2 || sets.at(1) == "" {
+      fail(usage)
+    }
+    text = swap(text, expand(sets.at(0)), expand(sets.at(1)), false)
+    if sq {
+      text = squeeze(text, expand(sets.at(1)))
+    }
   }
+  sys.screen.part(text)
 }

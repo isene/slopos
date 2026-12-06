@@ -1,9 +1,12 @@
 // sort: the lines of each file named, or of what comes in, in order. -r backwards,
-// -n by the number each line starts with, -u each line once.
+// -n by the number each line starts with, -u each line once. -t gives the field
+// separator (blanks when none), -k N or N,M sorts by fields N to M (2n: by number).
 reads args
 uses "opts"
 example "b\na\nc\n", "a\nb\nc"
 example "10\n9\n-1\n", "-1\n9\n10", "-n"
+example "a 3\nb 1\nc 2\n", "b 1\nc 2\na 3", "-k", "2"
+example "x:10\ny:9\n", "y:9\nx:10", "-t", ":", "-k", "2n"
 
 lines_of(text : Str) : List[Str] {
   out : List[Str] = []
@@ -40,24 +43,68 @@ example leading(" 42 apples") == 42
 example leading("-7") == -7
 example leading("x") == 0
 
-order(lines : List[Str], num : Bool, back : Bool, once : Bool) : List[Str] {
-  keyed : List[Str] = []
-  for l in lines {
-    if num {
-      keyed.push((leading(l) + 4611686018427387904).toStr.padLeft(20) + l)
-    } else {
-      keyed.push(l)
-    }
+// fields are the parts of line between sep, or between runs of blanks when sep is "".
+fields(line : Str, sep : Str) : List[Str] {
+  if sep != "" {
+    return line.split(sep)
   }
   out : List[Str] = []
-  for k in keyed.sort {
-    l = k
-    if num {
-      l = k.slice(20)
+  for w in line.replace("\t", " ").split(" ") {
+    if w != "" {
+      out.push(w)
     }
-    if !once || out.length == 0 || out.at(out.length - 1) != l {
+  }
+  out
+}
+
+example fields("  a  b c", "") == ["a", "b", "c"]
+example fields("a::b", ":") == ["a", "", "b"]
+
+// key is fields from to upto of line (1 is the first; upto 0 runs to the end).
+key(line : Str, sep : Str, from : Int, upto : Int) : Str {
+  if from == 0 {
+    return line
+  }
+  f = fields(line, sep)
+  last = f.length
+  if upto > 0 && upto < last {
+    last = upto
+  }
+  if from > last {
+    return ""
+  }
+  j = " "
+  if sep != "" {
+    j = sep
+  }
+  f.slice(from - 1, last).join(j)
+}
+
+example key("a b c", "", 2, 0) == "b c"
+example key("a:b:c", ":", 2, 2) == "b"
+example key("a", "", 3, 0) == ""
+
+// order sorts lines; each is keyed as its key, a tab, the line and its place, so equal
+// keys fall back on the whole line and the place gives the line back.
+order(lines : List[Str], num : Bool, back : Bool, once : Bool, sep : Str, from : Int, upto : Int) : List[Str] {
+  keyed : List[Str] = []
+  for i in 0..lines.length {
+    l = lines.at(i)
+    k = key(l, sep, from, upto)
+    if num {
+      k = (leading(k) + 4611686018427387904).toStr.padLeft(20)
+    }
+    keyed.push(k + "\t" + l + i.toStr.padLeft(10))
+  }
+  out : List[Str] = []
+  last = ""
+  for k in keyed.sort {
+    l = lines.at(k.slice(k.length - 10).trim.toInt)
+    part = k.slice(0, k.length - 11 - l.length)
+    if !once || out.length == 0 || part != last {
       out.push(l)
     }
+    last = part
   }
   if back {
     r : List[Str] = []
@@ -71,14 +118,39 @@ order(lines : List[Str], num : Bool, back : Bool, once : Bool) : List[Str] {
   out
 }
 
-example order(["b", "a", "c"], false, false, false) == ["a", "b", "c"]
-example order(["10", "9", "-1"], true, false, false) == ["-1", "9", "10"]
-example order(["a", "b", "a"], false, true, true) == ["b", "a"]
+example order(["b", "a", "c"], false, false, false, "", 0, 0) == ["a", "b", "c"]
+example order(["10", "9", "-1"], true, false, false, "", 0, 0) == ["-1", "9", "10"]
+example order(["a", "b", "a"], false, true, true, "", 0, 0) == ["b", "a"]
+example order(["1 b", "1 a"], true, false, true, "", 0, 0) == ["1 a"]
 
 main(sys) {
-  o = opts.parse(sys.args, "r|reverse n|numeric-sort u|unique", "")
+  o = opts.parse(sys.args, "r|reverse n|numeric-sort u|unique", "t|field-separator k|key")
   if o.bad != "" {
-    fail("usage: sort [-r] [-n] [-u] [file ...]")
+    fail("usage: sort [-rnu] [-t sep] [-k from[,to]] [file ...]")
+  }
+  num = opts.has(o, "n")
+  back = opts.has(o, "r")
+  from = 0
+  upto = 0
+  spec = opts.get(o, "k", "")
+  if spec != "" {
+    if spec.contains("n") {
+      num = true
+    }
+    if spec.contains("r") {
+      back = true
+    }
+    parts = spec.split(",")
+    a = leading(parts.at(0).split(".").at(0))
+    b = 0
+    if parts.length > 1 {
+      b = leading(parts.at(1).split(".").at(0))
+    }
+    if a < 1 {
+      fail("sort: a key starts at field 1 or later: " + spec)
+    }
+    from = a
+    upto = b
   }
   text = ""
   if o.rest.length == 0 {
@@ -91,7 +163,7 @@ main(sys) {
     }
     text = text + t
   }
-  for l in order(lines_of(text), opts.has(o, "n"), opts.has(o, "r"), opts.has(o, "u")) {
+  for l in order(lines_of(text), num, back, opts.has(o, "u"), opts.get(o, "t", ""), from, upto) {
     sys.screen.print(l)
   }
 }

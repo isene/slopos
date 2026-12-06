@@ -1,9 +1,35 @@
-// mv: give a file a new name or place.
-writes args
+// mv: give a file a new name or place. mv a b dir moves them into dir.
+reads "/", "./", "../"
+writes "/", "./", "../"
+uses "opts"
+
+// bare is path without the "/" it may end in.
+bare(p : Str) : Str {
+  f = p
+  while f.length > 1 && f.endsWith("/") {
+    f = f.slice(0, f.length - 1)
+  }
+  f
+}
+
+example bare("d//") == "d"
 
 main(sys) {
-  if sys.args.length != 2 {
-    fail("usage: mv from to")
+  o = opts.parse(sys.args, "f|force i n v", "")
+  if o.bad != "" || o.rest.length < 2 {
+    fail("usage: mv from ... to")
   }
-  sys.files.rename(sys.args.at(0), sys.args.at(1))
+  to = o.rest.at(o.rest.length - 1)
+  into = sys.files.exists(bare(to) + "/")
+  if o.rest.length > 2 && !into {
+    fail("mv: " + to + " is no folder")
+  }
+  for f in o.rest.slice(0, o.rest.length - 1) {
+    if into {
+      parts = bare(f).split("/")
+      sys.files.rename(f, bare(to) + "/" + parts.at(parts.length - 1))
+    } else {
+      sys.files.rename(f, to)
+    }
+  }
 }

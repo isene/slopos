@@ -1,4 +1,5 @@
 // head: the first lines of each file named, or of what comes in (-n how many, 10).
+// -c gives the first bytes instead.
 // What comes in is read a line at a time, so head stops when it has enough.
 reads args
 uses "opts"
@@ -16,6 +17,17 @@ first(text : Str, n : Int) : List[Str] {
 
 example first("a\nb\nc\n", 2) == ["a", "b"]
 example first("a\n", 5) == ["a"]
+
+// cut is the first n characters of text.
+cut(text : Str, n : Int) : Str {
+  if n >= text.length {
+    return text
+  }
+  text.slice(0, n)
+}
+
+example cut("abc", 2) == "ab"
+example cut("abc", 9) == "abc"
 
 // -5 is short for -n 5
 short(args : List[Str]) : List[Str] {
@@ -35,9 +47,19 @@ example short(["-2", "f"]) == ["-n", "2", "f"]
 example short(["-n", "3"]) == ["-n", "3"]
 
 main(sys) {
-  o = opts.parse(short(sys.args), "", "n|lines")
-  if o.bad != "" || !opts.get(o, "n", "10").isInt {
-    fail("usage: head [-n lines] [file ...]")
+  o = opts.parse(short(sys.args), "", "n|lines c|bytes")
+  if o.bad != "" || !opts.get(o, "n", "10").isInt || !opts.get(o, "c", "0").isInt {
+    fail("usage: head [-n lines] [-c bytes] [file ...]")
+  }
+  if opts.get(o, "c", "") != "" {
+    c = opts.get(o, "c", "0").toInt
+    if o.rest.length == 0 {
+      sys.screen.part(cut(sys.stdin, c))
+    }
+    for f in o.rest {
+      sys.screen.part(cut(sys.files.read(f)?, c))
+    }
+    return
   }
   n = opts.get(o, "n", "10").toInt
   if o.rest.length == 0 {

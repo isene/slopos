@@ -1,4 +1,5 @@
 // tail: the last lines of each file named, or of what comes in (-n how many, 10).
+// -n +N starts at line N instead.
 reads args
 uses "opts"
 
@@ -15,6 +16,35 @@ last(text : Str, n : Int) : List[Str] {
 
 example last("a\nb\nc\n", 2) == ["b", "c"]
 example last("a\n", 5) == ["a"]
+
+// from: the lines of text from line n (the first is 1) to the end.
+from(text : Str, n : Int) : List[Str] {
+  lines = text.split("\n")
+  if text.endsWith("\n") {
+    lines.remove(lines.length - 1)
+  }
+  if n <= 1 {
+    return lines
+  }
+  if n > lines.length {
+    return []
+  }
+  lines.slice(n - 1)
+}
+
+example from("a\nb\nc\n", 2) == ["b", "c"]
+example from("a\n", 3).length == 0
+
+// pick: the lines tail prints of text, for the value of -n.
+pick(text : Str, v : Str) : List[Str] {
+  if v.startsWith("+") {
+    return from(text, v.slice(1).toInt)
+  }
+  last(text, v.toInt)
+}
+
+example pick("a\nb\nc\n", "+2") == ["b", "c"]
+example pick("a\nb\nc\n", "1") == ["c"]
 
 // -5 is short for -n 5
 short(args : List[Str]) : List[Str] {
@@ -38,9 +68,9 @@ main(sys) {
   if o.bad != "" || !opts.get(o, "n", "10").isInt {
     fail("usage: tail [-n lines] [file ...]")
   }
-  n = opts.get(o, "n", "10").toInt
+  n = opts.get(o, "n", "10")
   if o.rest.length == 0 {
-    for l in last(sys.stdin, n) {
+    for l in pick(sys.stdin, n) {
       sys.screen.print(l)
     }
   }
@@ -48,7 +78,7 @@ main(sys) {
     if o.rest.length > 1 {
       sys.screen.print("==> " + f + " <==")
     }
-    for l in last(sys.files.read(f)?, n) {
+    for l in pick(sys.files.read(f)?, n) {
       sys.screen.print(l)
     }
   }

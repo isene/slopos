@@ -382,6 +382,14 @@ type_line "dash -c 'lspci | sed -n 1p | sed s/^/PC/'"
 seen "PC00:00.0 host bridge [0600]: Intel 8086:1237" \
     && ok "lspci lists the cards from /proc/pci: QEMU's host bridge comes first" \
     || bad "lspci lists the cards from /proc/pci: QEMU's host bridge comes first"
+type_line "dash -c 'cd /tmp; mkdir -p od/s; echo a > od/s/f; cp -r od oe; rm -r od; echo RM\$(ls -1 oe/s)\$(ls od 2>/dev/null | wc -l); ls -l oe/s | sed s/^/LL/; mv oe/s/f oe/; echo MV\$(ls oe/f); rm -rf oe nothere; echo RF\$?'"
+seen "RMf0" && seen_re "LL-.* 2 .* f" && seen "MVoe/f" && seen "RF0" \
+    && ok "cp -r copies a folder, rm -r deletes one, ls -l shows a file's size, mv moves into a folder" \
+    || bad "cp -r copies a folder, rm -r deletes one, ls -l shows a file's size, mv moves into a folder"
+type_line "dash -c 'printf \"b 2\\na 10\\nc 1\\n\" | sort -k2n | sed -n 1p | sed s/^/SK/; printf \"x\\nx\\ny\\n\" | uniq -d | sed s/^/UQ/; echo GW\$(printf \"cat\\ncatalog\\n\" | grep -cw cat) HC\$(echo hello | head -c 3) DT\$(date -d @0 +%Y) SQ\$(seq -s , 3) TR\$(echo aabbcc | tr -s ab) TL\$(seq 3 | tail -n +2)'"
+seen "SKc 1" && seen "UQx" && seen "GW1 HChel DT1970 SQ1,2,3 TRabcc TL2 3" \
+    && ok "sort -k, uniq -d, grep -w, head -c, date +FORMAT, seq -s, tr -s and tail -n +N" \
+    || bad "sort -k, uniq -d, grep -w, head -c, date +FORMAT, seq -s, tr -s and tail -n +N"
 type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r < /proc/\$!/stat; echo TICKS \$((u + s)); kill \$!'"
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \
