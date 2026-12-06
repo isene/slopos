@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.102 (2026-12-07)
+
+- The wifi brick joins a network: a line `name=...` in `/etc/wifi`
+  on the boot disk names it. After the scan the brick picks the best
+  one by that name (2.4 GHz first, then the strongest), says hello
+  (authentication), joins (association) and waits for the network's
+  first key message. Then the card sleeps: the password step (WPA2)
+  comes next.
+
 ## 0.0.101 (2026-12-06)
 
 - The wifi brick scans: after the setup it sends the commands Linux

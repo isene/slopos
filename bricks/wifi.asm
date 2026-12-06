@@ -4,9 +4,10 @@
 ; the rings it talks through, and starts the firmware. It reads the card on each TICK
 ; until the firmware is alive, gives it the radio's settings (the PNVM), sets it up,
 ; reads the card's address and scans every channel once, naming each network it hears
-; (about 4 s). Then it stops the firmware and puts the card to sleep (D3hot): joining a
-; network comes later. With no firmware on the boot disk the card sleeps at once. With
-; no card, a TICK is one compare.
+; (about 4 s). If /etc/wifi names one (a line "name=..."), it joins the best one by that
+; name, up to the network's first key message: the password step comes later. Then it
+; stops the firmware and puts the card to sleep (D3hot). With no firmware on the boot
+; disk the card sleeps at once. With no card, a TICK is one compare.
 WF_IO    equ 0xFFFF818000000000 ; where the card's registers show (PML4 slot 259)
 WF_RBN   equ 256                ; entries in each ring of buffers in
 WF_RBS   equ 64                 ; buffers in, 4 KiB each
@@ -15,10 +16,11 @@ WF_FWMAX equ 0x220000           ; room for the firmware's parts, each on pages o
 WF_IMLMAX equ 0x4000            ; room for its image loader
 WF_SCRN  equ 1724               ; the scratch page the firmware boots from: its size,
 WF_DRAM  equ 124                ; and where the parts' addresses start in it: umac, lmac,
-WF_WAIT  equ 1000               ; then paging, 64 each. TICKs to wait for the firmware
+WF_WAIT  equ 2000               ; then paging, 64 each. TICKs to wait for the firmware
 WF_CMDS  equ 16                 ; commands kept, 2 KiB each
-WF_ROWS  equ 13                 ; steps in wf_talk
-WF_END   equ WF_ROWS + 3         ; the state after the last step
+WF_ROWS  equ 22                 ; steps in wf_talk
+WF_JOIN  equ 16                 ; the state once the scan has ended
+WF_END   equ WF_ROWS + 3        ; the state after the last step
 WF_NETS  equ 64                 ; networks the scan remembers
 WF_PNVMAX equ 0x10000           ; room for the PNVM's pieces, each on pages of its own
 
@@ -77,6 +79,9 @@ wf_start:
         jmp .out                ; no card
 .found: mov [wf_fn], r12d
         mov [wf_slot], ebx
+        call wf_conf
+        lea r8, [wf_fwname]
+        mov r9d, wf_fwname_n
         call wf_find
         jnc .fw
         mov esi, 3              ; no firmware: D3hot
@@ -152,8 +157,8 @@ wf_start:
         pop rbx
         ret
 
-; wf_find: find the firmware among the files on the boot disk. rsi = its first byte,
-; rcx = its length; CF if it is not there.
+; wf_find: find the file named r8 (r9d bytes with the 0) among the files on the boot
+; disk. rsi = its first byte, rcx = its length; CF if it is not there.
 wf_find:
         cmp qword [files_n], 0
         je .no
@@ -164,8 +169,8 @@ wf_find:
         test rax, rax
         jz .no
         lea rsi, [rdx + 24]     ; its name
-        lea rdi, [wf_fwname]
-        mov ecx, wf_fwname_n
+        mov rdi, r8
+        mov ecx, r9d
         repe cmpsb
         je .yes
         add rdx, rax
@@ -177,6 +182,45 @@ wf_find:
         ret
 .no:    stc
         ret
+
+; wf_conf: read /etc/wifi, if the boot disk has it: a line "name=..." names the network
+; to join (at most 32 bytes).
+wf_conf:
+        lea r8, [wf_wifin]
+        mov r9d, wf_wifin_n
+        call wf_find
+        jc .r
+        lea r8, [rsi + rcx]     ; its end
+.line:  lea rax, [rsi + 5]
+        cmp rax, r8
+        ja .r
+        cmp dword [rsi], 'name'
+        jne .skip
+        cmp byte [rsi + 4], '='
+        jne .skip
+        add rsi, 5
+        lea rdi, [wf_ssid]
+        xor ecx, ecx
+.n:     cmp rsi, r8
+        jae .nd
+        lodsb
+        cmp al, 10
+        je .nd
+        cmp al, 13
+        je .nd
+        cmp ecx, 32
+        jae .n
+        stosb
+        inc ecx
+        jmp .n
+.nd:    mov [wf_ssidn], ecx
+.skip:  cmp rsi, r8             ; on to the next line
+        jae .r
+        lodsb
+        cmp al, 10
+        jne .skip
+        jmp .line
+.r:     ret
 
 ; wf_load: copy each part of the firmware that runs (a SEC_RT entry) into wf_fw, on
 ; pages of its own, and note where it is in the scratch page: first the lmac parts, then
@@ -718,40 +762,18 @@ wf_give:
 .r:     ret
 
 ; wf_packet: a buffer the card filled, at rsi: a length, then the command and its group,
-; then the data. The alive message starts the talk in wf_talk; the packet each step
-; waits for moves it on.
+; then the data. The alive message starts the talk in wf_talk; wf_event takes the rest.
 wf_packet:
         movzx eax, word [rsi + 4]       ; the command, then its group
         cmp eax, 0x00C1                 ; a frame heard on the air
         je wf_heard
+        cmp eax, 0x001C                 ; how a frame this card sent went
+        je wf_sent
         cmp eax, 1                      ; command 1 of group 0: alive
-        jne .next
+        jne wf_event
         cmp word [rsi + 8], 0xCAFE
-        je .alive
-.next:  movzx ecx, byte [wf_state]
-        sub ecx, 3
-        jb .r
-        cmp ecx, WF_ROWS - 1
-        ja .r
-        shl ecx, 4
-        lea rdx, [wf_talk + rcx]
-        cmp ax, [rdx]
-        jne .r
-        inc byte [wf_state]
-        cmp eax, 0x0C02                 ; the NVM's answer: say the card's address
-        jne .send
-        push rdx
-        call wf_done
-        pop rdx
-.send:  movzx eax, word [rdx + 2]
-        test eax, eax
-        jz wf_found
-        movzx ecx, word [rdx + 4]
-        movzx r9d, word [rdx + 6]
-        mov rsi, [rdx + 8]
-        mov edx, eax
-        jmp wf_send
-.alive: mov eax, [rsi + 124]            ; the card's kind (SKU), which picks its PNVM part
+        jne wf_event
+        mov eax, [rsi + 124]            ; the card's kind (SKU), which picks its PNVM part
         mov [wf_sku], eax
         mov eax, [rsi + 128]
         mov [wf_sku + 4], eax
@@ -779,9 +801,44 @@ wf_packet:
         or eax, [wf_sku + 4]
         or eax, [wf_sku + 8]
         mov eax, 0x0CFE         ; no kind: Linux gives no PNVM, so go on as if it was taken
-        jz .next
+        jz wf_event
         call wf_pnvm
         jmp wf_bell
+
+; wf_event: event eax (a packet's command and group, or one of wf_ap's), with the packet
+; at rsi. In state n, from 3, row n - 3 of wf_talk waits for one event. When it comes,
+; send the row's command, or run its routine (command 0), or stop (both 0).
+wf_event:
+        movzx ecx, byte [wf_state]
+        sub ecx, 3
+        jb .r
+        cmp ecx, WF_ROWS - 1
+        ja .r
+        shl ecx, 4
+        lea rdx, [wf_talk + rcx]
+        cmp ax, [rdx]
+        jne .r
+        inc byte [wf_state]
+        cmp eax, 0x0C02                 ; the NVM's answer: say the card's address
+        jne .send
+        push rdx
+        push rsi
+        call wf_done
+        pop rsi
+        pop rdx
+.send:  movzx eax, word [rdx + 2]
+        test eax, eax
+        jz .run
+        movzx ecx, word [rdx + 4]
+        movzx r9d, word [rdx + 6]
+        mov rsi, [rdx + 8]
+        mov edx, eax
+        jmp wf_send
+.run:   mov rax, [rdx + 8]
+        test rax, rax
+        jz .end
+        jmp rax
+.end:   mov byte [wf_state], WF_END
 .r:     ret
 
 ; wf_pnvm: find the card's own part of the PNVM inside the firmware file (by the kind the
@@ -1011,16 +1068,21 @@ wf_mkscan:
         rep movsb
         ret
 
-; wf_heard: a frame the card heard during the scan, at rsi: the packet's head, a
-; 64-byte description (signal at 40 and 41, channel at 42), then the frame. A beacon or
-; a probe answer names a network: say each one once, by its BSSID.
+; wf_heard: a frame the card heard, at rsi: the packet's head, a 64-byte description
+; (signal at 48 and 49, channel at 50), then the frame at 72. While scanning, a beacon or
+; a probe answer names a network: say each one once, by its BSSID, and keep the best one
+; /etc/wifi names (wf_pick). While joining, wf_ap takes the frames.
 wf_heard:
         movzx ecx, word [rsi + 8]       ; the frame's length
-        cmp ecx, 36
+        cmp ecx, 24
         jb .r
         cmp ecx, 4096 - 72
         ja .r
         lea rdi, [rsi + 72]             ; the frame
+        cmp byte [wf_state], WF_JOIN
+        jae wf_ap
+        cmp ecx, 36
+        jb .r
         mov ax, [rdi]
         cmp ax, 0x0080                  ; a beacon
         je .net
@@ -1046,24 +1108,20 @@ wf_heard:
         inc dword [wf_nets]
         push rbx
         push rsi
-        lea r8, [rdi + rcx]             ; the frame's end
+        mov r10, rdi                    ; the frame
+        lea r11, [rdi + rcx]            ; and its end
         add rdi, 36                     ; its first element, after the fixed fields
-.ie:    lea rax, [rdi + 2]
-        cmp rax, r8
-        ja .hid
-        movzx ecx, byte [rdi + 1]
-        cmp byte [rdi], 0               ; element 0: the network's name
-        je .name
-        lea rdi, [rdi + 2 + rcx]
-        jmp .ie
-.name:  lea rbx, [rdi + 2]
-        lea rax, [rbx + rcx]
-        cmp rax, r8
-        ja .hid
+        mov r8, r11
+        xor edx, edx                    ; element 0: the network's name
+        call wf_ie
+        jc .hid
+        lea rbx, [rdi + 2]
         test ecx, ecx
         jz .hid
         cmp byte [rbx], 0               ; a hidden name is all zeros
         je .hid
+        mov rsi, [rsp]
+        call wf_pick
         mov r9d, ecx
         lea rsi, [wf_nett]
         lea rdi, [wf_line]
@@ -1087,20 +1145,16 @@ wf_heard:
 .rest:  mov rbx, [rsp]                  ; the packet
         lea rsi, [wf_chs]
         call wf_txt
-        movzx eax, byte [rbx + 50]
+        push rdi
+        mov rsi, rbx
+        call wf_chan
+        pop rdi
         call wf_dec
         lea rsi, [wf_sigs]
         call wf_txt
-        movzx eax, byte [rbx + 48]      ; the stronger of the two radios: the lower number
-        movzx ecx, byte [rbx + 49]
-        test eax, eax
-        jz .b
-        test ecx, ecx
-        jz .db
-        cmp ecx, eax
-        jae .db
-.b:     mov eax, ecx
-.db:    call wf_dec
+        mov rsi, rbx
+        call wf_sig
+        call wf_dec
         lea rsi, [wf_dbm]
         call wf_txt
         call wf_say
@@ -1108,7 +1162,159 @@ wf_heard:
         pop rbx
 .r:     ret
 
-; wf_found: the scan ended: say how many networks it heard.
+; wf_ie: find element dl among the elements from rdi to r8. rdi = it, ecx = its length;
+; CF if it is not there, or runs past r8. Changes rax rcx rdi.
+wf_ie:  lea rax, [rdi + 2]
+        cmp rax, r8
+        ja .no
+        movzx ecx, byte [rdi + 1]
+        add rax, rcx
+        cmp rax, r8
+        ja .no
+        cmp [rdi], dl
+        je .yes
+        lea rdi, [rdi + 2 + rcx]
+        jmp wf_ie
+.yes:   clc
+        ret
+.no:    stc
+        ret
+
+; wf_chan: the channel of the beacon or probe answer r10 to r11 in packet rsi: the one
+; its DS element names, else the card's. Changes rax rcx rdx rdi r8.
+wf_chan:
+        lea rdi, [r10 + 36]
+        mov r8, r11
+        mov dl, 3
+        call wf_ie
+        jc .card
+        test ecx, ecx
+        jz .card
+        movzx eax, byte [rdi + 2]
+        ret
+.card:  movzx eax, byte [rsi + 50]
+        ret
+
+; wf_sig: the signal of packet rsi in -dBm: the stronger of its two radios (the lower
+; number that is not 0). Changes eax ecx.
+wf_sig: movzx eax, byte [rsi + 48]
+        movzx ecx, byte [rsi + 49]
+        test eax, eax
+        jz .b
+        test ecx, ecx
+        jz .r
+        cmp ecx, eax
+        jae .r
+.b:     mov eax, ecx
+.r:     ret
+
+; wf_pick: the network named rbx (ecx bytes) sent the frame r10 to r11, in packet rsi.
+; If /etc/wifi names it, and it is better than the one kept (2.4 GHz before 5 GHz, then
+; the stronger), keep its address, channel, capability, rates and ciphers.
+; Keeps rbx rcx r10 r11; changes rax rdx rsi rdi r8 r9.
+wf_pick:
+        cmp ecx, [wf_ssidn]
+        jne .r
+        push rcx
+        push rsi
+        mov rdi, rbx
+        lea rsi, [wf_ssid]
+        repe cmpsb
+        pop rsi
+        jne .out
+        call wf_sig
+        push rax
+        call wf_chan
+        pop rcx
+        inc ecx                         ; a score: lower is better, 0 is none
+        cmp eax, 14
+        jbe .sc
+        add ecx, 100
+.sc:    mov edx, [wf_apsc]
+        test edx, edx
+        jz .keep
+        cmp ecx, edx
+        jae .out
+.keep:  mov [wf_apsc], ecx
+        mov [wf_apch], al
+        mov eax, [r10 + 16]             ; its address (BSSID)
+        mov [wf_bssid], eax
+        mov ax, [r10 + 20]
+        mov [wf_bssid + 4], ax
+        mov ax, [r10 + 34]
+        mov [wf_apcap], ax
+        mov dl, 1                       ; its rates
+        lea rsi, [wf_aprt]
+        mov r9d, 8
+        call wf_keep
+        mov [wf_aprtn], ecx
+        mov dl, 50                      ; and its extended rates
+        lea rsi, [wf_apxr]
+        mov r9d, 32
+        call wf_keep
+        mov [wf_apxrn], ecx
+        mov byte [wf_aprsn], 0          ; its RSN element: ciphers and key kinds
+        mov byte [wf_apakm], 0
+        lea rdi, [r10 + 36]
+        mov r8, r11
+        mov dl, 48
+        call wf_ie
+        jc .out
+        cmp ecx, 8
+        jb .out
+        mov eax, [rdi + 4]              ; the cipher for frames to all
+        mov [wf_apgc], eax
+        mov byte [wf_aprsn], 1
+        add rdi, 2                      ; its body
+        movzx eax, word [rdi + 6]       ; how many ciphers for frames to one
+        lea r9d, [rax * 4 + 8]          ; then how many key kinds
+        lea eax, [r9 + 2]
+        cmp eax, ecx
+        ja .out
+        movzx edx, word [rdi + r9]
+        add r9d, 2
+.akm:   test edx, edx
+        jz .out
+        lea eax, [r9 + 4]
+        cmp eax, ecx
+        ja .out
+        movzx eax, byte [rdi + r9 + 3]  ; the kind: 2 a password (WPA2), 8 SAE (WPA3)
+        cmp byte [wf_apakm], 0
+        je .set
+        cmp al, 2                       ; a password beats the rest
+        jne .nx
+.set:   mov [wf_apakm], al
+.nx:    add r9d, 4
+        dec edx
+        jmp .akm
+.out:   pop rcx
+.r:     ret
+
+; wf_keep: copy element dl of the frame r10 to r11 to rsi, its body cut to r9d bytes.
+; ecx = the bytes copied, 0 if there is no such element. Changes rax rcx rsi rdi r8.
+wf_keep:
+        lea rdi, [r10 + 36]
+        mov r8, r11
+        call wf_ie
+        jc .no
+        cmp ecx, r9d
+        jbe .n
+        mov ecx, r9d
+.n:     mov [rsi], dl
+        mov [rsi + 1], cl
+        push rcx
+        xchg rsi, rdi
+        add rsi, 2
+        add rdi, 2
+        rep movsb
+        pop rcx
+        add ecx, 2
+        ret
+.no:    xor ecx, ecx
+        ret
+
+; wf_found: the scan ended: say how many networks it heard. Then join the one wf_pick
+; kept: say which, and set up a channel for it (PHY_CONTEXT_CMD). With none, stop.
 wf_found:
         lea rsi, [wf_scanned]
         lea rdi, [wf_line]
@@ -1117,7 +1323,346 @@ wf_found:
         call wf_dec
         lea rsi, [wf_netss]
         call wf_txt
+        call wf_say
+        cmp dword [wf_apsc], 0
+        jne .join
+        mov byte [wf_state], WF_END
+        cmp dword [wf_ssidn], 0
+        je .r
+        lea rsi, [wf_nojoin]
+        lea rdi, [wf_line]
+        call wf_txt
         jmp wf_say
+.join:  lea rsi, [wf_joins]
+        lea rdi, [wf_line]
+        call wf_txt
+        lea rsi, [wf_ssid]
+        mov ecx, [wf_ssidn]
+        rep movsb
+        lea rsi, [wf_chs]
+        call wf_txt
+        movzx eax, byte [wf_apch]
+        call wf_dec
+        lea rsi, [wf_sigs]
+        call wf_txt
+        mov eax, [wf_apsc]
+        dec eax
+        cmp eax, 100                    ; 5 GHz scores carry 100 more
+        jb .sig
+        sub eax, 100
+.sig:   call wf_dec
+        lea rsi, [wf_dbm]
+        call wf_txt
+        lea rsi, [wf_open]
+        cmp byte [wf_aprsn], 0
+        je .sec
+        lea rsi, [wf_wpa2]
+        cmp byte [wf_apakm], 2
+        je .sec
+        lea rsi, [wf_wpa3]
+        cmp byte [wf_apakm], 8
+        je .sec
+        lea rsi, [wf_wpax]
+.sec:   call wf_txt
+        call wf_say
+        lea rdi, [wf_phyx]              ; PHY context 0 on its channel, 20 MHz wide
+        mov dword [rdi + 4], 1
+        movzx eax, byte [wf_apch]
+        mov [rdi + 8], eax
+        cmp eax, 14
+        setbe byte [rdi + 12]           ; band 1 is 2.4 GHz, 0 is 5 GHz
+        lea rdi, [wf_stax]              ; the network as station 0, on link 0
+        mov eax, [wf_bssid]
+        mov [rdi + 8], eax
+        mov [rdi + 16], eax
+        mov ax, [wf_bssid + 4]
+        mov [rdi + 12], ax
+        mov [rdi + 20], ax
+        mov dword [rdi + 40], 1         ; MIMO, as Linux sets it
+        lea rdi, [wf_qcx]               ; a ring for its management frames (TID 15)
+        mov dword [rdi + 4], 1
+        mov byte [rdi + 8], 15
+        mov dword [rdi + 16], 4         ; 128 entries
+        lea rax, [wf_txbc]
+        call phys
+        mov [rdi + 20], rax
+        lea rax, [wf_txr]
+        call phys
+        mov [rdi + 28], rax
+        mov edx, 0x0108
+        mov ecx, 32
+        lea rsi, [wf_phyx]
+        xor r9d, r9d
+        jmp wf_send
+.r:     ret
+
+; wf_queued: the ring for frames out is set up: keep its number, and ask for air time on
+; the channel for the join (SESSION_PROTECTION_CMD).
+wf_queued:
+        movzx eax, word [rsi + 8]
+        mov [wf_txq], eax
+        movzx eax, word [rsi + 12]      ; where the card expects the first frame
+        and eax, WF_TFDS - 1
+        mov [wf_txw], eax
+        mov edx, 0x0305
+        mov ecx, 24
+        lea rsi, [wf_protc]
+        xor r9d, r9d
+        jmp wf_send
+
+; wf_auth: the air time started (status 1), so say hello (authentication, open system).
+wf_auth:
+        mov eax, [rsi + 12]
+        cmp eax, 1
+        je .go
+        lea rsi, [wf_noair]
+        jmp wf_fail
+.go:    mov eax, 0x00B0
+        lea rdi, [wf_frm]
+        call wf_hdr
+        mov dword [rdi], 1 << 16        ; open system, step 1
+        mov word [rdi + 4], 0
+        lea rsi, [wf_frm]
+        mov ecx, 30
+        jmp wf_tx
+
+; wf_assoc: the network said yes to the hello, so ask to join it (association): the
+; capability, its name, its rates, and with an RSN element the ciphers (CCMP) and a
+; password as the key kind (PSK).
+wf_assoc:
+        xor eax, eax
+        lea rdi, [wf_frm]
+        call wf_hdr
+        movzx eax, word [wf_apcap]
+        and eax, 0x10                   ; encryption, if the network has it
+        or eax, 1                       ; a station of a network (ESS)
+        cmp byte [wf_apch], 14
+        ja .cap
+        or eax, 0x420                   ; short preamble and slot time on 2.4 GHz
+.cap:   mov [rdi], ax
+        mov word [rdi + 2], 10          ; wakes for at least each 10th beacon
+        add rdi, 4
+        mov byte [rdi], 0               ; its name
+        mov ecx, [wf_ssidn]
+        mov [rdi + 1], cl
+        add rdi, 2
+        lea rsi, [wf_ssid]
+        rep movsb
+        lea rsi, [wf_aprt]
+        mov ecx, [wf_aprtn]
+        rep movsb
+        lea rsi, [wf_apxr]
+        mov ecx, [wf_apxrn]
+        rep movsb
+        cmp byte [wf_aprsn], 0
+        je .send
+        lea rsi, [wf_rsn]
+        mov ecx, wf_rsn_n
+        rep movsb
+        mov eax, [wf_apgc]              ; the network's cipher for frames to all
+        mov [rdi - wf_rsn_n + 4], eax
+.send:  lea rsi, [wf_frm]
+        mov rcx, rdi
+        sub rcx, rsi
+        jmp wf_tx
+
+; wf_assoced: the network took this card: say so, with the station number it gave, and
+; tell the firmware (MAC_CONFIG_CMD: joined, that number, group frames only).
+wf_assoced:
+        lea rsi, [wf_joined]
+        lea rdi, [wf_line]
+        call wf_txt
+        mov eax, [wf_aid]
+        call wf_dec
+        call wf_say
+        lea rdi, [wf_maca]
+        mov dword [rdi + 4], 2
+        mov dword [rdi + 8], 5
+        mov dword [rdi + 20], 4
+        mov dword [rdi + 36], 1
+        mov eax, [wf_aid]
+        mov [rdi + 40], eax
+        mov dword [rdi + 44], 0x20      ; the data policy Linux sets
+        mov edx, 0x0308
+        mov ecx, 52
+        lea rsi, [wf_maca]
+        mov r9d, 12
+        jmp wf_send
+
+; wf_key: the network sent its first key message: as far as this brick goes for now.
+wf_key: lea rsi, [wf_key1]
+        lea rdi, [wf_line]
+        call wf_txt
+        call wf_say
+        mov byte [wf_state], WF_END
+        ret
+
+; wf_ap: a frame heard while joining, at rdi (ecx bytes; rsi = the packet). Answers from
+; the network to this card become events for wf_event: 0xF0B0 it said yes to the hello,
+; 0xF010 it took us, 0xF088 its first key message (EAPOL). A no, or being sent away,
+; stops the join.
+wf_ap:  mov eax, [rdi + 4]              ; to this card?
+        cmp eax, [wf_mac]
+        jne .r
+        mov ax, [rdi + 8]
+        cmp ax, [wf_mac + 4]
+        jne .r
+        mov eax, [rdi + 10]             ; from the network?
+        cmp eax, [wf_bssid]
+        jne .r
+        mov ax, [rdi + 14]
+        cmp ax, [wf_bssid + 4]
+        jne .r
+        movzx eax, byte [rdi]           ; its kind
+        cmp al, 0xB0                    ; authentication
+        je .auth
+        cmp al, 0x10                    ; association answer
+        je .assoc
+        cmp al, 0xC0                    ; sent away (deauthentication)
+        je .away
+        cmp al, 0xA0                    ; (disassociation)
+        je .away
+        mov edx, eax
+        and edx, 0x0C
+        cmp edx, 0x08                   ; data
+        jne .r
+        mov edx, 24                     ; the head: 24 bytes, 26 with QoS,
+        test al, 0x80
+        jz .pad
+        mov edx, 26
+.pad:   test byte [rsi + 11], 0x20      ; and 2 more if the card padded it
+        jz .llc
+        add edx, 2
+.llc:   lea eax, [rdx + 8]
+        cmp ecx, eax
+        jb .r
+        cmp dword [rdi + rdx], 0x0003AAAA       ; LLC and SNAP,
+        jne .r
+        cmp dword [rdi + rdx + 4], 0x8E880000   ; then EAPOL
+        jne .r
+        mov eax, 0xF088
+        jmp wf_event
+.auth:  cmp ecx, 30
+        jb .r
+        cmp word [rdi + 26], 2          ; the network's step
+        jne .r
+        movzx eax, word [rdi + 28]      ; its status: 0 is yes
+        test eax, eax
+        jnz .no
+        mov eax, 0xF0B0
+        jmp wf_event
+.assoc: cmp ecx, 30
+        jb .r
+        movzx eax, word [rdi + 26]
+        test eax, eax
+        jnz .no
+        movzx eax, word [rdi + 28]
+        and eax, 0x3FFF
+        mov [wf_aid], eax
+        mov eax, 0xF010
+        jmp wf_event
+.no:    lea rsi, [wf_refused]
+        jmp wf_fail
+.away:  cmp ecx, 26
+        jb .r
+        movzx eax, word [rdi + 24]      ; why
+        lea rsi, [wf_away]
+        jmp wf_fail
+.r:     ret
+
+; wf_sent: how a frame on the ring for frames out went (TX_CMD's answer, its status at
+; 48: 1 or 2 is sent). If it did not go, say so and stop.
+wf_sent:
+        movzx eax, word [rsi + 48]
+        lea ecx, [rax - 1]
+        cmp cl, 1
+        jbe .r
+        lea rsi, [wf_unsent]
+        jmp wf_fail
+.r:     ret
+
+; wf_fail: say the text at rsi with the number eax, and stop: the card sleeps.
+wf_fail:
+        push rax
+        lea rdi, [wf_line]
+        call wf_txt
+        pop rax
+        call wf_dec
+        call wf_say
+        mov byte [wf_state], WF_END
+        ret
+
+; wf_hdr: write the head of a management frame of kind eax at rdi, from this card to
+; the network, with the next sequence number. rdi = after it. Changes eax.
+wf_hdr: mov [rdi], eax                  ; its kind, no duration
+        mov eax, [wf_bssid]
+        mov [rdi + 4], eax
+        mov [rdi + 16], eax
+        mov ax, [wf_bssid + 4]
+        mov [rdi + 8], ax
+        mov [rdi + 20], ax
+        mov eax, [wf_mac]
+        mov [rdi + 10], eax
+        mov ax, [wf_mac + 4]
+        mov [rdi + 14], ax
+        mov eax, [wf_seq]
+        mov [rdi + 22], ax
+        add dword [wf_seq], 16
+        add rdi, 24
+        ret
+
+; wf_tx: send the frame at rsi (ecx bytes) on the ring for frames out, unencrypted, at
+; a fixed rate: 1 Mbps on 2.4 GHz, 6 Mbps on 5 GHz. Its buffer holds a head, the TX
+; command (TX_CMD_API_S_VER_10), then the frame; the card reads it in two pieces, as
+; Linux gives it (iwl_txq_gen2_build_tx). Changes rax rcx rdx rsi rdi r8.
+wf_tx:  mov r8d, [wf_txw]               ; the ring's entry
+        mov eax, r8d
+        shl eax, 9
+        lea rdi, [wf_txb + rax]
+        push rdi
+        mov eax, [wf_txq]               ; TX_CMD, group 0, then the sequence: ring, entry
+        shl eax, 8
+        or eax, r8d
+        shl eax, 16
+        mov al, 0x1C
+        mov [rdi], eax
+        mov [rdi + 4], cx               ; the frame's length
+        mov word [rdi + 6], 3           ; the rate below, no encryption
+        xor eax, eax
+        mov [rdi + 8], eax              ; no offloads
+        mov [rdi + 12], rax             ; no key numbers
+        mov [rdi + 24], rax             ; no time stamp
+        mov eax, 0x4000                 ; CCK 1 Mbps, on radio A
+        cmp byte [wf_apch], 14
+        jbe .rate
+        mov eax, 0x4100                 ; OFDM 6 Mbps
+.rate:  mov [rdi + 20], eax
+        mov [wf_txbc + r8 * 2], cx      ; the byte count the card reads first
+        add rdi, 32
+        push rcx
+        cld
+        rep movsb
+        pop rcx
+        add ecx, 32 - 20                ; piece 2: all after the first 20 bytes
+        pop rax
+        call phys
+        mov edx, r8d
+        shl edx, 8
+        lea rdi, [wf_txr + rdx]
+        mov word [rdi], 2
+        mov word [rdi + 2], 20
+        mov [rdi + 4], rax
+        add rax, 20
+        mov [rdi + 12], cx
+        mov [rdi + 14], rax
+        inc r8d
+        and r8d, WF_TFDS - 1
+        mov [wf_txw], r8d
+        mov eax, [wf_txq]
+        shl eax, 16
+        or eax, r8d
+        mov [r12 + WF_WRPTR], eax       ; the ring's new write index
+        ret
 
 ; wf_txt: copy the 0-ended text at rsi to rdi. Changes al rsi.
 wf_txt: lodsb
@@ -1163,11 +1708,14 @@ wf_say: mov al, 10
 
 wf_fwname:      db "/lib/firmware/iwlwifi-bz-b0-fm-c0-c101.ucode", 0
 wf_fwname_n     equ $ - wf_fwname
+wf_wifin:       db "/etc/wifi", 0
+wf_wifin_n      equ $ - wf_wifin
 ; The talk after the PNVM (Linux's iwl_mld_run_fw_init_sequence, the NVM read, then
-; iwl_mld_config_fw and a scan): in state n, from 3, the packet that moves it on (most
-; are the answer to the command before), the command sent then, its bytes' count, where
-; the card's address goes in it (0: nowhere), and where the bytes are. Command 0: the
-; scan has ended.
+; iwl_mld_config_fw, a scan and a join): in state n, from 3, the event that moves it on
+; (most are the answer to the command before), the command sent then, its bytes' count,
+; where the card's address goes in it (0: nowhere), and where the bytes are. Command 0:
+; the bytes are a routine to run instead; both 0: the end. Events from 0xF000 up are
+; frames from the network (wf_ap).
 wf_talk:        dw 0x0CFE, 0x0203, 4, 0 ; PNVM taken: INIT_EXTENDED_CFG
                 dq wf_extc
                 dw 0x0203, 0x016A, 28, 0        ; PHY_CONFIGURATION_CMD
@@ -1192,8 +1740,53 @@ wf_talk:        dw 0x0CFE, 0x0203, 4, 0 ; PNVM taken: INIT_EXTENDED_CFG
                 dq wf_linkc
                 dw 0x0309, 0x010D, 1940, 626    ; SCAN_REQ_UMAC
                 dq wf_scan
-                dw 0x000F, 0, 0, 0      ; SCAN_COMPLETE_UMAC
-                dq 0
+                dw 0x000F, 0, 0, 0      ; SCAN_COMPLETE_UMAC: say what it heard; join
+                dq wf_found
+                dw 0x0108, 0x0309, 208, 16      ; LINK_CONFIG_CMD: the link's channel, rates
+                dq wf_lnkr
+                dw 0x0309, 0x0309, 208, 16      ; and the link on
+                dq wf_lnka
+                dw 0x0309, 0x030A, 104, 0       ; STA_CONFIG_CMD: the network as a station
+                dq wf_stax
+                dw 0x030A, 0x0517, 36, 0        ; SCD_QUEUE_CONFIG_CMD: a ring for frames out
+                dq wf_qcx
+                dw 0x0517, 0, 0, 0      ; keep its number; ask for air time
+                dq wf_queued
+                dw 0x03FB, 0, 0, 0      ; SESSION_PROTECTION_NOTIF: say hello
+                dq wf_auth
+                dw 0xF0B0, 0, 0, 0      ; the network said yes: ask to join
+                dq wf_assoc
+                dw 0xF010, 0, 0, 0      ; it took us: tell the firmware
+                dq wf_assoced
+                dw 0xF088, 0, 0, 0      ; its first key message
+                dq wf_key
+%macro WF_LINK 2                ; LINK_CONFIG_CMD changing link 0: what changes, on or off
+                dd 2, 0, 0, 0   ; change link 0, on MAC 0, PHY context 0
+                times 8 db 0    ; its address
+                dd %1, %2, 0
+                dd 0x0F, 0x11   ; rates for answers, as Linux's: 1 to 11 Mbps, 6 and 24 Mbps
+                dd 0, 0, 0, 2   ; no short preamble, slot or protection; QoS as Linux's
+                dw 15, 1023     ; four kinds of traffic: their wait windows, gap and queue
+                db 2, 1, 0, 0
+                dw 15, 1023
+                db 2, 2, 0, 0
+                dw 15, 1023
+                db 2, 4, 0, 0
+                dw 15, 1023
+                db 2, 8, 0, 0
+                times 44 db 0
+                dd 100          ; a beacon each 100 TU
+                times 68 db 0
+%endmacro
+wf_lnkr:        WF_LINK 2, 0
+wf_lnka:        WF_LINK 1, 1
+wf_protc:       dd 0, 1, 0, 878, 0, 0   ; link 0: add, for a join, 878 TU
+wf_rsn:         db 48, 20, 1, 0         ; RSN, version 1
+                db 0, 0, 0, 0           ; the cipher for frames to all: the network's
+                db 1, 0, 0x00, 0x0F, 0xAC, 4    ; for frames to one: CCMP
+                db 1, 0, 0x00, 0x0F, 0xAC, 2    ; keys from a password (PSK)
+                db 0, 0
+wf_rsn_n        equ $ - wf_rsn
 wf_extc:        dd 1 << 2       ; the PHY command comes before the init ends (IWL_INIT_PHY)
 wf_nvmc:        dd 0
 wf_antc:        dd 3            ; send on radios A and B
@@ -1233,6 +1826,18 @@ wf_sigs:        db ", signal -", 0
 wf_dbm:         db " dBm", 0
 wf_scanned:     db "wifi: the scan heard ", 0
 wf_netss:       db " networks", 0
+wf_nojoin:      db "wifi: the scan did not hear the network /etc/wifi names", 0
+wf_joins:       db "wifi: joining ", 0
+wf_open:        db ", open", 0
+wf_wpa2:        db ", WPA2", 0
+wf_wpa3:        db ", WPA3 only", 0
+wf_wpax:        db ", an unknown key kind", 0
+wf_noair:       db "wifi: the card got no air time for the join; status ", 0
+wf_refused:     db "wifi: the network said no; status ", 0
+wf_away:        db "wifi: the network sent this card away; reason ", 0
+wf_unsent:      db "wifi: a frame to the network did not go out; status ", 0
+wf_joined:      db "wifi: joined, as station ", 0
+wf_key1:        db "wifi: the network sent its first key message; the password step comes next", 0
 wf_digits:      db "0123456789abcdef"
 wf_ivars:       db 0x10, 0x11, 0x13, 0x15, 0x20, 0x21, 0x22, 0x23, 0x25, 0x26, 0x27, 0x28
                 db 0x3A, 0x3B, 0x3D, 0x3E
@@ -1268,6 +1873,9 @@ wf_used:        resb WF_RBN * 4         ; buffers it filled: number, flags
 wf_stts:        resb 64                 ; how many it filled (16 bits, wrapping)
                 alignb 4096
 wf_tfd:         resb WF_TFDS * 256      ; the command ring
+wf_txr:         resb WF_TFDS * 256      ; the ring for frames out
+wf_txbc:        resb 4096               ; and their byte counts
+wf_txb:         resb WF_TFDS * 512      ; and their buffers
 wf_iml:         resb WF_IMLMAX          ; the image loader
 wf_rb:          resb WF_RBS * 4096      ; the buffers in
 wf_fw:          resb WF_FWMAX           ; the firmware's parts
@@ -1277,6 +1885,29 @@ wf_scan:        resb 1940               ; the scan request
 wf_bss:         resb WF_NETS * 6        ; the networks heard, by BSSID
 wf_nets:        resd 1                  ; and how many
 wf_mac:         resb 8                  ; the card's address
+wf_ssid:        resb 32                 ; the network /etc/wifi names
+wf_ssidn:       resd 1                  ; and its length, 0 if none
+wf_bssid:       resb 8                  ; the one the scan picked: its address (BSSID),
+wf_apsc:        resd 1                  ; its score (0: none picked),
+wf_apch:        resb 1                  ; channel,
+wf_aprsn:       resb 1                  ; whether it has an RSN element,
+wf_apakm:       resb 1                  ; the key kind it takes,
+wf_apcap:       resw 1                  ; capability,
+wf_apgc:        resd 1                  ; cipher for frames to all,
+wf_aprt:        resb 12                 ; rates element,
+wf_aprtn:       resd 1
+wf_apxr:        resb 36                 ; and extended rates element
+wf_apxrn:       resd 1
+wf_phyx:        resb 32                 ; the join's commands: PHY_CONTEXT_CMD,
+wf_stax:        resb 104                ; STA_CONFIG_CMD,
+wf_qcx:         resb 36                 ; SCD_QUEUE_CONFIG_CMD,
+wf_maca:        resb 52                 ; MAC_CONFIG_CMD once joined
+wf_frm:         resb 256                ; a frame to the network
+wf_txq:         resd 1                  ; the ring for frames out: its number,
+wf_txw:         resd 1                  ; its next entry
+wf_seq:         resd 1                  ; the next frame's sequence number, times 16
+wf_aid:         resd 1                  ; the station number the network gave
+                alignb 64       ; the firmware reads the list below itself
 wf_pnvd:        resq 64         ; where the PNVM's pieces are, as the firmware reads them
 wf_phyc:        resd 7          ; the PHY command: setting, calibration words, 4 filters
 wf_sku:         resd 3          ; the card's kind, from the alive message
@@ -1294,6 +1925,6 @@ wf_lerr:        resd 1          ; the LMAC's
 wf_left:        resd 1          ; TICKs left to wait for the firmware
 wf_rxr:         resd 1          ; the next filled buffer to read
 wf_rxw:         resd 1          ; the next entry to give a buffer in
-wf_state:       resb 1          ; 0 idle, 1 starting, 2 alive soon, 3 to 6 in wf_talk, 7 set up
+wf_state:       resb 1          ; 0 idle, 1 starting, 2 alive soon, from 3 in wf_talk
 wf_line:        resb 256        ; a line to print
 section .text
