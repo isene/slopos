@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.91 (2026-12-06)
+
+- The quiet brick turns on RC6 for the Intel graphics of Meteor Lake
+  and Arrow Lake (devices 0x7Dxx), in the main GT and the media GT, as
+  the xe driver does when the GuC does not. With no driver RC6 stays
+  off, so the GPU never rests. Seven seconds later quiet says how far
+  the RC6 counter moved; it moves only while the GPU rests.
+- QEMU has no such card, so no check runs this; it needs a boot on the
+  laptop.
+
 ## 0.0.90 (2026-12-06)
 
 - The code of the base and of every brick is read-only after boot, and

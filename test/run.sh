@@ -367,8 +367,10 @@ seen "TO124" && seen "TF1" && seen "TN127" \
     && ok "timeout stops a command that runs too long, and passes on the status of one that ends" \
     || bad "timeout stops a command that runs too long, and passes on the status of one that ends"
 type_line "excl"
+seen "EXCL 0 E"; e=$?           # before the next line, whose keys the terminal would echo
+                                # into excl's line while excl starts
 type_line "dash -c 'f=\$(mktemp); [ -f \$f ] && echo MT\"\"OK; d=\$(mktemp -d); [ -d \$d ] && echo MD\"\"OK; mktemp /tmp/a.XXX | cut -c1-7 | sed s/^/MA/'"
-seen "EXCL 0 E" && seen "MTOK" && seen "MDOK" && seen "MA/tmp/a." \
+[ $e = 0 ] && seen "MTOK" && seen "MDOK" && seen "MA/tmp/a." \
     && ok "open with O_EXCL refuses a file that is there, and mktemp makes new files and folders" \
     || bad "open with O_EXCL refuses a file that is there, and mktemp makes new files and folders"
 type_line "dash -c 'cd /tmp; mkdir -p rp/a; realpath rp/a/../a/./ | sed s/^/RP/; realpath -e /tmp/nope || echo RE\"\"OK; readlink -f rp//a/../a | sed s/^/RL/'"

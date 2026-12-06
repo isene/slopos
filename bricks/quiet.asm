@@ -4,8 +4,16 @@
 ; one (wifi), and an NVMe disk (UEFI has read the files by then). It looks at bus 0 and
 ; the buses under its bridges. Two TICKs later it reads each card back and says which
 ; sleep, which card shows the screen, and which have no power switch. After that it
-; does nothing.
+; does nothing. The Intel graphics of Meteor Lake and Arrow Lake show the screen and
+; stay awake, but their GPU gets RC6, the state where it cuts its own power when idle.
 QT_MAX  equ 16                  ; the cards it keeps track of
+QT_FW   equ 0xA188              ; Intel GT: forcewake, written with its mask bit (16)
+QT_FWACK equ 0xDFC              ; its answer in bit 0 (Meteor Lake and later)
+QT_RCCTL equ 0xA090             ; RC6 control
+QT_RCIDLE equ 0xA0AC            ; idle time before RC6, in steps of 1.28 us
+QT_RC6CNT equ 0x138108          ; counts while the GT rests in RC6
+QT_MEDIA equ 0x380000           ; the media GT's registers: the same, this much higher
+QT_RC6T equ 700                 ; TICKs until the counter is read again (7 s)
 
 ; What this brick may hear and send, and the interrupt lines it may open (types.inc)
 %ifdef TEST
@@ -112,8 +120,103 @@ qt_maybe:
 .display:
         call qt_screen
         jnc qt_sleep
+        call qt_rc6             ; its GPU may still rest
         mov r9d, 1              ; it shows the screen: it stays awake
         jmp qt_keep
+
+; qt_rc6: Intel graphics of Meteor Lake and Arrow Lake (devices 0x7Dxx) never rest with
+; no driver, since RC6 is off until one turns it on. Turn it on for the main GT and the
+; media GT as the xe driver does when the GuC does not: wake the GT (forcewake), set
+; the idle time, enable RC6, let the GT sleep again. r8d = vendor and device. Keeps r8
+; rbx r12.
+qt_rc6: cmp r8w, 0x8086
+        jne .r
+        mov eax, r8d
+        shr eax, 24
+        cmp al, 0x7D
+        jne .r
+        mov ecx, r12d
+        shl ecx, 8
+        or ecx, 0x10
+        call pci                ; BAR 0: the registers
+        test al, 1
+        jnz .r                  ; an I/O BAR: not the card it knows
+        mov esi, eax
+        and esi, -16
+        and eax, 6
+        cmp eax, 4
+        jne .b32
+        mov ecx, r12d
+        shl ecx, 8
+        or ecx, 0x14
+        call pci
+        shl rax, 32
+        or rsi, rax
+.b32:   test rsi, rsi
+        jz .r
+        mov rax, 1 << 39        ; PHYS maps the first 512 GiB
+        cmp rsi, rax
+        jae .r
+        mov rax, PHYS
+        add rsi, rax
+        mov [qt_mmio], rsi
+        mov eax, [rsi + QT_RC6CNT]
+        mov [qt_rc6a], eax
+        call .gt                ; the main GT
+        add rsi, QT_MEDIA
+        call .gt                ; and the media GT
+        mov dword [qt_rc6w], QT_RC6T
+.r:     ret
+.gt:    mov dword [rsi + QT_FW], 0x00010001
+        mov ecx, 1000000        ; a few ms for its answer
+.w:     mov eax, [rsi + QT_FWACK]
+        test al, 1
+        jnz .on
+        pause
+        dec ecx
+        jnz .w
+        ret                     ; no answer: no such GT, so leave it
+.on:    mov dword [rsi + QT_RCIDLE], 0x3B9ACA   ; RC6 after 5 s idle
+        mov dword [rsi + QT_RCCTL], 0x90040000  ; hardware control, timeout mode, RC6
+        mov dword [rsi + QT_FW], 0x00010000     ; the GT may sleep again
+        inc byte [qt_gts]
+        ret
+
+; qt_rc6say: seven seconds after qt_rc6, say how far the RC6 counter moved; it moves
+; only while the GPU rests.
+qt_rc6say:
+        mov rsi, [qt_mmio]
+        mov r8d, [rsi + QT_RC6CNT]
+        sub r8d, [qt_rc6a]
+        lea rdi, [qt_line]
+        lea rsi, [qt_rc6m]
+.m:     lodsb
+        stosb
+        test al, al
+        jnz .m
+        dec rdi
+        movzx eax, byte [qt_gts]
+        add al, '0'
+        stosb
+        lea rsi, [qt_rc6n]
+.n:     lodsb
+        stosb
+        test al, al
+        jnz .n
+        dec rdi
+        mov eax, r8d
+        mov ecx, 8
+        call qt_hex
+        lea rsi, [qt_rc6s]
+.s:     lodsb
+        stosb
+        test al, al
+        jnz .s
+        mov byte [rdi - 1], 10
+        lea rsi, [qt_line]
+        mov rdx, rdi
+        sub rdx, rsi
+        jmp print
 
 ; qt_screen: carry set if function r12d in slot ebx shows the screen: the screen's
 ; memory is inside one of its BARs. Each BAR is sized the usual way, with the card's
@@ -260,7 +363,12 @@ qt_keep:
 
 ; qt_tick: the second TICK after START, read each card back and say how it sleeps.
 qt_tick:
-        cmp byte [qt_wait], 0
+        cmp dword [qt_rc6w], 0
+        je .d3
+        dec dword [qt_rc6w]
+        jnz .d3
+        call qt_rc6say
+.d3:    cmp byte [qt_wait], 0
         je .r
         dec byte [qt_wait]
         jnz .r
@@ -355,11 +463,18 @@ qt_asleep:      db " asleep (D3hot)", 0
 qt_awake:       db " would not sleep", 0
 qt_shows:       db " shows the screen: awake", 0
 qt_noswitch:    db " has no power switch", 0
+qt_rc6m:        db "quiet: graphics RC6 on in ", 0
+qt_rc6n:        db " of 2 GTs; its counter moved 0x", 0
+qt_rc6s:        db " in 7 s (0 = never rested)", 0
 
 section .bss
 qt_n:   resd 1                  ; the cards put to sleep
 qt_wait: resb 1                 ; TICKs until the read-back, 0 once done
+qt_gts: resb 1                  ; Intel GTs that took RC6
+qt_rc6w: resd 1                 ; TICKs until the RC6 counter is read again
+qt_rc6a: resd 1                 ; the counter when RC6 was turned on
+qt_mmio: resq 1                 ; the Intel card's registers, through PHYS
         alignb 8
 qt_list: resq QT_MAX            ; each: vendor and device; bus * 32 + slot, function, capability
-qt_line: resb 64                ; a line it says
+qt_line: resb 128               ; a line it says
 section .text
