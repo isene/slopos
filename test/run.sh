@@ -418,11 +418,20 @@ count "slop@" $((n + 1)) && type_line "dash -c 'echo K2 \$(cat /kept.txt)'" && h
     && ok "reboot saves the files that changed, then starts the machine again" \
     || bad "reboot saves the files that changed, then starts the machine again"
 printf '\034' >&3                # the test image's disk brick breaks on Ctrl-\
+seen_re "brick disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+    && seen "linux: the disk is back, so every file is saved to it again" \
+    && type_line "dash -c 'echo back > /back.txt; sync; cat /proc/bricks'" \
+    && seen_re "disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+    && n=$(lines | grep -c "slop@") && type_line reboot && count "slop@" $((n + 1)) \
+    && type_line "dash -c 'echo B2 \$(cat /back.txt)'" && has "B2 back" \
+    && ok "a disk brick that breaks is started again, and the files are saved to it again" \
+    || bad "a disk brick that breaks is started again, and the files are saved to it again"
+printf '\034\034\034\034' >&3    # broken four times: after three restarts it stays out
 seen_re "brick disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
     && type_line "dash -c 'echo x > /x; sync; echo SY\"\"NC2 \$?; cat /proc/bricks'" && seen "SYNC2 0" \
     && seen_re "disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" && seen "linux" \
-    && ok "bare reports a brick that breaks, /proc/bricks says why, and sync does not wait for a dead disk" \
-    || bad "bare reports a brick that breaks, /proc/bricks says why, and sync does not wait for a dead disk"
+    && ok "a brick that breaks a fourth time stays out, bare and /proc/bricks say why, and sync does not wait" \
+    || bad "a brick that breaks a fourth time stays out, bare and /proc/bricks say why, and sync does not wait"
 type_line poweroff
 for _ in $(seq 100); do kill -0 $Q 2>/dev/null || break; sleep 0.1; done
 kill -0 $Q 2>/dev/null && bad "poweroff switches the machine off" || ok "poweroff switches the machine off"

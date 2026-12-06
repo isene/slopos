@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.56 (2026-12-06)
+
+- A brick that breaks or hangs can be started again. A brick marked
+  `RESTART` in `bricks.inc` gets its memory back to zeros and a START of
+  its own, up to three times; after that it stays unplugged. The FAULT
+  message says whether it was started again.
+- The disk brick is the first one marked so. When it comes back, the
+  linux brick saves every file to the disk again and goes on saving;
+  bare says "brick disk broke: ..., started again" and "the disk is
+  back", and `/proc/bricks` keeps the last fault.
+- New check: the test build's disk brick breaks on Ctrl-\, is started
+  again, and a file written after that is still there after a reboot.
+  A brick broken a fourth time stays out, and sync does not wait for it.
+  The first check fails on 0.0.55.
+
 ## 0.0.55 (2026-12-06)
 
 - SlopOS counts the CPU time of each program: each 10 ms timer tick

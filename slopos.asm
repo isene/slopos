@@ -12,16 +12,17 @@ CODE_SEL equ 0x08               ; our code segment; data is the next one, 0x10
 USER_SEL equ 0x23               ; programs' data is 0x28, their code 0x30, both ring 3
 Q_LEN   equ 4096                ; messages the queue can hold (a power of two)
 WD_TICKS equ 1000               ; a brick that runs this many 10 ms ticks at once has hung
+RESTART  equ 1                  ; in bricks.inc: start the brick again when it breaks (3 times)
 MM_MAX  equ 65536               ; room for UEFI's memory map
 
 %include "types.inc"
 
 %assign NBRICKS 0               ; count the bricks
-%macro BRICK 1
+%macro BRICK 1-2 0
   %assign NBRICKS NBRICKS + 1
 %endmacro
 %include "bricks.inc"
-%unmacro BRICK 1
+%unmacro BRICK 1-2 0
 
         org VBASE
 image:
@@ -691,11 +692,37 @@ fault:  cmp qword [rsp], 14     ; a page fault: a brick may give the page and go
         mov [unplug_why + rax * 4], esi ; kept, for the linux brick's /proc/bricks
         mov [unplug_at + rax * 8], rcx
         mov dword [current], -1         ; so the watchdog does not count the loop's naps
-        mov edi, FAULT
-        mov edx, eax
-        xor r8d, r8d
-        call post
         lea rsp, [stack_top]
+        mov ebx, eax
+        xor r8d, r8d                    ; c = 1 if it is started again
+        shl eax, 4
+        test byte [manifests + rax + 12], RESTART
+        jz .post
+        cmp byte [restarts + rbx], 3    ; three times at most, so a brick that always
+        jae .post                       ; breaks stays out
+        inc byte [restarts + rbx]
+        inc r8d
+.post:  mov edi, FAULT
+        mov edx, ebx
+        call post
+        test r8d, r8d
+        jz bus_loop
+        mov rdi, [brick_mem + rbx * 8]  ; started again: its memory back to zeros, as
+        mov rcx, [brick_mem + rbx * 8 + 8]      ; at boot,
+        sub rcx, rdi
+        xor eax, eax
+        cld
+        rep stosb
+        mov byte [unplugged + rbx], 0
+        lea rdi, [msg]                  ; then START, for it alone
+        mov ecx, 4
+        rep stosq
+        mov [current], ebx
+        mov dword [wd_ticks], 0
+        sti
+        lea rdi, [msg]
+        call [bricks + rbx * 8]
+        mov dword [current], -1
         jmp bus_loop
 
 .base:  lea rsi, [base_broke]
@@ -813,36 +840,47 @@ base_broke:
         db 13, 10, "SlopOS: the base broke", 13, 10, 0
 
 bricks:                         ; every brick's handler, in bricks.inc order
-%macro BRICK 1
+%macro BRICK 1-2 0
         dq %1
 %endmacro
 %include "bricks.inc"
-%unmacro BRICK 1
+%unmacro BRICK 1-2 0
 
 manifests:                      ; each brick's manifest: the types it hears, the types it
-%macro BRICK 1                  ; sends, the interrupt lines it may open, and a spare dword
-        dd %1_hears, %1_sends, %1_lines, 0
+%macro BRICK 1-2 0              ; sends, the interrupt lines it may open, and RESTART if
+        dd %1_hears, %1_sends, %1_lines, %2     ; bricks.inc says so
 %endmacro
 %include "bricks.inc"
-%unmacro BRICK 1
+%unmacro BRICK 1-2 0
 
 brick_names:                    ; a length byte, then the name
-%macro BRICK 1
+%macro BRICK 1-2 0
   %defstr _name %1
   %strlen _len _name
         db _len, _name
 %endmacro
 %include "bricks.inc"
-%unmacro BRICK 1
+%unmacro BRICK 1-2 0
+
+brick_mem:                      ; where each brick's memory starts, then where the last ends
+%macro BRICK 1-2 0
+        dq %1_mem
+%endmacro
+%include "bricks.inc"
+%unmacro BRICK 1-2 0
+        dq bricks_end
 
 ; ---- The bricks ----
-%macro BRICK 1
+%macro BRICK 1-2 0
   %defstr _name %1
   %strcat _file "bricks/", _name, ".asm"
+section .bss
+%1_mem:
+section .text
   %include _file
 %endmacro
 %include "bricks.inc"
-%unmacro BRICK 1
+%unmacro BRICK 1-2 0
 
 %include "font.inc"
 
@@ -850,6 +888,7 @@ brick_names:                    ; a length byte, then the name
 code_end:
 
 section .bss
+bricks_end:                     ; the bricks' memory ends here, the base's starts
 efi_handle:     resq 1
 efi_table:      resq 1
 gop:            resq 1
@@ -879,6 +918,7 @@ rf_kind:        resb 1          ; 0 for a message, 1 for a line,
 refused:        resb 1          ; and 1 until the bus loop has said so
 rf_line:        resb 96         ; what refuse_say says
 unplugged:      resb NBRICKS    ; 1 for a brick that broke
+restarts:       resb NBRICKS    ; the times it was started again
         alignb 8
 unplug_at:      resq NBRICKS    ; where it was when it broke
 unplug_why:     resd NBRICKS    ; the CPU fault, or 256 if it hung

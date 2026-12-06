@@ -7210,7 +7210,7 @@ lx_getsockopt:                  ; getsockopt(fd, level, name, val, len): zeros, 
 ; brick's own DRIVE with n = 0 says the list is whole. A disk found later is not used.
 lx_drive:
         cmp byte [lx_dlist], 0
-        je linux.ret
+        je lx_dback
         mov ecx, [rdi + 4]
         test ecx, ecx
         jz lx_dpick
@@ -7221,6 +7221,37 @@ lx_drive:
         mov eax, [rdi + 24]
         mov [lx_downer + rcx * 8 - 8], rax
         ret
+
+; lx_dback: a DRIVE after start, from a disk brick the base started again. If it is the
+; disk the files were saved to, save every file to it again, then go on saving.
+lx_dback:
+        mov ecx, [rdi + 4]
+        test ecx, ecx
+        jz linux.ret
+        cmp ecx, [lx_dlost]
+        jne linux.ret
+        mov dword [lx_dlost], 0
+        mov [lx_ddrive], ecx
+        mov eax, [rdi + 24]
+        mov [lx_downer + rcx * 8 - 8], rax
+        mov rcx, [lx_ram_used]
+        add rcx, 8 + 0x1FFFFF
+        shr rcx, 21             ; each piece in use counts as changed
+.d:     dec ecx
+        js .h
+        test byte [lx_rampd + rcx * 8], 1
+        jz .d
+        or qword [lx_rampd + rcx * 8], 0x40
+        jmp .d
+.h:     mov qword [lx_dused], -1        ; and so does the first sector
+        mov rax, [lx_now]
+        inc rax
+        mov [lx_dnext], rax     ; the saves start at the next tick
+        lea rsi, [lx_tback]
+        mov edx, lx_tback_len
+        jmp print
+lx_tback:       db "linux: the disk is back, so every file is saved to it again", 10
+lx_tback_len    equ $ - lx_tback
 
 ; lx_dpick: try the next disk, lowest number first. None left: start the programs, and
 ; the files they make last until the machine stops.
@@ -7296,6 +7327,7 @@ lx_fault:
         add rdi, 7
         mov rax, [rsp]
         mov ecx, [rax + 8]
+        mov r8d, [rax + 24]
         call lx_bwhy
         mov al, 10
         stosb
@@ -7310,7 +7342,10 @@ lx_fault:
         mov eax, [rdi + 8]
         cmp eax, [lx_downer + rcx * 8 - 8]
         jne linux.ret
-        mov rcx, [lx_dwhen]     ; as if its DONE said it failed
+        cmp dword [rdi + 24], 0 ; started again: its DRIVE brings the disk back
+        je .dead
+        mov [lx_dlost], ecx
+.dead:  mov rcx, [lx_dwhen]     ; as if its DONE said it failed
         mov qword [lx_dwhen], 0
         mov eax, 1
         test rcx, rcx
@@ -7318,7 +7353,8 @@ lx_fault:
         jmp rcx
 
 ; lx_bwhy: write brick ecx's name at rdi and, if the base unplugged it, why: " broke: CPU
-; fault 6 at 0x..." or " hung at 0x...". rdi = the end. For lx_fault and /proc/bricks.
+; fault 6 at 0x..." or " hung at 0x...", then ", started again" if r8d is not 0. rdi =
+; the end. For lx_fault and /proc/bricks.
 lx_bwhy:
         push rbx
         cld
@@ -7333,8 +7369,11 @@ lx_bwhy:
         inc edx
         jmp .find
 .name:  rep movsb
+        test r8d, r8d
+        jnz .why
         cmp byte [unplugged + rbx], 0
         je .out
+.why:
         mov eax, [unplug_why + rbx * 4]
         cmp eax, 256
         je .hung
@@ -7361,10 +7400,17 @@ lx_bwhy:
 .d:     stosb
         dec ecx
         jnz .hex
+        test r8d, r8d
+        jz .out
+        lea rsi, [lx_tagain]
+        mov ecx, lx_tagain_len
+        rep movsb
 .out:   pop rbx
         ret
 lx_tbroke:      db " broke: CPU fault "
 lx_tbroke_len   equ $ - lx_tbroke
+lx_tagain:      db ", started again"
+lx_tagain_len   equ $ - lx_tagain
 
 ; lx_pbricks: /proc/bricks: a line per brick, in the order they hear a message, with why
 ; the base unplugged it if it did.
@@ -7372,7 +7418,11 @@ lx_pbricks:
         push rbx
         xor ebx, ebx
 .b:     mov ecx, ebx
-        call lx_bwhy
+        xor r8d, r8d            ; started again and running: its last fault, then so
+        cmp byte [unplugged + rbx], 0
+        jne .w
+        movzx r8d, byte [restarts + rbx]
+.w:     call lx_bwhy
         mov al, 10
         stosb
         inc ebx
@@ -10250,6 +10300,7 @@ lx_drives:      resq DK_DRIVES  ; each disk's sectors, as its DRIVE said, until 
 lx_dparts:      resq 8          ; the table of partitions being looked through
 lx_dpart:       resd 1          ; the next one in it
 lx_ddrive:      resd 1          ; the disk in use, 0 for none
+lx_dlost:       resd 1          ; the disk in use when its brick broke and was started again
 lx_dlist:       resb 1          ; 1 at start, until all the disks have said so
 lx_fbusy:       resb 1          ; 1 while a save runs
 lx_fp:          resd 1          ; the next piece it looks at

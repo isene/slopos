@@ -1,11 +1,12 @@
 ; The message types. Each brick hears the types its manifest names (at the end of this file).
 ; A message is 32 bytes: dd type, dd n, then three data words a, b, c.
-START   equ 0   ; sent once, at boot
+START   equ 0   ; sent at boot, and to a brick alone when it is started again
 KEY     equ 1   ; n = a typed character
 TEXT    equ 2   ; n = how many bytes (1 to 24); the bytes fill a, b, c
 CLEAR   equ 3   ; wipe the screen
 IRQ     equ 4   ; n = the hardware interrupt line (0 to 15) that fired
-FAULT   equ 5   ; a brick broke and was unplugged: n = CPU fault (256: it hung), a = brick, b = address
+FAULT   equ 5   ; a brick broke and was unplugged: n = CPU fault (256: it hung), a = brick, b = address,
+                ; c = 1 if the base started it again
 RESUME  equ 6   ; the linux brick runs its program a bit further (it sends this to itself)
 SIZE    equ 7   ; how much text the screen fits: n = columns, a = rows
 TICK    equ 8   ; the timer ticked: a = milliseconds since boot
