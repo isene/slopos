@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.123 (2026-12-07)
+
+- A connection's first sequence number is random, so nobody off the
+  network can guess it and forge packets into the connection.
+
+
 ## 0.0.122 (2026-12-07)
 
 - A program's stack runs no code (the CPU's no-execute bit), so code

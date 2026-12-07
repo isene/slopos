@@ -11588,7 +11588,9 @@ tcp_connect:
         mov [lx_chtcb + rcx], dl
         mov [lx_chtcb + rax], dl
         call net_port
-        rdtsc                   ; the first number: hard to guess
+        call lx_rdrand          ; the first number: random. The clock's count let
+                                ; someone who saw one guess the next, and forge
+                                ; packets into a connection they never see
         mov [rbx + TC_UNA], eax
         inc eax
         mov [rbx + TC_NXT], eax

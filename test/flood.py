@@ -4,8 +4,9 @@
 # with a wrong checksum from 10.0.9.200 and a right one from 10.0.9.201, and to UDP
 # port 10 "bad!" with a wrong checksum and "good" with a right one. SlopOS must send
 # 10.0.9.201 a SYN, ACK (to the gateway's MAC, as no ARP answer comes) and 10.0.9.200
-# none. It prints "flood: sent 20", then what it saw. With no DHCP ask in 20 s it ends
-# with an error.
+# none. SlopOS's 4 SYNs to 192.0.2.1 must start at numbers far apart, as random ones
+# are: the CPU's clock gave numbers some 10,000 apart. It prints "flood: sent 20", then
+# what it saw. With no DHCP ask in 20 s it ends with an error.
 import random
 import socket
 import struct
@@ -17,6 +18,7 @@ US = bytes.fromhex("5254000a0901")
 GW = socket.inet_aton("10.0.9.1")
 ME = socket.inet_aton("10.0.9.15")
 ALL = b"\xff" * 4
+FAR = socket.inet_aton("192.0.2.1")
 
 
 def csum(b: bytes) -> int:
@@ -94,6 +96,7 @@ def main() -> None:
         u = u if right else u[:6] + bytes([u[6] ^ 0x5A]) + u[7:]
         s.sendto(eth(GUEST, ip4(GW, ME, 17, u)), to)
     asked = set()
+    firsts: dict[bytes, int] = {}  # a SYN's first number, by its port
     s.settimeout(0.2)
     end = time.time() + 2
     while time.time() < end:
@@ -103,6 +106,16 @@ def main() -> None:
             continue
         if f[12:14] == b"\x08\x00" and f[23] == 6 and (f[47] & 0x12) == 0x12:
             asked.add(socket.inet_ntoa(f[30:34]))
+        if f[12:14] == b"\x08\x00" and f[23] == 6 and (f[47] & 0x12) == 2 and f[26:34] == ME + FAR:
+            firsts.setdefault(f[34:36], struct.unpack("!I", f[38:42])[0])
+    n = list(firsts.values())
+    near = [min((b - a) % 2**32, (a - b) % 2**32) < 2**24 for a, b in zip(n, n[1:])]
+    if len(n) < 4:
+        print("flood: saw %d of our 4 SYNs" % len(n))
+    elif all(near):
+        print("flood: our 4 SYNs start at numbers close together")
+    else:
+        print("flood: our 4 SYNs start at numbers far apart")
     if "10.0.9.201" in asked and "10.0.9.200" not in asked:
         print("flood: the SYN with a wrong checksum got no answer, the right one did")
     else:

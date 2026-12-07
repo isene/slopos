@@ -5,6 +5,8 @@
 ; 1: it connects to itself by 127.0.0.1 and sends a byte; accept must hand out that
 ;    connection, not a forged one.
 ; 2: port 10 has "good" and nothing more.
+; Beside them a child connects 4 times to 192.0.2.1 port 7, past the gateway, once
+; DHCP gave an address; flood.py reads the 4 SYNs' first numbers.
 ; It prints "flood: " and a letter a check, y when right and n when not: "flood: yy"
 ; is right. An alarm ends it after 10 s, should anything hang.
 ; Build: nasm -f elf64 flood.asm -o flood.o && ld flood.o -o flood
@@ -56,6 +58,10 @@ _start:
         lea rsi, [ready]
         mov edx, readylen
         syscall
+        mov eax, 57                     ; fork: the child connects out
+        syscall
+        test eax, eax
+        jz .out4
         xor eax, eax                    ; wait for the line
         xor edi, edi
         lea rsi, [buf]
@@ -137,6 +143,46 @@ _start:
         test eax, eax
         jnz .no
         mov byte [msg + 8], 'y'
+        jmp .no
+.out4:  xor ebx, ebx                    ; ebx = connections on their way
+        mov r12d, 100                   ; tries, 100 ms apart
+.o4:    mov eax, 41                     ; socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0)
+        mov edi, 2
+        mov esi, 0x801
+        xor edx, edx
+        syscall
+        test eax, eax
+        js .x4
+        mov r13d, eax
+        mov edi, eax
+        mov eax, 42                     ; connect to 192.0.2.1:7
+        lea rsi, [past]
+        mov edx, 16
+        syscall
+        mov dword [len], 16
+        mov eax, 51                     ; getsockname: an address yet?
+        mov edi, r13d
+        lea rsi, [buf]
+        lea rdx, [len]
+        syscall
+        cmp dword [buf + 4], 0
+        je .c4
+        inc ebx
+        cmp ebx, 4
+        jb .o4
+        jmp .x4
+.c4:    mov eax, 3                      ; none yet: close it, and 100 ms later again
+        mov edi, r13d
+        syscall
+        mov eax, 35
+        lea rdi, [ts]
+        xor esi, esi
+        syscall
+        dec r12d
+        jnz .o4
+.x4:    mov eax, 60
+        xor edi, edi
+        syscall
 .no:    mov eax, 1
         mov edi, 1
         lea rsi, [msg]
@@ -161,10 +207,15 @@ any10:  dw 2, 10 << 8
 lo:     dw 2, 9 << 8
         db 127, 0, 0, 1
         dq 0
+past:   dw 2, 7 << 8
+        db 192, 0, 2, 1
+        dq 0
+ts:     dq 0, 100000000
 
 section .bss
 lfd:    resd 1
 ufd:    resd 1
 cfd:    resd 1
 pfd:    resq 1
+len:    resd 1
 buf:    resb 64
