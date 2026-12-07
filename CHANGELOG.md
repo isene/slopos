@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.124 (2026-12-07)
+
+- openat from a folder fd works inside a chroot jail; a folder opened
+  before chroot still reaches nothing outside the jail.
+
+
 ## 0.0.123 (2026-12-07)
 
 - A connection's first sequence number is random, so nobody off the

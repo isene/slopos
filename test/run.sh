@@ -422,8 +422,9 @@ type_line "many"
 seen "many: yy" && ok "50 pipes and 12 TCP connections stay open at once, and each carries its own bytes" \
     || bad "50 pipes and 12 TCP connections stay open at once, and each carries its own bytes"
 type_line "creds"
-seen "creds: yyyyyyyyyyy" && ok "chroot shuts a program in a folder, and one that gave root up cannot take it back or signal root" \
-    || bad "chroot shuts a program in a folder, and one that gave root up cannot take it back or signal root"
+seen "creds: yyyyyyyyyyyy" \
+    && ok "chroot shuts a program in a folder, openat finds files there, and one that gave root up cannot take it back or signal root" \
+    || bad "chroot shuts a program in a folder, openat finds files there, and one that gave root up cannot take it back or signal root"
 type_line "ssh-keygen -t ed25519 -N '' -f /tmp/sk -q; ls -l /tmp/sk; ssh -V"
 has "-rw------- 1 slop slop " && has "OpenSSH_" \
     && ok "ssh-keygen makes a key only its owner can read, and ssh starts" \

@@ -1,9 +1,9 @@
 ; creds: a test of user ids and chroot, as sshd's pre-login part needs them: it shuts
 ; itself in an empty folder and gives root up before it reads what the network sends.
 ; A child goes into /tmp/jail and becomes user 100; it must find no file outside, make
-; its /f in the jail, and fail to take root back, chroot again or signal its parent.
-; It prints "creds: " and one letter a check, y when right and n when not. The right
-; answer is "creds: yyyyyyyyyyy".
+; its /f in the jail, make its /g with openat from a folder fd of its /, and fail to take
+; root back, chroot again or signal its parent. It prints "creds: " and one letter a
+; check, y when right and n when not. The right answer is "creds: yyyyyyyyyyyy".
 ; Build: nasm -f elf64 creds.asm -o creds.o && ld creds.o -o creds
 default rel
 section .text
@@ -20,6 +20,9 @@ _start:
         syscall
         mov eax, 87
         lea rdi, [jailf]
+        syscall
+        mov eax, 87
+        lea rdi, [jailg]
         syscall
         mov eax, 57                     ; fork: the child goes to jail
         syscall
@@ -54,8 +57,17 @@ _start:
         syscall
         cmp rax, -2
         call put
-        mov eax, 87                     ; unlink /tmp/jail/f, rmdir /tmp/jail
+        mov eax, 4                      ; stat /tmp/jail/g: openat made it in the jail
+        lea rdi, [jailg]
+        lea rsi, [st]
+        syscall
+        test rax, rax
+        call put
+        mov eax, 87                     ; unlink /tmp/jail/f and g, rmdir /tmp/jail
         lea rdi, [jailf]
+        syscall
+        mov eax, 87
+        lea rdi, [jailg]
         syscall
         mov eax, 84
         lea rdi, [jail]
@@ -84,12 +96,25 @@ child:  xor r14d, r14d                  ; r14 = a bit for each check that failed
         syscall
         cmp rax, -2
         call bit
-        mov eax, 2                      ; nor up and out of it
+        mov eax, 2                      ; open(/, O_DIRECTORY): its folder fd
+        lea rdi, [root]
+        mov esi, 0x10000
+        syscall
+        mov r12d, eax
+        mov eax, 2                      ; nor up and out of it, by path or by openat
         lea rdi, [uppasswd]
         xor esi, esi
         syscall
+        mov rbx, rax
+        mov eax, 257
+        mov edi, r12d
+        lea rsi, [uppasswd + 1]
+        xor edx, edx
+        syscall
+        cmp rax, rbx
+        jne .up
         cmp rax, -2
-        call bit
+.up:    call bit
         mov eax, 2                      ; open(/f, O_CREAT | O_WRONLY, 0600): made
         lea rdi, [slashf]               ; in the jail
         mov esi, 0x41
@@ -97,6 +122,12 @@ child:  xor r14d, r14d                  ; r14 = a bit for each check that failed
         syscall
         shr rax, 63
         call bit
+        mov eax, 257                    ; openat(/'s fd, "g", O_CREAT | O_WRONLY, 0600);
+        mov edi, r12d                   ; the parent looks for it
+        lea rsi, [gname]
+        mov edx, 0x41
+        mov r10d, 0o600
+        syscall
         mov eax, 79                     ; getcwd: /
         lea rdi, [cwd]
         mov esi, 64
@@ -145,9 +176,11 @@ put:    mov cl, 'y'                     ; the next letter: y when ZF is set
         ret
 
 section .data
-msg:    db "creds: nnnnnnnnnnn", 10
+msg:    db "creds: nnnnnnnnnnnn", 10
 jail:   db "/tmp/jail", 0
 jailf:  db "/tmp/jail/f", 0
+jailg:  db "/tmp/jail/g", 0
+gname:  db "g", 0
 slashf: db "/f", 0
 passwd: db "/etc/passwd", 0
 uppasswd: db "/../../etc/passwd", 0

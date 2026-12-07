@@ -5800,7 +5800,9 @@ lx_eisdir:
 ; lx_atpath: edi = an *at call's folder fd, rsi = its path. rsi = the path to use: the
 ; same when it starts with / or the folder is the working one (AT_FDCWD), else the
 ; folder's path, a /, and it, in the 256 bytes at r11. CF and rax = -errno when edi is
-; no open folder or the whole is too long. Changes rax, rcx, rdi, r9.
+; no open folder or the whole is too long. Changes rax, rcx, rdi, r9. In a chroot jail
+; the folder's path starts with the jail's folder, which lx_find puts in front again:
+; that part is left out.
 lx_atpath:
         cmp edi, -100           ; AT_FDCWD
         je .as
@@ -5815,7 +5817,28 @@ lx_atpath:
         cmp dword [rcx + 16], DIR
         jne .notdir
         add rcx, 24             ; the folder's path
-        mov rdi, r11
+        mov rax, [lx_cur]
+        mov r9d, [rax + P_RLEN]
+        test r9d, r9d
+        jz .cp                  ; not in a jail
+        push rdx
+        lea rdi, [rax + P_ROOT]
+        mov rax, rcx            ; rax = the folder's path, whole
+.rp:    mov dl, [rdi]
+        cmp dl, [rcx]
+        jne .rno
+        inc rdi
+        inc rcx
+        dec r9d
+        jnz .rp
+        mov dl, [rcx]           ; the jail's folder itself, or one in it
+        test dl, dl
+        jz .rok
+        cmp dl, '/'
+        je .rok
+.rno:   mov rcx, rax            ; a folder outside (opened before chroot): kept whole,
+.rok:   pop rdx                 ; so lx_find looks for it inside the jail, and fails
+.cp:    mov rdi, r11
         lea r9, [r11 + 255]     ; the last byte, kept for the 0
 .f:     mov al, [rcx]
         test al, al
