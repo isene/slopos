@@ -1,5 +1,7 @@
-; timer: the PIT chip ticks 100 times a second; each tick is a TICK message. Some
-; laptops switch the PIT's clock off; then the HPET ticks on the PIT's line instead.
+; timer: 100 times a second a tick comes, and each is a TICK message. The CPU's own timer
+; (in its local APIC) ticks when it keeps going while the CPU sleeps: on some laptops the
+; PIT chip counts but its interrupt never arrives. Else the PIT ticks. Some laptops switch
+; the PIT's clock off; then the HPET ticks on the PIT's line instead.
 
 ; What this brick may hear and send, and the interrupt lines it may open (types.inc)
 %ifdef TEST
@@ -36,10 +38,13 @@ timer:  mov eax, [rdi]
         jnz .w
         call tm_count
         cmp eax, r8d
-        jne .on                 ; the PIT counts
+        jne .cpu                ; the PIT counts
         call tm_hpet
 .on:    xor edi, edi
         jmp irq_on
+.cpu:   call tm_apic
+        jc .on                  ; no timer of its own to trust: the PIT's line
+        ret
 .irq:   cmp dword [rdi + 4], 0
         jne .ret
         add qword [tm_ms], 10
@@ -56,6 +61,68 @@ tm_count:
         in al, 0x40
         mov ah, al
         in al, 0x40
+        ret
+
+; tm_apic: let the CPU's own timer tick, if it has one that goes on while the CPU sleeps
+; (ARAT). Its speed is not written anywhere, so it runs for the 10 ms that the PIT's
+; second counter takes to count down, which needs no interrupt. Carry set: it cannot.
+tm_apic:
+        push rbx
+        cmp qword [apic_at], 0
+        je .no
+        mov eax, 6
+        cpuid
+        test al, 4
+        jz .no
+        mov ecx, 0x3E0
+        mov eax, 3              ; it counts every 16th beat of its clock
+        call apic_wr
+        in al, 0x61
+        and al, 0xFC
+        or al, 1                ; the second counter runs, the speaker stays silent
+        out 0x61, al
+        mov al, 0xB0            ; it counts down once
+        out 0x43, al
+        mov eax, 1193182 / 100  ; for 10 ms
+        out 0x42, al
+        mov al, ah
+        out 0x42, al
+        mov ecx, 0x380
+        or eax, -1
+        call apic_wr            ; meanwhile the CPU's timer counts down from the top
+        mov ebx, 1000000        ; a second at most
+.w:     in al, 0x61
+        test al, 0x20
+        jnz .done
+        dec ebx
+        jnz .w
+        jmp .stop
+.done:  mov ecx, 0x390
+        call apic_rd
+        not eax                 ; how far it came in 10 ms
+        cmp eax, 1000
+        jb .stop
+        mov ebx, eax
+        mov ecx, 0x320
+        mov eax, 0x20000 | 32   ; again and again, at the PIT's own entry
+        call apic_wr
+        mov byte [tick_apic], 1
+        mov ecx, 0x380
+        mov eax, ebx
+        call apic_wr
+        pop rbx
+%ifdef LINUX                    ; the plain image has no dmesg, and its prompt is up already
+        lea rsi, [tm_apic_on]
+        mov edx, tm_hpet_on - tm_apic_on
+        call print
+%endif
+        clc
+        ret
+.stop:  mov ecx, 0x380
+        xor eax, eax
+        call apic_wr            ; it rests
+.no:    pop rbx
+        stc
         ret
 
 ; tm_hpet: the PIT stands still. Find the HPET in ACPI's tables and let its first timer
@@ -110,6 +177,7 @@ tm_hpet:
 .say:   pop rbx
         jmp print
 
+tm_apic_on:     db "timer: the CPU's own timer ticks", 10
 tm_hpet_on:     db "timer: the PIT stands still, so the HPET ticks", 10
 tm_hpet_none:   db "timer: the PIT stands still, and there is no HPET to tick", 10
 tm_hpet_end:

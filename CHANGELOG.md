@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.137 (2026-12-07)
+
+- The CPU's own timer ticks, when it has one that goes on while the
+  CPU sleeps. On a 2025 Dell laptop the PIT counted but its interrupt
+  never came: no clock, no status bar, and a busy program froze the
+  machine. `dmesg` says which timer ticks.
+- A USB controller with no interrupt line of its own (255 on new
+  laptops) is looked at on each tick. Before, the stick's files, the
+  passphrase prompt and your own login password never showed there.
+- The desk's first terminal says "Welcome to SlopOS" with the version.
+  `uname -v` gives the version too.
+
 ## 0.0.136 (2026-12-07)
 
 - `make homefiles PASS=1` asks for a login password of your own for

@@ -3379,7 +3379,7 @@ lx_statfs:
         xor eax, eax
         ret
 
-lx_uts: db "Linux", 0, "slopos", 0, "6.1.0", 0, "#1 SlopOS", 0, "x86_64", 0, "(none)", 0
+lx_uts: db "Linux", 0, "slopos", 0, "6.1.0", 0, "#1 SlopOS ", VERSION, 0, "x86_64", 0, "(none)", 0
 
 ; lx_reboot: reboot(magic, magic2, what): save the files that changed, wait until the
 ; disk has them, then start the machine again or switch it off.
@@ -13722,6 +13722,7 @@ lx_uname_f:
         LXALIAS "/bin/hostname", lx_uname_f     ; uname prints the machine's name when called so
         LXF EXE, "/bin/env", "build/env"
         LXF EXE, "/bin/clear", "build/clear"
+        LXF EXE, "/bin/welcome", "build/welcome" ; the first glass says the version, then bare
         LXF EXE, "/bin/yes", "build/yes"
         LXF EXE, "/bin/xargs", "build/xargs"
         LXF EXE, "/bin/dd", "build/dd"

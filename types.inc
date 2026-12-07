@@ -1,3 +1,5 @@
+%define VERSION "0.0.137"      ; SlopOS's version: the shell says it, and uname -v
+
 ; The message types. Each brick hears the types its manifest names (at the end of this file).
 ; A message is 32 bytes: dd type, dd n, then three data words a, b, c.
 START   equ 0   ; sent at boot, and to a brick alone when it is started again

@@ -905,6 +905,7 @@ apic_wire:
         or rax, rdx
         mov rdx, PHYS
         add rax, rdx
+        mov [apic_at], rax
 %ifdef TEST
         mov dword [rax + 0x350], 0x10700 ; the test starts with LINT0 shut, as some firmware leaves it
 %endif
@@ -919,6 +920,7 @@ apic_wire:
         mov dword [rax + 0x360], 0x400  ; LINT1: NMI
 .r:     ret
 .x2:                            ; x2APIC: the same, through MSRs
+        mov byte [apic_at], 1
 %ifdef TEST
         mov ecx, 0x835
         mov eax, 0x10700
@@ -940,7 +942,42 @@ apic_wire:
         jmp .w
 apic_x2: dd 0x808, 0, 0x832, 0x10000, 0x837, 0x10000, 0x835, 0x700, 0x836, 0x400, 0
 
-; A hardware line fired: say so with an IRQ message, and tell the 8259 we heard it.
+; apic_wr, apic_rd: write eax to, or read eax from, the local APIC's register at offset
+; ecx, by memory or by MSR as this CPU has it. Only once apic_wire has set apic_at.
+apic_wr:
+        push rdx
+        mov rdx, [apic_at]
+        cmp rdx, 1
+        je .x2
+        mov [rdx + rcx], eax
+        pop rdx
+        ret
+.x2:    push rcx
+        shr ecx, 4
+        add ecx, 0x800
+        xor edx, edx
+        wrmsr
+        pop rcx
+        pop rdx
+        ret
+apic_rd:
+        push rdx
+        mov rdx, [apic_at]
+        cmp rdx, 1
+        je .x2
+        mov eax, [rdx + rcx]
+        pop rdx
+        ret
+.x2:    push rcx
+        shr ecx, 4
+        add ecx, 0x800
+        rdmsr
+        pop rcx
+        pop rdx
+        ret
+
+; A hardware line fired: say so with an IRQ message, and tell the 8259 we heard it. The
+; timer's tick may come from the APIC's own timer instead (tick_apic); then tell the APIC.
 irq:    push rax
         push rcx
         push rdx
@@ -954,12 +991,20 @@ irq:    push rax
         sub esi, 32
         mov edi, IRQ
         call post
-        mov al, 0x20
+        test esi, esi
+        jnz .pic
+        cmp byte [tick_apic], 0
+        je .pic
+        mov ecx, 0xB0
+        xor eax, eax
+        call apic_wr
+        jmp .t
+.pic:   mov al, 0x20
         cmp esi, 8
         jb .m
         out 0xA0, al
 .m:     out 0x20, al
-        test esi, esi           ; the timer: count where it found the CPU, for /proc/stat
+.t:     test esi, esi           ; the timer: count where it found the CPU, for /proc/stat
         jnz .back
         inc qword [cpu_ticks]
         lea rax, [bus_loop.nap]
@@ -1347,6 +1392,9 @@ img_phys:       resq 1          ; the physical address of image
 cpu_ticks:      resq 1          ; timer ticks (10 ms) since boot,
 cpu_idle:       resq 1          ; those that found the CPU asleep,
 cpu_user:       resq 1          ; and those that found it in a program
+apic_at:        resq 1          ; the local APIC: 0 none, 1 by MSR (x2APIC), else its address
+tick_apic:      resb 1          ; 1 once the timer brick lets the APIC's own timer tick
+                alignb 4
 mw_hint:        resd 1          ; what MWAIT is told: the deepest C-state
 mw_on:          resb 1          ; 1 when the CPU has MWAIT
 mw_line:        resb 48         ; what mw_say says

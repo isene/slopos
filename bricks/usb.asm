@@ -86,6 +86,9 @@ us_start:
 .found: mov ecx, 0x3C
         call pci
         movzx eax, al
+%ifdef NOLINE
+        mov eax, 255            ; test/run.sh: a controller with no line, as new laptops have
+%endif
         mov [us_line], eax      ; its interrupt line
         mov ecx, 4
         call pci
@@ -234,7 +237,11 @@ us_start:
         call us_port
         inc r14d
         jmp .port
-.go:    mov ecx, [us_line]      ; its line fires on an edge, as the network card's does,
+.go:    cmp dword [us_line], 16 ; no line of its own (255 on new laptops): the timer's
+        jb .ln                  ; tick is its line, so it looks 100 times a second
+        mov dword [us_line], 0
+        jmp .ev
+.ln:    mov ecx, [us_line]      ; its line fires on an edge, as the network card's does,
                                 ; and stays open for devices plugged in later
         mov edx, 0x4D0
         cmp ecx, 8
@@ -246,7 +253,7 @@ us_start:
         out dx, al
         mov edi, [us_line]
         call irq_on
-        call us_evs             ; what came meanwhile
+.ev:    call us_evs             ; what came meanwhile
 us_out: pop r15
         pop r14
         pop r13

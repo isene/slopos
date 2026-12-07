@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.136-blue)
+![Version](https://img.shields.io/badge/version-0.0.137-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -225,7 +225,7 @@ glibc that `\files` brings along; `make userland` builds them again.
 `mkdir`, `kill`, `env`, `uname` (and `hostname`), `xargs`, `yes`, `dd`, `timeout`, `mktemp`, `realpath`
 (and `readlink`), `nohup` (and `nice`), `stat`,
 `truncate`, `shuf`, `stty`, `tty`, `chmod`,
-`clear`, `df`, `sync`, `reboot` and `poweroff` are small asm programs, since
+`clear`, `welcome`, `df`, `sync`, `reboot` and `poweroff` are small asm programs, since
 Simpler has no call for their jobs. `ps` reads `/proc/ps`, a line per
 program with the memory and the CPU time it uses; `top` reads it twice,
 a second apart, and lists the busiest programs first. `sync` waits until the disk has every

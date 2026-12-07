@@ -9,6 +9,7 @@ OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
 nasm -f bin -dBARE -dTEST slopos.asm -o "$T/bare.efi" || exit 1
+nasm -f bin -dBARE -dTEST -dNOLINE slopos.asm -o "$T/noline.efi" || exit 1
 GLUON=; [ -s build/gluon ] && GLUON=-dGLUON  # make gluon puts it in the desk
 nasm -f bin -dDESK $GLUON slopos.asm -o "$T/desk.efi" || exit 1
 Q=
@@ -513,6 +514,9 @@ has "R /tmp/k /tmp/k/t" && has "K 143" \
     && ok "mkdir -p makes folders, rmdir takes an empty one away, and kill ends a program" \
     || bad "mkdir -p makes folders, rmdir takes an empty one away, and kill ends a program"
 type_line "seq 4 > /tmp/k/a"
+type_line welcome
+has "Welcome to SlopOS $(grep -o '"[0-9.]*"' types.inc | head -1 | tr -d '"')" && type_line exit \
+    && ok "welcome says the version, then becomes bare" || bad "welcome says the version, then becomes bare"
 type_line "seq 4 | tr 3 x > /tmp/k/b"
 type_line "dash -c 'echo D \$(diff /tmp/k/a /tmp/k/b) \$(cmp /tmp/k/a /tmp/k/b) \$(nl /tmp/k/a | head -1) \$(echo abc | rev)'"
 type_line "dash -c 'echo X \$(seq 3 | xargs echo n) \$(yes | head -2) \$(whoami) \$(hostname) \$(uname -sm) \$(du -s /tmp/k) \$(env | grep USER=)'"
@@ -873,6 +877,9 @@ keys s h o w spc slash u s b dot t x t ret
 has "usb: hub" && has "usb: disk" && has "/usb.txt  L1-2/2" \
     && ok "behind a USB hub the stick has the files after a restart, and the hub's keyboard types" \
     || bad "behind a USB hub the stick has the files after a restart, and the hub's keyboard types"
+has "timer: the CPU's own timer ticks" \
+    && ok "the CPU's own timer ticks, so a PIT whose interrupt never comes stops nothing" \
+    || bad "the CPU's own timer ticks, so a PIT whose interrupt never comes stops nothing"
 has "usb: mouse" && ok "a mouse behind a hub on that hub is found" || bad "a mouse behind a hub on that hub is found"
 printf q >&3
 # then a keyboard comes in while SlopOS runs, and QEMU's keys go to it
@@ -913,6 +920,18 @@ seen_re "SlopOS: the base broke: CPU fault 0x06 at 0xffffffff8[0-9a-f]+\. Hold t
     || bad "a base that breaks says so on the screen too, with the fault and where"
 
 exec 3>&- 4>&-
+# a USB controller with no interrupt line of its own, as new laptops have (the image reads
+# 255 for its line): the stick is looked at on the timer's tick
+USB="$STICK" boot "$T/noline.efi"
+has "slop@"
+sleep 1
+type_line "show /usb.txt"
+has "usb: disk" && has "/usb.txt  L1-" \
+    && ok "a USB controller with no interrupt line still shows the stick and its files" \
+    || bad "a USB controller with no interrupt line still shows the stick and its files"
+printf q >&3
+type_line exit
+has "[bare has ended]"
 USB="-device qemu-xhci -device usb-kbd -device usb-mouse" boot "$T/desk.efi" 2048
 # login KEYS...: choose the desk on bolt-greet's menu and type a password
 login() { sleep 1; keys 1; sleep 1; keys "$@" ret; }
