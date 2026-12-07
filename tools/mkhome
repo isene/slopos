@@ -166,4 +166,4 @@ EOF
 fi
 rm -f "$t" "$t.rc"
 echo "mkhome: $(wc -l < "$L") files in $L"
-[[ $crypt ]] && echo "mkhome: $(wc -l < "$S") secret files in $S, for tools/mkstick --crypt"
+if [[ $crypt ]]; then echo "mkhome: $(wc -l < "$S") secret files in $S, for tools/mkstick --crypt"; fi

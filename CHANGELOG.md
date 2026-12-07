@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.134 (2026-12-07)
+
+- `make homefiles` without `CRYPT=1` stopped with an error after
+  0.0.133, and left the old bundle in place. Fixed.
+
 ## 0.0.133 (2026-12-07)
 
 - A new brick, crypt, keeps the saved files ciphered (AES-256-XTS).
