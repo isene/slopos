@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.112 (2026-12-07)
+
+- seccomp filters work: `prctl(PR_SET_SECCOMP)` and `seccomp(2)` take a
+  BPF program that sees each system call and may refuse it, fail it
+  with an errno, send SIGSYS or end the program. Filters stack, and
+  children and `execve` keep them. sshd's pre-login part now runs in
+  its sandbox, as on Linux.
+
 ## 0.0.111 (2026-12-07)
 
 - Programs land at random addresses (ASLR), as on Linux. At each

@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -403,6 +403,10 @@ seen "ptyname: yyyyyyyy" && ok "openpty gets a terminal's slave side, ttyname fi
 type_line "aslr"
 seen "aslr: yyy" && ok "execve puts a PIE, its stack and its mmap memory at random addresses" \
     || bad "execve puts a PIE, its stack and its mmap memory at random addresses"
+type_line "secc"
+seen "secc: yyyyyyyyyyyyyyy" \
+    && ok "a seccomp filter refuses calls, two filters stack, children and execve keep them, a bad one is refused" \
+    || bad "a seccomp filter refuses calls, two filters stack, children and execve keep them, a bad one is refused"
 type_line "creds"
 seen "creds: yyyyyyyyyyy" && ok "chroot shuts a program in a folder, and one that gave root up cannot take it back or signal root" \
     || bad "chroot shuts a program in a folder, and one that gave root up cannot take it back or signal root"

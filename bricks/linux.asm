@@ -27,6 +27,10 @@ LX_FILES equ 1024               ; open files in all
 LX_CHANS equ 32                 ; byte channels (pipes, sockets, terminals), 64 KiB each
 LX_PTYS  equ 8                  ; terminals programs can make (/dev/ptmx)
 LX_NB    equ 8                  ; hosts on our own network whose MAC we keep (a power of 2)
+LX_SECF  equ 16                 ; seccomp filters at once, in all
+LX_SECN  equ 512                ; instructions in one filter, at most (Linux: 4096)
+SECF_SIZE equ 16 + LX_SECN * 8  ; a filter: dd its users, dd its length, dq the filter
+                                ; before it, then its instructions
 LX_LSN   equ 8                  ; sockets listening on a name
 LX_DUMBS equ 6                  ; pictures: the greeter keeps 2 while frame draws in 2 or 3
 LX_PASS  equ 64                 ; fds on their way through sockets
@@ -98,7 +102,8 @@ P_IMG    equ P_SIGO + 8         ; dq: where its program's own file (and ld.so) e
                                 ; memory; madvise keeps what is below it
 P_SS     equ P_IMG + 8          ; dq: the stack its handlers run on (sigaltstack)
 P_SSZ    equ P_SS + 8           ; dq: and its size, 0 for none
-P_SIZE   equ (P_SSZ + 8 + 63) / 64 * 64
+P_SECF   equ P_SSZ + 8          ; dq: its newest seccomp filter (in lx_secf), 0 for none
+P_SIZE   equ (P_SECF + 8 + 63) / 64 * 64
 ; A signal's frame on a program's stack, as Linux lays it out (rt_sigframe): the
 ; restorer's address, the ucontext (its registers at +40, its mask at +296), a siginfo
 SF_UC    equ 8
@@ -1196,7 +1201,9 @@ lx_syscall:
         push r8
         push r9
         push r10
-        cmp rax, LX_NSYS
+        cmp dword [lx_secn], 0  ; a program has seccomp filters: they see the call first
+        jne .sec
+.go:    cmp rax, LX_NSYS
         jae .nosys
         movzx ecx, byte [lx_cmask + rax]
         test ecx, ecx
@@ -1256,6 +1263,20 @@ lx_syscall:
         mov word [lx_fseen + rax * 2], 0
 .ag:    pop rax
         jmp .chk
+.sec:   mov rcx, [lx_cur]       ; rdi is the call's first argument still
+        mov rcx, [rcx + P_SECF]
+        test rcx, rcx
+        jz .go
+        mov rdi, rcx
+        call lx_secchk
+        jc .back
+        mov r10, [rsp]          ; the call's arguments, as it got them
+        mov r9, [rsp + 8]
+        mov r8, [rsp + 16]
+        mov rdx, [rsp + 24]
+        mov rsi, [rsp + 32]
+        mov rdi, [rsp + 40]
+        jmp .go
 
 ; lx_sigdo: on the way back from a system call, a signal waits for this thread. If
 ; it does not block it, a frame on the program's stack keeps where the call returns
@@ -1693,6 +1714,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 292, lx_dup2     ; dup3
         LXSYS 293, lx_pipe2, 1
         LXSYS 318, lx_random, 1   ; getrandom
+        LXSYS 317, lx_seccomp
         LXSYS 77, lx_ftruncate
         LXSYS 63, lx_uname, 1
         LXSYS 169, lx_reboot
@@ -2372,11 +2394,17 @@ lx_newproc:
         mov [rdx + P_TGID], eax
         mov [rdx + P_FILES], rdx
         mov word [rdx + P_CWD], "/"
+        mov qword [rdx + P_SECF], 0
         mov rcx, [lx_cur]
         test rcx, rcx
         jz .top
         mov eax, [rcx + P_TGID]
         mov [rdx + P_PPID], eax
+        mov rax, [rcx + P_SECF] ; and the seccomp filters of the one that starts it
+        mov [rdx + P_SECF], rax
+        test rax, rax
+        jz .top
+        inc dword [rax]
 .top:   mov rax, rdx
         pop rdi
         ret
@@ -2446,6 +2474,9 @@ lx_end: push rbx
         pop qword [lx_ending]
         mov rdi, rbx
         call lx_wipe
+        mov rdi, [rbx + P_SECF] ; its seccomp filters
+        mov qword [rbx + P_SECF], 0
+        call lx_secput
         lea rax, [lx_procs]     ; programs it started lose their parent
         lea rcx, [lx_procs + LX_PROCS * P_SIZE]
         mov edx, [rbx + P_PID]
@@ -2673,10 +2704,384 @@ lx_chroot:
 .long:  mov rax, -36            ; ENAMETOOLONG
         ret
 
-lx_prctl:                       ; prctl(option, ...): PR_SET_SECCOMP says no, so a
-        cmp edi, 22             ; program knows its system calls are not filtered
-        je lx_einval
-        jmp lx_zero
+lx_prctl:                       ; prctl(option, ...)
+        cmp edi, 22             ; PR_SET_SECCOMP: a filter (strict mode is not here)
+        je .set
+        cmp edi, 21             ; PR_GET_SECCOMP: 2 with a filter, else 0
+        je .get
+        cmp edi, 39             ; PR_GET_NO_NEW_PRIVS: always 1, as no program here can
+        jne lx_zero             ; raise its rights (there are no setuid files)
+        mov eax, 1
+        ret
+.set:   cmp esi, 2              ; SECCOMP_MODE_FILTER
+        jne lx_einval
+        jmp lx_secset
+.get:   mov rax, [lx_cur]
+        mov rcx, [rax + P_SECF]
+        xor eax, eax
+        test rcx, rcx
+        jz .r
+        mov eax, 2
+.r:     ret
+
+lx_seccomp:                     ; seccomp(op, flags, args)
+        cmp edi, 1              ; SECCOMP_SET_MODE_FILTER; of its flags only LOG and
+        jne .avail              ; SPEC_ALLOW, which change nothing here
+        test esi, ~6
+        jnz lx_einval
+        jmp lx_secset
+.avail: cmp edi, 2              ; SECCOMP_GET_ACTION_AVAIL: 0 for an action done here
+        jne lx_einval
+        UPTR rdx, lx_efault
+        mov eax, [rdx]
+        lea rcx, [lx_secacts]
+.a:     cmp [rcx], eax
+        je lx_zero
+        add rcx, 4
+        cmp dword [rcx], 1      ; the end
+        jne .a
+        mov rax, -95            ; EOPNOTSUPP: USER_NOTIF and TRACE are not here
+        ret
+lx_secacts:                     ; KILL_PROCESS, KILL_THREAD, TRAP, ERRNO, LOG, ALLOW
+        dd 0x80000000, 0, 0x00030000, 0x00050000, 0x7FFC0000, 0x7FFF0000, 1
+
+; lx_secset: rdx = a sock_fprog (dw its length, dq where its instructions are). The
+; current program gets it as its newest seccomp filter, on top of those it has. Each
+; instruction is checked, and its code becomes an lx_secrun step (bit 7: X instead of
+; k), so lx_secrun need not check anything. A filter must end in a RET.
+lx_secset:
+        UPTR rdx, lx_efault
+        movzx ecx, word [rdx]
+        mov rsi, [rdx + 8]
+        dec ecx
+        cmp ecx, LX_SECN        ; 1 to LX_SECN instructions
+        jae lx_einval
+        inc ecx
+        UPTR rsi, lx_efault
+        lea rdi, [lx_secf]      ; a free filter
+        mov eax, LX_SECF
+.f:     cmp dword [rdi], 0
+        je .got
+        add rdi, SECF_SIZE
+        dec eax
+        jnz .f
+        mov rax, -12            ; ENOMEM
+        ret
+.got:   push rbx
+        push r12
+        mov rbx, rdi
+        mov [rbx + 4], ecx
+        lea rdi, [rbx + 16]
+        xor r12d, r12d          ; r12 = the instruction
+.i:     mov rax, [rsi + r12 * 8]
+        mov [rdi + r12 * 8], rax
+        lea r8, [lx_seccodes]
+.c:     movzx edx, word [r8]
+        cmp edx, 0xFFFF
+        je .bad
+        cmp dx, ax
+        je .found
+        add r8, 4
+        jmp .c
+.found: movzx edx, byte [r8 + 2]
+        mov [rdi + r12 * 8], dx ; its step
+        mov r9, rax
+        shr r9, 32              ; k
+        lea r10d, [rcx - 1]
+        sub r10d, r12d          ; r10 = the instructions after it
+        movzx edx, byte [r8 + 3]        ; what to check
+        cmp dl, 1
+        je .abs
+        cmp dl, 2
+        je .mem
+        cmp dl, 3
+        je .jc
+        cmp dl, 4
+        je .ja
+        cmp dl, 5
+        je .sh
+        cmp dl, 6
+        jne .ok
+        test r9d, r9d           ; divide by k: not 0
+        jz .bad
+        jmp .ok
+.abs:   cmp r9d, 64             ; a word of seccomp_data
+        jae .bad
+        test r9d, 3
+        jnz .bad
+        jmp .ok
+.mem:   cmp r9d, 16             ; one of the 16 scratch words
+        jae .bad
+        jmp .ok
+.jc:    movzx edx, byte [rdi + r12 * 8 + 2]     ; both ways stay in the filter
+        cmp edx, r10d
+        jae .bad
+        movzx edx, byte [rdi + r12 * 8 + 3]
+        cmp edx, r10d
+        jae .bad
+        jmp .ok
+.ja:    cmp r9d, r10d
+        jae .bad
+        jmp .ok
+.sh:    cmp r9d, 32
+        jae .bad
+.ok:    inc r12d
+        cmp r12d, ecx
+        jb .i
+        movzx eax, byte [rdi + r12 * 8 - 8]     ; the last: a RET
+        sub eax, 25
+        cmp eax, 1
+        ja .bad
+        mov dword [rbx], 1      ; one user: this program
+        mov rax, [lx_cur]
+        mov rcx, [rax + P_SECF] ; the filter before it: this one takes over the
+        mov [rbx + 8], rcx      ; program's reference to it
+        mov [rax + P_SECF], rbx
+        inc dword [lx_secn]
+        xor eax, eax
+        jmp .r
+.bad:   mov rax, -22            ; EINVAL
+.r:     pop r12
+        pop rbx
+        ret
+
+%macro SECC 3                   ; a BPF code, its lx_secrun step, what lx_secset checks:
+        dw %1                   ; 1 a word of seccomp_data, 2 a scratch word, 3 jt and jf,
+        db %2, %3               ; 4 a jump of k, 5 a shift of k, 6 a divide by k
+%endmacro
+lx_seccodes:                    ; the codes a seccomp filter may use, as on Linux
+        SECC 0x20, 0, 1         ; ld [k]
+        SECC 0x80, 1, 0         ; ld len
+        SECC 0x81, 2, 0         ; ldx len
+        SECC 0x00, 3, 0         ; ld #k
+        SECC 0x01, 4, 0         ; ldx #k
+        SECC 0x60, 5, 2         ; ld M[k]
+        SECC 0x61, 6, 2         ; ldx M[k]
+        SECC 0x02, 7, 2         ; st M[k]
+        SECC 0x03, 8, 2         ; stx M[k]
+        SECC 0x04, 9, 0         ; add, sub, mul, div, or, and, lsh, rsh, neg, mod, xor k
+        SECC 0x14, 10, 0
+        SECC 0x24, 11, 0
+        SECC 0x34, 12, 6
+        SECC 0x44, 13, 0
+        SECC 0x54, 14, 0
+        SECC 0x64, 15, 5
+        SECC 0x74, 16, 5
+        SECC 0x84, 17, 0
+        SECC 0x94, 18, 6
+        SECC 0xA4, 19, 0
+        SECC 0x0C, 9 + 128, 0   ; the same with X
+        SECC 0x1C, 10 + 128, 0
+        SECC 0x2C, 11 + 128, 0
+        SECC 0x3C, 12 + 128, 0
+        SECC 0x4C, 13 + 128, 0
+        SECC 0x5C, 14 + 128, 0
+        SECC 0x6C, 15 + 128, 0
+        SECC 0x7C, 16 + 128, 0
+        SECC 0x9C, 18 + 128, 0
+        SECC 0xAC, 19 + 128, 0
+        SECC 0x05, 20, 4        ; ja k
+        SECC 0x15, 21, 3        ; jeq, jgt, jge, jset k
+        SECC 0x25, 22, 3
+        SECC 0x35, 23, 3
+        SECC 0x45, 24, 3
+        SECC 0x1D, 21 + 128, 3  ; the same with X
+        SECC 0x2D, 22 + 128, 3
+        SECC 0x3D, 23 + 128, 3
+        SECC 0x4D, 24 + 128, 3
+        SECC 0x06, 25, 0        ; ret k
+        SECC 0x16, 26, 0        ; ret a
+        SECC 0x07, 27, 0        ; tax
+        SECC 0x87, 28, 0        ; txa
+        dw 0xFFFF
+
+; lx_secput: rdi = a seccomp filter, or 0. It has one user less; one with none is free,
+; and gives up its reference to the filter before it. Changes rdi.
+lx_secput:
+        test rdi, rdi
+        jz .r
+        dec dword [rdi]
+        jnz .r
+        dec dword [lx_secn]
+        mov rdi, [rdi + 8]
+        jmp lx_secput
+.r:     ret
+
+; lx_secchk: rdi = the current program's newest seccomp filter, rax = its call, with
+; lx_syscall's frame above the return address. CF clear: the call goes on, rax kept.
+; CF set: rax = what the call gives back instead. A kill does not come back.
+lx_secchk:
+        push rax
+        sub rsp, 64             ; seccomp_data, as Linux lays it out
+        mov [rsp], eax          ; the call
+        mov dword [rsp + 4], 0xC000003E ; AUDIT_ARCH_X86_64
+        mov rcx, [rsp + 136]    ; where it was called from
+        mov [rsp + 8], rcx
+        mov rcx, [rsp + 120]    ; its arguments: rdi rsi rdx r10 r8 r9
+        mov [rsp + 16], rcx
+        mov rcx, [rsp + 112]
+        mov [rsp + 24], rcx
+        mov rcx, [rsp + 104]
+        mov [rsp + 32], rcx
+        mov rcx, [rsp + 80]
+        mov [rsp + 40], rcx
+        mov rcx, [rsp + 96]
+        mov [rsp + 48], rcx
+        mov rcx, [rsp + 88]
+        mov [rsp + 56], rcx
+        mov r8, rsp
+        call lx_secrun
+        add rsp, 64
+        pop rcx                 ; the call
+        mov edx, eax
+        and edx, 0xFFFF0000
+        cmp edx, 0x7FFF0000     ; ALLOW and LOG: it goes on
+        je .go
+        cmp edx, 0x7FFC0000
+        je .go
+        cmp edx, 0x00050000     ; ERRNO: it fails with the errno the filter gave
+        je .err
+        cmp edx, 0x00030000     ; TRAP: SIGSYS, and rax keeps the call, as on Linux
+        je .trap
+        cmp edx, 0x7FF00000     ; TRACE and USER_NOTIF: nobody listens, ENOSYS
+        je .nosys
+        cmp edx, 0x7FC00000
+        je .nosys
+        mov esi, 31             ; KILL_PROCESS, KILL_THREAD and the rest: SIGSYS ends
+        jmp lx_die              ; the program
+.go:    mov rax, rcx
+        clc
+        ret
+.err:   movzx eax, ax
+        cmp eax, 4095
+        jbe .e
+        mov eax, 4095
+.e:     neg rax
+        stc
+        ret
+.trap:  mov rax, [lx_cur]
+        bts qword [rax + P_SIGP], 30
+        mov rax, rcx
+        stc
+        ret
+.nosys: mov rax, -38
+        stc
+        ret
+
+; lx_secrun: rdi = a program's newest seccomp filter, r8 = a seccomp_data. eax = what
+; its filters say: of their answers, the one Linux ranks first (the lowest action as a
+; signed number, the newest filter's on a tie). Changes rcx rdx rsi rdi r9 r10.
+lx_secrun:
+        push r12
+        mov r12d, 0x7FFF0000    ; ALLOW, until a filter says otherwise
+        sub rsp, 64             ; the 16 scratch words
+.flt:   lea rsi, [rdi + 16]
+        xor eax, eax            ; A
+        xor r9d, r9d            ; X
+        mov ecx, 8
+.z:     mov [rsp + rcx * 8 - 8], rax
+        dec ecx
+        jnz .z
+.step:  movzx ecx, byte [rsi]
+        mov r10d, [rsi + 4]     ; k
+        btr ecx, 7              ; bit 7: X instead of k
+        jnc .k
+        mov r10d, r9d
+.k:     jmp [.tab + rcx * 8]
+.tab:   dq .b_ldabs, .b_ldlen, .b_ldxlen, .b_ldimm, .b_ldximm, .b_ldmem, .b_ldxmem
+        dq .b_st, .b_stx, .b_add, .b_sub, .b_mul, .b_div, .b_or, .b_and, .b_lsh
+        dq .b_rsh, .b_neg, .b_mod, .b_xor, .b_ja, .b_jeq, .b_jgt, .b_jge, .b_jset
+        dq .b_retk, .done, .b_tax, .b_txa
+.b_ldabs: mov eax, [r8 + r10]
+        jmp .next
+.b_ldlen: mov eax, 64
+        jmp .next
+.b_ldxlen: mov r9d, 64
+        jmp .next
+.b_ldimm: mov eax, r10d
+        jmp .next
+.b_ldximm: mov r9d, r10d
+        jmp .next
+.b_ldmem: mov eax, [rsp + r10 * 4]
+        jmp .next
+.b_ldxmem: mov r9d, [rsp + r10 * 4]
+        jmp .next
+.b_st:  mov [rsp + r10 * 4], eax
+        jmp .next
+.b_stx: mov [rsp + r10 * 4], r9d
+        jmp .next
+.b_add: add eax, r10d
+        jmp .next
+.b_sub: sub eax, r10d
+        jmp .next
+.b_mul: imul eax, r10d
+        jmp .next
+.b_div: test r10d, r10d         ; by X = 0: the filter says 0, as on Linux
+        jz .zero
+        xor edx, edx
+        div r10d
+        jmp .next
+.b_or:  or eax, r10d
+        jmp .next
+.b_and: and eax, r10d
+        jmp .next
+.b_lsh: mov ecx, r10d
+        shl eax, cl
+        jmp .next
+.b_rsh: mov ecx, r10d
+        shr eax, cl
+        jmp .next
+.b_neg: neg eax
+        jmp .next
+.b_mod: test r10d, r10d
+        jz .zero
+        xor edx, edx
+        div r10d
+        mov eax, edx
+        jmp .next
+.b_xor: xor eax, r10d
+        jmp .next
+.b_ja:  lea rsi, [rsi + r10 * 8]
+        jmp .next
+.b_jeq: cmp eax, r10d
+        je .jt
+        jmp .jf
+.b_jgt: cmp eax, r10d
+        ja .jt
+        jmp .jf
+.b_jge: cmp eax, r10d
+        jae .jt
+        jmp .jf
+.b_jset: test eax, r10d
+        jnz .jt
+.jf:    movzx ecx, byte [rsi + 3]
+        lea rsi, [rsi + rcx * 8]
+        jmp .next
+.jt:    movzx ecx, byte [rsi + 2]
+        lea rsi, [rsi + rcx * 8]
+        jmp .next
+.b_tax: mov r9d, eax
+        jmp .next
+.b_txa: mov eax, r9d
+.next:  add rsi, 8
+        jmp .step
+.zero:  xor eax, eax
+        jmp .done
+.b_retk: mov eax, r10d
+.done:  mov ecx, eax            ; keep the answer Linux ranks first
+        and ecx, 0xFFFF0000
+        mov edx, r12d
+        and edx, 0xFFFF0000
+        cmp ecx, edx
+        jge .keep
+        mov r12d, eax
+.keep:  mov rdi, [rdi + 8]      ; the filter before it
+        test rdi, rdi
+        jnz .flt
+        mov eax, r12d
+        add rsp, 64
+        pop r12
+        ret
 
 lx_archprctl:                   ; arch_prctl(code, addr): ARCH_SET_FS only
         cmp edi, 0x1002
@@ -3290,6 +3695,8 @@ lx_copy:
         jmp .r
 .nomem: mov rdi, rbx
         call lx_wipe
+        mov rdi, [rbx + P_SECF]
+        call lx_secput
         mov dword [rbx + P_STATE], 0
         mov rax, -12
 .r:     pop r13
@@ -12259,6 +12666,7 @@ lx_uname_f:
         LXF EXE, "/bin/chld", "build/chld"      ; a test of SIGCHLD's handler and ppoll's mask
         LXF EXE, "/bin/ptyname", "build/ptyname"        ; a test of openpty and ttyname
         LXF EXE, "/bin/aslr", "build/aslr"      ; a test of random addresses at execve
+        LXF EXE, "/bin/secc", "build/secc"      ; a test of seccomp filters
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"
@@ -12447,6 +12855,7 @@ lx_me:          resd 1          ; our address, as the wire has it; 0 until DHCP 
 lx_gw:          resd 1          ; the gateway's
 lx_mask:        resd 1          ; our network's mask, from DHCP; 0: all by the gateway
 lx_nbnext:      resd 1          ; the lx_nbs entry taken last
+lx_secn:        resd 1          ; seccomp filters in use: 0 means no call is checked
 lx_dns:         resd 1          ; the name server's
 lx_dhoff:       resd 1          ; the address offered
 lx_dhsrv:       resd 1          ; by which DHCP server
@@ -12455,6 +12864,7 @@ lx_dhwait:      resd 1          ; ms until it asks again
 lx_dhst:        resb 1          ; DHCP's state, 0 with no card
                 alignb 8
 lx_nbs:         resb LX_NB * 16 ; hosts on our network and their MACs (net_nb)
+lx_secf:        resb LX_SECF * SECF_SIZE        ; seccomp filters (lx_secset)
 lx_dhdue:       resq 1          ; when to ask again (ms since boot), 0 for never
 lx_txwait:      resb 1          ; 1: a segment waits for a buffer out
 lx_chtcb:       resb LX_CHANS   ; a channel's TCP connection + 1, or 0
