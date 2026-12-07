@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.141 (2026-12-07)
+
+- The battery of a Dell laptop shows in the status bar: its charge in
+  percent, whether it charges, and the watts. The linux brick reads the
+  numbers from the laptop's embedded controller and shows them as the
+  files Linux has in `/sys/class/power_supply`. On other machines the
+  files do not open and the bar shows no battery.
+
 ## 0.0.140 (2026-12-07)
 
 - One password at start. When your passphrase opens the ciphered

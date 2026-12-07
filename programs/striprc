@@ -10,6 +10,7 @@ segment time     +16 #eeeeee @clock          60
 segment moon     #a5a5f3 /bin/bits-moonphase 1900
 segment cpu      #aaaaaa /bin/bits-cpu 4
 segment mem      #aaaaaa /bin/bits-mem 10
+segment bat      #aaaaaa /bin/bits-battery 30
 blocks     = 1
 bold       = 1
 colours    = #ff9900, #ffcc99, #cc99cc, #9999ff, #99ccff, #cc6666

@@ -702,7 +702,8 @@ lx_start:
         jmp print
 
 ; lx_go: start the first program, once the files are loaded.
-lx_go:  lea rdi, [lx_rcp]        ; /etc/rc, when the boot disk brings one: /bin/sh
+lx_go:  call lx_batfind
+        lea rdi, [lx_rcp]        ; /etc/rc, when the boot disk brings one: /bin/sh
         call lx_findr           ; runs it beside the first program
         test rax, rax
         jz .boot
@@ -5451,6 +5452,13 @@ lx_open:                        ; open(path, flags, mode)
         jmp lx_install
 .proc:  mov ecx, eax            ; FT_PROC + 256 * which /proc file
         shr ecx, 8
+        cmp al, FT_PROC
+        jne .pk
+        cmp ecx, 16             ; the battery's files are there only on a laptop
+        jb .pk                  ; whose battery lx_batfind could read
+        cmp byte [lx_bat], 0
+        je lx_enoent
+.pk:
         movzx eax, al
         call lx_fnew
         test rax, rax
@@ -7345,7 +7353,7 @@ lx_procread:
         ret
 lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup, lx_pps, lx_ppcomm, lx_ppstat, lx_ppcmd
         dq lx_ppstatus, lx_pmodes, lx_pbricks, lx_plog, lx_ppci, lx_presolv, lx_parp
-        dq lx_pnl
+        dq lx_pnl, lx_pbcap, lx_pbstat, lx_pbnow, lx_pbcur, lx_pbvolt, lx_pbac
 
 lx_parp:                        ; /proc/net/arp: the gateway, and the hosts on our
         lea rsi, [arp_head]     ; network whose MAC an ARP answer gave
@@ -7944,6 +7952,238 @@ lx_pup:                         ; /proc/uptime: seconds since boot, and seconds 
         call lx_dec2
         mov al, 10
         stosb
+        ret
+
+; The battery of a Dell laptop. Its numbers are in the embedded controller, the small
+; chip that also runs the keyboard and the fans. The controller is asked a byte at a
+; time through two ports, with the steps of the ACPI standard: wait until it is free,
+; send 0x80 (read) or 0x81 (write), the byte's number, and the byte. The numbers below
+; are the ones Dell's firmware reads in its own battery methods (_BST and _BIF).
+EC_SC   equ 0x934               ; the controller's status and command port on a Dell
+EC_D    equ 0x930               ; and its data port
+; lx_ecfree: wait until the controller has taken the last byte. Carry if it never does.
+lx_ecfree:
+        mov ecx, 20000
+        mov edx, EC_SC
+.w:     in al, dx
+        test al, 2
+        jz .r
+        dec ecx
+        jnz .w
+        stc
+.r:     ret
+; lx_ecrd: al = the controller's byte number bl; carry if it does not answer.
+lx_ecrd:
+        call lx_ecfree
+        jc .r
+        mov al, 0x80
+        out dx, al
+        call lx_ecfree
+        jc .r
+        mov al, bl
+        mov edx, EC_D
+        out dx, al
+        mov ecx, 20000
+        mov edx, EC_SC
+.w:     in al, dx
+        test al, 1
+        jnz .got
+        dec ecx
+        jnz .w
+        stc
+        ret
+.got:   mov edx, EC_D
+        in al, dx
+        clc
+.r:     ret
+; lx_ecrw: eax = the 16 bits at byte numbers bl and bl + 1; carry if no answer.
+lx_ecrw:
+        call lx_ecrd
+        jc .r
+        movzx r8d, al
+        inc bl
+        call lx_ecrd
+        jc .r
+        movzx eax, al
+        shl eax, 8
+        or eax, r8d
+.r:     ret
+; lx_batsel: tell the controller that the next reads are about the first battery
+; (byte 3 = 1), as the firmware does before each of its own. Carry if no answer.
+lx_batsel:
+        call lx_ecfree
+        jc .r
+        mov al, 0x81
+        out dx, al
+        call lx_ecfree
+        jc .r
+        mov al, 3
+        mov edx, EC_D
+        out dx, al
+        call lx_ecfree
+        jc .r
+        mov al, 1
+        mov edx, EC_D
+        out dx, al
+        call lx_ecfree
+.r:     ret
+; lx_batfind: lx_bat = 1 if this is a Dell whose controller answers with a battery
+; that makes sense: a full charge above 0, and no more charge than that in it now.
+lx_batfind:
+        push rbx
+        mov rax, PHYS           ; the firmware's DSDT table names its maker
+        mov rsi, [acpi_rsdp]
+        test rsi, rsi
+        jz .no
+        mov rsi, [rsi + rax + 24]       ; the XSDT lists the tables
+        test rsi, rsi
+        jz .no
+        add rsi, rax
+        mov ecx, [rsi + 4]
+        sub ecx, 36
+        jbe .no
+        shr ecx, 3
+        jz .no
+        add rsi, 36
+.t:     mov rdi, [rsi]
+        add rdi, rax
+        cmp dword [rdi], 'FACP'
+        je .f
+        add rsi, 8
+        dec ecx
+        jnz .t
+        jmp .no
+.f:     mov esi, [rdi + 40]     ; the DSDT, or its 64-bit address if there is one
+        cmp dword [rdi + 4], 148
+        jb .d
+        mov rdx, [rdi + 140]
+        test rdx, rdx
+        cmovnz rsi, rdx
+.d:     test rsi, rsi
+        jz .no
+        add rsi, rax
+        cmp dword [rsi], 'DSDT'
+        jne .no
+        cmp dword [rsi + 10], 'DELL'
+        jne .no
+        mov edx, EC_SC
+        in al, dx
+        cmp al, 0xFF            ; no chip at the port
+        je .no
+        test al, 1              ; a byte nobody read: take it away
+        jz .sel
+        mov edx, EC_D
+        in al, dx
+.sel:   call lx_batsel
+        jc .no
+        mov bl, 0x1E            ; the charge when full
+        call lx_ecrw
+        jc .no
+        test eax, eax
+        jz .no
+        cmp eax, 0xFFFF
+        je .no
+        mov r9d, eax
+        mov bl, 0x16            ; the charge now
+        call lx_ecrw
+        jc .no
+        cmp eax, r9d
+        ja .no
+        mov byte [lx_bat], 1
+        lea rsi, [lx_batis]
+        mov edx, lx_batis_len
+        call print
+.no:    pop rbx
+        ret
+lx_batis:       db "linux: the laptop's battery can be read", 10
+lx_batis_len    equ $ - lx_batis
+
+lx_pbcap:                       ; BAT0/capacity: the charge now, in % of a full one
+        push rbx
+        call lx_batsel
+        jc .r
+        mov bl, 0x1E
+        call lx_ecrw
+        jc .r
+        mov r9d, eax
+        test eax, eax
+        jz .r
+        mov bl, 0x16
+        call lx_ecrw
+        jc .r
+        imul eax, eax, 100
+        xor edx, edx
+        div r9d
+        cmp eax, 100
+        jbe .p
+        mov eax, 100
+.p:     call lx_dec
+        mov al, 10
+        stosb
+.r:     pop rbx
+        ret
+lx_pbstat:                      ; BAT0/status: bit 0 of byte 0x10 says it loses charge,
+        push rbx                ; bit 1 that it gains
+        call lx_batsel
+        jc .r
+        mov bl, 0x10
+        call lx_ecrd
+        jc .r
+        lea rsi, [lx_bdis]
+        test al, 1
+        jnz .p
+        lea rsi, [lx_bchg]
+        test al, 2
+        jnz .p
+        lea rsi, [lx_bfull]
+.p:     call lx_cat
+.r:     pop rbx
+        ret
+lx_bdis:        db "Discharging", 10, 0
+lx_bchg:        db "Charging", 10, 0
+lx_bfull:       db "Full", 10, 0
+lx_pbnow:                       ; BAT0/charge_now, in uAh (the controller counts mAh)
+        push rbx
+        mov bl, 0x16
+        jmp lx_pbmil
+lx_pbvolt:                      ; BAT0/voltage_now, in uV
+        push rbx
+        mov bl, 0x14
+        jmp lx_pbmil
+lx_pbcur:                       ; BAT0/current_now, in uA: in or out, without its sign
+        push rbx
+        call lx_batsel
+        jc lx_pbmil.r
+        mov bl, 0x12
+        call lx_ecrw
+        jc lx_pbmil.r
+        test ax, ax
+        jns lx_pbmil.p
+        neg ax
+        jmp lx_pbmil.p
+lx_pbmil:                       ; a number of the first battery, a thousand times over
+        call lx_batsel
+        jc .r
+        call lx_ecrw
+        jc .r
+.p:     movzx eax, ax
+        imul eax, eax, 1000
+        call lx_dec
+        mov al, 10
+        stosb
+.r:     pop rbx
+        ret
+lx_pbac:                        ; AC/online: bit 0 of byte 6 says a charger is in
+        push rbx
+        mov bl, 6
+        call lx_ecrd
+        jc .r
+        and al, 1
+        add al, '0'
+        stosb
+        mov al, 10
+        stosb
+.r:     pop rbx
         ret
 
 lx_pps:                         ; /proc/ps: a line per program (not per thread): its pid,
@@ -13832,6 +14072,7 @@ lx_uname_f:
         LXF EXE, "/bin/bits-moonphase", "programs/bits-moonphase"
         LXF EXE, "/bin/bits-cpu", "programs/bits-cpu"
         LXF EXE, "/bin/bits-mem", "programs/bits-mem"
+        LXF EXE, "/bin/bits-battery", "programs/bits-battery"
 %ifdef GLUON
         LXF EXE, "/bin/gluon", "build/gluon"    ; mail, calendar and tasks: make gluon
 %endif
@@ -13868,6 +14109,15 @@ lx_uname_f:
         LXF DIR, "/sys/class/drm/card0-eDP-1"
         LXTXT "/sys/class/drm/card0-eDP-1/status", {"connected", 10}
         LXDEV FT_PROC + 9 * 256, "/sys/class/drm/card0-eDP-1/modes"
+        LXF DIR, "/sys/class/power_supply"      ; a laptop's battery, as Linux shows it
+        LXF DIR, "/sys/class/power_supply/BAT0"
+        LXDEV FT_PROC + 16 * 256, "/sys/class/power_supply/BAT0/capacity"
+        LXDEV FT_PROC + 17 * 256, "/sys/class/power_supply/BAT0/status"
+        LXDEV FT_PROC + 18 * 256, "/sys/class/power_supply/BAT0/charge_now"
+        LXDEV FT_PROC + 19 * 256, "/sys/class/power_supply/BAT0/current_now"
+        LXDEV FT_PROC + 20 * 256, "/sys/class/power_supply/BAT0/voltage_now"
+        LXF DIR, "/sys/class/power_supply/AC"
+        LXDEV FT_PROC + 21 * 256, "/sys/class/power_supply/AC/online"
         LXTXT "/etc/hostname", {"slopos", 10}     ; as uname says; bare's prompt reads it
 %ifdef DESK                             ; the one user, as HOME and USER say (ssh needs it)
         LXTXT "/etc/passwd", {"slop:x:0:0:slop:/home/slop:/bin/bare", 10}
@@ -13945,6 +14195,7 @@ lx_epuse:       resb EP_SETS    ; 1 for each epoll set in use
 lx_epool:       resb EP_SETS * EP_N * 16        ; the sets' entries
 lx_dhs:         resd 1          ; the sector of the files' place with this brick's first
                                 ; sector: 0, or 1 in a ciphered place
+lx_bat:         resb 1          ; a Dell's battery can be read (lx_batfind)
 lx_dcr:         resb 1          ; the files' place is ciphered: the crypt brick is asked
 lx_dlock:       resb 1          ; it asks for the passphrase: keys go to no program
                 alignb 8

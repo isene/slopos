@@ -816,6 +816,10 @@ has "crypt: no passphrase, so the saved files stay locked" && has "slop@" \
     && type_line "dash -c 'cat /c.txt; echo LOCK\"\"ED \$?'" && seen "LOCKED 1" \
     && ok "an empty passphrase leaves the place locked, and the programs start without its files" \
     || bad "an empty passphrase leaves the place locked, and the programs start without its files"
+# a machine with no battery the linux brick can read: the battery's files will not open
+type_line "cat < /sys/class/power_supply/BAT0/capacity"
+has "BAT0/capacity: cannot open" && ok "with no battery to read, the battery's files do not open" \
+    || bad "with no battery to read, the battery's files do not open"
 rm -f "$T/cdisk.img"
 
 # no \files on the boot disk: SlopOS starts with its own files, and /bin/sh is bare. The
@@ -996,18 +1000,19 @@ read -r x3 y3 <<< "$p3"
 [ "$p2" != none ] && [ $((x3 - x2)) = -100 ] && [ $((y3 - y2)) = -50 ] \
     && ok "the pointer moves with the USB mouse too ($p2 -> $p3)" \
     || bad "the pointer moves with the USB mouse too ($p2 -> $p3)"
-white=$(ink "$T/f.ppm" ffffff 130)
+# 170 rows: bare may print a tip under the welcome line, and tty's answer is the sixth line
+white=$(ink "$T/f.ppm" ffffff 170)
 keys p w d ret
 sleep 2
-white2=$(ink "$T/g.ppm" ffffff 130)
+white2=$(ink "$T/g.ppm" ffffff 170)
 [ "$white2" -gt $((white + 100)) ] && ok "keys from the USB keyboard reach bare in glass ($white -> $white2 white pixels)" \
     || bad "keys from the USB keyboard reach bare in glass ($white -> $white2 white pixels)"
 keys t t y                              # fstat on a window's terminal (0.0.92 broke it)
 sleep 1
-white3=$(ink "$T/t1.ppm" ffffff 130)
+white3=$(ink "$T/t1.ppm" ffffff 170)
 keys ret
 sleep 2
-white4=$(ink "$T/t2.ppm" ffffff 130)
+white4=$(ink "$T/t2.ppm" ffffff 170)
 [ "$white4" -gt $((white3 + 100)) ] && ! lines | grep -q ' broke: CPU' \
     && ok "tty in glass names its terminal, /dev/pts/0 ($white3 -> $white4 white pixels)" \
     || bad "tty in glass names its terminal, /dev/pts/0 ($white3 -> $white4 white pixels)"
