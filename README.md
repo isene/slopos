@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.127-blue)
+![Version](https://img.shields.io/badge/version-0.0.128-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -433,6 +433,14 @@ To bring your own settings along, run `make homefiles` as yourself first, then
 keeps SlopOS's start lines, and your home folder's name becomes `/home/slop` in
 them. `make homefiles CLAUDE=1` adds Claude Code, bash and your Claude login,
 in plain text on the stick, so keep such a stick to yourself.
+
+`make homefiles SSHD=DIR` adds an OpenSSH server, where DIR is an unpacked
+`openssh-server` package from Debian or Ubuntu (`dpkg-deb -x`). It starts at
+boot and lets in the keys in your `~/.ssh/authorized_keys` and
+`~/.ssh/id_ed25519.pub`, never a password. Each machine makes its own host key
+the first time and keeps it on the stick. Syncthing comes too when your Linux
+has it, with a home of its own. `sudo tools/mkstick --home --update /dev/sdX`
+puts a new SlopOS and settings on a stick made before, and keeps its files.
 
 ## How it boots
 

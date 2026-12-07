@@ -1,6 +1,8 @@
 // ls: the names in each folder named (this one when none), in columns. -a shows
 // the names that start with a dot, -1 one name a line, -r backwards, -l one file a line
 // with its mode, links, owner, size and time (stat reads them, one run per folder).
+// -F and --color are taken as Linux's ls takes them, for the ls habits people keep: a
+// folder's name already ends in /, and names stay plain.
 reads "/", "./", "../"
 runs "stat"
 uses "opts"
@@ -90,7 +92,7 @@ example short("src/a.txt", "src/") == "a.txt"
 example short("a.txt", "") == "a.txt"
 
 main(sys) {
-  o = opts.parse(sys.args, "a|all 1 l r|reverse", "")
+  o = opts.parse(sys.args, "a|all 1 l r|reverse F|classify color", "")
   if o.bad != "" {
     fail("ls: " + o.bad)
   }

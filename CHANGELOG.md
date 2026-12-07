@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.128 (2026-12-07)
+
+- `make homefiles SSHD=DIR` puts an OpenSSH server on your own stick:
+  `/etc/rc` starts it at boot, it lets in your keys and never a
+  password, and each machine makes its host key once and keeps it.
+  Syncthing comes along when your Linux has it.
+- `tools/mkstick --update` puts a new SlopOS on a stick and keeps the
+  files it saved.
+- `ls` takes `-F` and `--color`. A `.barerc` from Linux that makes
+  `ls` into `ls --color -F` got "no option named --color" each time.
+
 ## 0.0.127 (2026-12-07)
 
 - `shutdown(fd, SHUT_WR)` on a TCP connection sends its end after the

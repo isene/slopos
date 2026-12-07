@@ -1,10 +1,14 @@
 #!/bin/bash
-# mkhome [--claude]: your own settings, for a SlopOS stick only you use. Copies them from
-# this Linux into build/home, with your home folder renamed /home/slop (SlopOS's home),
-# and writes build/home.list for mkfiles. Run it as yourself: make homefiles [CLAUDE=1].
-# tile keeps SlopOS's start lines; tile, frame and glass keep the SlopOS settings you
-# have no line for. --claude adds Claude Code, bash and your login to it, in plain text
-# on the stick. build/ is never committed.
+# mkhome [--claude] [--sshd DIR]: your own settings, for a SlopOS stick only you use.
+# Copies them from this Linux into build/home, with your home folder renamed /home/slop
+# (SlopOS's home), and writes build/home.list for mkfiles. Run it as yourself: make
+# homefiles [CLAUDE=1] [SSHD=DIR]. tile keeps SlopOS's start lines; tile, frame and glass
+# keep the SlopOS settings you have no line for. --claude adds Claude Code, bash and your
+# login to it, in plain text on the stick. build/ is never committed.
+# --sshd DIR adds an OpenSSH server from DIR, an unpacked openssh-server .deb
+# (dpkg-deb -x). /etc/rc starts it at boot and makes the machine's host key the first
+# time. It lets in the keys in your ~/.ssh/authorized_keys and ~/.ssh/id_ed25519.pub,
+# never a password. Syncthing comes too when this Linux has it; it makes its own keys.
 set -eu
 umask 077
 cd "$(dirname "$0")/.."
@@ -45,6 +49,16 @@ merge() {   # merge MINE THEIRS: my lines, then the settings in THEIRS I have no
     return 0
 }
 
+claude= sshd=
+while (( $# )); do
+    case $1 in
+        --claude) claude=1 ;;
+        --sshd) sshd=${2:?mkhome: --sshd needs a folder}; shift ;;
+        *) echo "usage: mkhome [--claude] [--sshd DIR]"; exit 1 ;;
+    esac
+    shift
+done
+
 t=$o/tmp
 if [[ -f ~/.tilerc ]]; then       # your binds and colours; programs in ~/bin found on PATH
     while IFS= read -r l; do
@@ -69,7 +83,7 @@ fi
 put ~/.barerc .barerc
 for f in ~/.pointer/{conf.json,state.json,lastdir,plugins/*}; do put "$f" "${f#"$HOME"/}"; done
 
-if [[ ${1:-} == --claude ]]; then
+if [[ $claude ]]; then
     c=$(readlink -f ~/.local/bin/claude) || true      # where Claude's installer puts it
     [[ -f $c ]] || { echo "mkhome: no ~/.local/bin/claude"; exit 1; }
     echo "$c => /usr/bin/claude" >> "$L"
@@ -82,6 +96,49 @@ print(json.dumps({"hasCompletedOnboarding": True,
                   **{k: c[k] for k in ("theme", "userID", "oauthAccount") if k in c}}))' \
         ~/.claude.json > "$t"
     put "$t" .claude.json
+fi
+etc() {     # etc NAME: build/home/etc/NAME, written from stdin, is /etc/NAME there
+    mkdir -p "$(dirname "$o/etc/$1")"
+    cat > "$o/etc/$1"
+    echo "$o/etc/$1 => /etc/$1" >> "$L"
+}
+
+if [[ $sshd ]]; then
+    sshd=$(readlink -f "$sshd")
+    [[ -x $sshd/usr/sbin/sshd ]] || { echo "mkhome: no usr/sbin/sshd in $sshd"; exit 1; }
+    echo "$sshd/usr/sbin/sshd => /usr/sbin/sshd" >> "$L"
+    for f in sshd-session sshd-auth sftp-server; do
+        echo "$sshd/usr/lib/openssh/$f => /usr/lib/openssh/$f" >> "$L"
+    done
+    etc ssh/sshd_config << 'EOF'
+HostKey /etc/ssh/ssh_host_ed25519_key
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+PermitRootLogin prohibit-password
+AuthorizedKeysFile .ssh/authorized_keys
+Subsystem sftp /usr/lib/openssh/sftp-server
+EOF
+    etc passwd << 'EOF'
+slop:x:0:0:slop:/home/slop:/bin/bare
+sshd:x:100:65534::/run/sshd:/bin/false
+EOF
+    etc group << 'EOF'
+slop:x:0:
+nogroup:x:65534:
+EOF
+    etc rc << 'EOF'
+# Started by SlopOS at boot, beside the first program: sshd, with this machine's own
+# host key, made the first time and kept on the stick.
+mkdir -p /etc/ssh /run/sshd
+k=/etc/ssh/ssh_host_ed25519_key
+[ -f $k ] || ssh-keygen -t ed25519 -N '' -f $k -q
+/usr/sbin/sshd -D -e > /tmp/sshd.log 2>&1 &
+EOF
+    cat ~/.ssh/authorized_keys ~/.ssh/id_ed25519.pub 2> /dev/null > "$t"
+    [[ -s $t ]] || echo "mkhome: no key in ~/.ssh/authorized_keys or ~/.ssh/id_ed25519.pub: sshd lets nobody in"
+    put "$t" .ssh/authorized_keys
+    s=$(command -v syncthing) && echo "$s => /usr/bin/syncthing" >> "$L"
 fi
 rm -f "$t" "$t.rc"
 echo "mkhome: $(wc -l < "$L") files in $L"

@@ -74,9 +74,10 @@ build/testfiles: files.list test/files.list test/hosts tools/mkfiles build/ca-ce
 	tools/mkfiles build/test.list build/testfiles.asm
 	nasm -f bin build/testfiles.asm -o $@
 
-# your own settings for a stick only you use; CLAUDE=1 adds Claude Code and your login
+# your own settings for a stick only you use; CLAUDE=1 adds Claude Code and your login,
+# SSHD=DIR an OpenSSH server from an unpacked openssh-server .deb
 homefiles: files.list tools/mkfiles tools/mkhome build/ca-certificates.crt
-	tools/mkhome $(if $(CLAUDE),--claude)
+	tools/mkhome $(if $(CLAUDE),--claude) $(if $(SSHD),--sshd $(SSHD))
 	cat files.list build/home.list > build/homeall.list
 	tools/mkfiles build/homeall.list build/homefiles.asm
 	umask 077; nasm -f bin build/homefiles.asm -o build/homefiles

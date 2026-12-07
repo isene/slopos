@@ -419,6 +419,10 @@ type_line "sha256sum $G4"
 seen "$(sha256sum < $G4 | cut -c1-64)  $G4" \
     && ok "sha256sum gives a 12 MB file's right sum on a 256 MB machine: it reads the file where it lies" \
     || bad "sha256sum gives a 12 MB file's right sum on a 256 MB machine: it reads the file where it lies"
+# a .barerc from Linux often makes ls "ls --color -F"
+type_line "mkdir -p /tmp/lsf/zq-dir; ls --color -F /tmp/lsf"
+has "zq-dir/" && ok "ls takes -F and --color, as a .barerc from Linux asks" \
+    || bad "ls takes -F and --color, as a .barerc from Linux asks"
 type_line "unix"
 seen "unix: yyyy" && ok "a Unix socket name is a path from the program's folder, and a program in a chroot jail reaches only names inside it" \
     || bad "a Unix socket name is a path from the program's folder, and a program in a chroot jail reaches only names inside it"
