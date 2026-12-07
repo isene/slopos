@@ -9972,15 +9972,20 @@ net_frame:
         jmp dh_in
 
 ; net_ip4: check the IPv4 header of the frame at rdi, esi bytes long. CF when the
-; packet is to be dropped: a piece of a bigger one, a header under 20 bytes, or a
-; length that runs past the frame or is shorter than its own header (it once copied
-; up to 64 KiB of this brick's memory into a UDP socket). Else r8 = the IP header,
-; r9 = what it carries, ecx = how many bytes that is. Changes rax and esi.
+; packet is to be dropped: a piece of a bigger one, not IPv4, a header under 20 bytes
+; or with a wrong checksum, or a length that runs past the frame or is shorter than its
+; own header (it once copied up to 64 KiB of this brick's memory into a UDP socket).
+; Else r8 = the IP header, r9 = what it carries, ecx = how many bytes that is. Changes
+; rax and rsi.
 net_ip4:
         lea r8, [rdi + 14]
         test word [r8 + 6], 0xFF3F
         jnz .no                 ; a piece of a bigger one
         movzx eax, byte [r8]
+        mov ecx, eax
+        shr ecx, 4
+        cmp ecx, 4
+        jne .no                 ; not IPv4
         and eax, 15
         shl eax, 2              ; the header's length
         cmp eax, 20
@@ -9992,9 +9997,19 @@ net_ip4:
         cmp ecx, esi
         ja .no                  ; longer than the frame
         sub ecx, eax            ; CF when shorter than its header
-        ret
+        jc .r
+        push rcx
+        push rdx
+        mov ecx, eax            ; the header's own sum: all ones when it came whole
+        mov rsi, r8
+        xor eax, eax
+        call net_sum
+        pop rdx
+        pop rcx
+        cmp eax, 0xFFFF
+        je .r                   ; with CF clear
 .no:    stc
-        ret
+.r:     ret
 
 ; net_udpin: a UDP datagram in the frame at rdi, esi bytes long. It waits in the
 ; channel of the socket with its port: its size (dd), from where (dd, dw, dw 0),
@@ -10455,7 +10470,8 @@ dh_in:
 
 %ifdef TEST
 ; net_test: feed net_ip4, tcp_rstok and dh_half what they must refuse or allow. CF if
-; one answers wrong. The old code took the frames with a 60-byte and a 16-byte header.
+; one answers wrong. The old code took the frames with a 60-byte and a 16-byte header,
+; and later those with a wrong header checksum or version.
 net_test:
         push rbx
         push r13
@@ -10516,19 +10532,25 @@ net_test:
         ret
 
 ; Frames for net_test, 42 bytes long: Ethernet, then an IPv4 header (its first byte,
-; its length, its flags), then 57th byte 1 when net_ip4 is to take it.
-%macro NTF 4
+; its length, its flags, and what to flip in its checksum, made right here), then 57th
+; byte 1 when net_ip4 is to take it.
+%macro NTF 5
         times 14 db 0
         db %1, 0, (%2) >> 8, (%2) & 255, 0, 0, %3, 0
-        times 34 db 0
-        db %4
+%assign ntck ((%1) << 8) + (%2) + ((%3) << 8)
+%assign ntck (~((ntck & 0xFFFF) + (ntck >> 16)) & 0xFFFF) ^ (%4)
+        db 0, 0, ntck >> 8, ntck & 255  ; no TTL or protocol, then the checksum
+        times 30 db 0
+        db %5
 %endmacro
 nt_frames:
-        NTF 0x45, 28, 0, 1      ; a UDP header and nothing else: taken
-        NTF 0x4F, 28, 0, 0      ; a 60-byte header in a 28-byte packet
-        NTF 0x44, 28, 0, 0      ; a 16-byte header
-        NTF 0x45, 28, 0x20, 0   ; a piece of a bigger packet
-        NTF 0x45, 100, 0, 0     ; longer than the frame
+        NTF 0x45, 28, 0, 0, 1           ; a UDP header and nothing else: taken
+        NTF 0x4F, 28, 0, 0, 0           ; a 60-byte header in a 28-byte packet
+        NTF 0x44, 28, 0, 0, 0           ; a 16-byte header
+        NTF 0x45, 28, 0x20, 0, 0        ; a piece of a bigger packet
+        NTF 0x45, 100, 0, 0, 0          ; longer than the frame
+        NTF 0x45, 28, 0, 0x100, 0       ; a wrong header checksum
+        NTF 0x65, 28, 0, 0, 0           ; IP version 6
 nt_frames_n equ ($ - nt_frames) / 57
 nt_ok:  db "linux: the network input checks are right", 10
 nt_ok_n equ $ - nt_ok
@@ -10579,7 +10601,7 @@ net_txbuf:
         cmp dword [lx_txfree], 0
         je .r
         movzx eax, byte [lx_ntxw]
-        and eax, NET_BUFS - 1
+        and eax, NET_TXBUFS - 1
         shl eax, 11
         lea rdi, [lx_ntx + rax]
 .r:     ret
@@ -10601,7 +10623,7 @@ net_send:
         push r10
         mov esi, edx
         movzx eax, byte [lx_ntxw]
-        and eax, NET_BUFS - 1
+        and eax, NET_TXBUFS - 1
         shl eax, 11
         lea rax, [lx_ntx + rax]
         call phys
@@ -11185,7 +11207,8 @@ tcp_rst:
         mov ecx, [r13 + 8]      ; with an ACK: our number is the one it expects
         bswap ecx
         mov [rbx + TC_UNA], ecx
-        jmp .s
+        mov dword [rbx + TC_RCV], 0     ; and no ACK, so 0 where it goes, not one
+        jmp .s                          ; from the last reset
 .noack: mov dword [rbx + TC_UNA], 0
         mov ecx, [r13 + 4]      ; without: ack all it sent
         bswap ecx
@@ -13518,7 +13541,7 @@ lx_line:        resb 128        ; a message being put together
 lx_ftxt:        resb 64         ; a crash line's text
 lx_fcr2:        resq 1          ; what a page fault touched
         alignb 4096
-lx_ntx:         resb NET_BUFS * 2048    ; frames out, lent to the card with WIRE
+lx_ntx:         resb NET_TXBUFS * 2048  ; frames out, lent to the card with WIRE
 lx_lobuf:       resb LX_LOS * 2048      ; frames inside this machine (net_lo)
 lx_pds:         resb LX_PROCS * 4096    ; each program's table of page directories
 lx_args:        resb LX_ARGS    ; dd words, dd settings, then the strings

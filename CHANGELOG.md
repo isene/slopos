@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.125 (2026-12-07)
+
+- A packet with a wrong IP header checksum, or not IPv4, is dropped.
+- A reset to a stray ACK no longer tells the first number of the last
+  client's SYN.
+- A burst of SYNs gets all its answers: the network card has 64
+  buffers out, and gives back the sent ones at each interrupt.
+
+
 ## 0.0.124 (2026-12-07)
 
 - openat from a folder fd works inside a chroot jail; a folder opened

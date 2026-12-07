@@ -74,12 +74,12 @@ table). The base hands it only the types it hears.
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 13,534 | Linux programs (below) |
-| net | 310 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
+| linux | 13,557 | Linux programs (below) |
+| net | 315 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 22,354 lines of assembly. The linux brick is
+The base and the bricks come to 22,382 lines of assembly. The linux brick is
 61% of them.
 
 ### A key press, step by step
@@ -144,9 +144,9 @@ when it ends. `reboot` and `poweroff` wait the same way, then call the base's
 | The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 9279 |
 | Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 9745 |
 | The network | IPv4, TCP and UDP, over frames the net brick carries | 9882 |
-| Waiting on many files | `poll` and `epoll` | 11966 |
-| Device settings | `ioctl` for terminals, the screen and input | 12382 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 12655 |
+| Waiting on many files | `poll` and `epoll` | 11989 |
+| Device settings | `ioctl` for terminals, the screen and input | 12405 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 12678 |
 
 ## Memory
 

@@ -1,10 +1,10 @@
 ; net: QEMU's virtio network card, driven the legacy way, through I/O ports. At START it
-; sets the card up and says so with SENT (n = NET_BUFS: the frames it may be lent at
+; sets the card up and says so with SENT (n = NET_TXBUFS: the frames it may be lent at
 ; once, a = its MAC address). Each frame that comes in goes out as FRAME (n = bytes,
 ; a = where, physical). This brick sits after linux, so it hears its own FRAME once
 ; linux has read it, and only then gives the memory back to the card. WIRE lends it a
-; frame to send; once it has all NET_BUFS, it asks the card for an interrupt and gives
-; back those sent with SENT. Idle, it does nothing.
+; frame to send. Each interrupt first gives back those sent, with SENT; once it has all
+; NET_TXBUFS, it asks the card for an interrupt for that. Idle, it does nothing.
 NT_QUEUE equ 3 * 4096           ; a queue: its descriptors, buffers to take, those done
 NT_BUF   equ 2048               ; a frame in: the virtio header, then the frame
 
@@ -35,8 +35,9 @@ net:    mov eax, [rdi]
         je nt_start
         ret
 
-; nt_irq: the card's interrupt. Each frame it filled goes out as FRAME; if it had every
-; frame to send, those it sent go back.
+; nt_irq: the card's interrupt. First the frames it sent go back, so that linux has
+; buffers out for its answers to what comes in; then each frame it filled goes out as
+; FRAME.
 nt_irq: mov eax, [rdi + 4]
         cmp eax, [nt_line]
         jne .r
@@ -45,10 +46,11 @@ nt_irq: mov eax, [rdi + 4]
         jz .r                   ; no card: line 0 is the timer's
         add edx, 0x13
         in al, dx               ; reading the cause lowers the line
+        call nt_give
 .next:  mov rsi, [nt_qu]
         mov ax, [rsi + 2]
         cmp ax, [nt_rxn]
-        je .tx
+        je .r
         movzx ecx, word [nt_rxn]
         inc word [nt_rxn]
         mov edx, [nt_qn]
@@ -73,8 +75,6 @@ nt_irq: mov eax, [rdi + 4]
         jmp .next
 .back:  call nt_back
         jmp .next
-.tx:    cmp byte [nt_full], 0
-        jne nt_give
 .r:     ret
 
 ; nt_frame: its own FRAME, back after every brick before it: the buffer is free again.
@@ -110,7 +110,7 @@ nt_back:
 nt_wire:
         movzx eax, word [nt_txn]
         mov ecx, eax
-        and ecx, NET_BUFS - 1
+        and ecx, NET_TXBUFS - 1
         shl ecx, 5              ; its two descriptors: the header, then the frame
         mov rdx, [rdi + 8]
         mov [nt_q + NT_QUEUE + rcx + 16], rdx
@@ -131,7 +131,7 @@ nt_wire:
         out dx, ax
         mov ax, [nt_txn]
         sub ax, [nt_txr]
-        cmp ax, NET_BUFS
+        cmp ax, NET_TXBUFS
         jb .r
         mov byte [nt_full], 1
         mov word [rsi], 0       ; interrupts for frames sent, for now
@@ -196,7 +196,7 @@ nt_start:
         sub edx, 2
         in ax, dx               ; the queue's size, which the card sets
         movzx eax, ax
-        cmp eax, 2 * NET_BUFS   ; a frame out takes two descriptors
+        cmp eax, 2 * NET_TXBUFS ; a frame out takes two descriptors
         jb .off
         cmp eax, 256
         ja .off
@@ -236,16 +236,21 @@ nt_start:
         mov [nt_q + rdi], rdx   ; in: the card writes it
         mov dword [nt_q + rdi + 8], NT_BUF
         mov word [nt_q + rdi + 12], 2
-        shl edi, 1              ; out: descriptor 2i, the header, then 2i + 1
+        mov [rsi + 4 + rcx * 2], cx
+        inc ecx
+        cmp ecx, NET_BUFS
+        jb .d
+        xor ecx, ecx            ; frame out i: descriptor 2i of queue 1, the header,
+.o:     mov edi, ecx            ; then 2i + 1, the frame
+        shl edi, 5
         mov [nt_q + NT_QUEUE + rdi], rax
         mov dword [nt_q + NT_QUEUE + rdi + 8], 10
         mov word [nt_q + NT_QUEUE + rdi + 12], 1
         lea edx, [rcx * 2 + 1]
         mov [nt_q + NT_QUEUE + rdi + 14], dx
-        mov [rsi + 4 + rcx * 2], cx
         inc ecx
-        cmp ecx, NET_BUFS
-        jb .d
+        cmp ecx, NET_TXBUFS
+        jb .o
         mov word [rsi + 2], NET_BUFS
         mov rsi, [nt_qa + 8]
         mov word [rsi], 1       ; no interrupt for frames sent
@@ -277,7 +282,7 @@ nt_start:
         mov edi, [nt_line]
         call irq_on
         mov edi, SENT
-        mov esi, NET_BUFS
+        mov esi, NET_TXBUFS
         mov rdx, [nt_mac]
         call send
         jmp .out

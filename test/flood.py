@@ -1,11 +1,16 @@
 # flood.py MYPORT QEMUPORT: the network on the other end of SlopOS's card, by QEMU's
 # dgram netdev. It answers DHCP (SlopOS gets 10.0.9.15), then sends 20 SYNs to port 9
-# from made-up addresses that never answer, as a flood of forged SYNs does. Then a SYN
-# with a wrong checksum from 10.0.9.200 and a right one from 10.0.9.201, and to UDP
-# port 10 "bad!" with a wrong checksum and "good" with a right one. SlopOS must send
-# 10.0.9.201 a SYN, ACK (to the gateway's MAC, as no ARP answer comes) and 10.0.9.200
-# none. SlopOS's 4 SYNs to 192.0.2.1 must start at numbers far apart, as random ones
-# are: the CPU's clock gave numbers some 10,000 apart. It prints "flood: sent 20", then
+# from made-up addresses that never answer, as a flood of forged SYNs does, and SlopOS
+# must answer every one (it once ran out of buffers out and answered 4 to 7). Then a SYN
+# with a wrong checksum from 10.0.9.200, a right one from 10.0.9.201, one with a wrong
+# IP header checksum from 10.0.9.202 and one that says IP version 6 from 10.0.9.203,
+# and to UDP port 10 "bad!" with a wrong checksum and "good" with a right one. SlopOS
+# must send 10.0.9.201 a SYN, ACK (to the gateway's MAC, as no ARP answer comes) and
+# the others none. Then an ACK from 10.0.9.204 that belongs to no connection: the reset
+# that answers it must say 0 in its ack field, as it has no ACK flag (it said the first
+# number of the last SYN plus one, which helps a forger). SlopOS's 4 SYNs to 192.0.2.1
+# must start at numbers far apart, as random ones are: the CPU's clock gave numbers
+# some 10,000 apart. It prints "flood: sent 20", then
 # what it saw. With no DHCP ask in 20 s it ends with an error.
 import random
 import socket
@@ -19,6 +24,7 @@ GW = socket.inet_aton("10.0.9.1")
 ME = socket.inet_aton("10.0.9.15")
 ALL = b"\xff" * 4
 FAR = socket.inet_aton("192.0.2.1")
+STRAY = socket.inet_aton("10.0.9.204")
 
 
 def csum(b: bytes) -> int:
@@ -86,16 +92,25 @@ def main() -> None:
         s.sendto(eth(GUEST, ip4(src, ME, 6, l4(src, ME, 6, t, 16))), to)
     print("flood: sent 20")
     time.sleep(1.5)  # its answers to those go out first
-    for n, right in ((200, False), (201, True)):
+    for n in (200, 201, 202, 203):
         src = socket.inet_aton("10.0.9.%d" % n)
         t = l4(src, ME, 6, struct.pack("!HHIIBBHHH", 4000 + n, 9, 1000, 0, 0x50, 2, 65535, 0, 0), 16)
-        t = t if right else t[:16] + bytes([t[16] ^ 0x5A]) + t[17:]
-        s.sendto(eth(GUEST, ip4(src, ME, 6, t)), to)
+        t = t[:16] + bytes([t[16] ^ 0x5A]) + t[17:] if n == 200 else t
+        p = ip4(src, ME, 6, t)
+        if n == 202:  # a wrong IP header checksum
+            p = p[:10] + bytes([p[10] ^ 0x5A]) + p[11:]
+        if n == 203:  # version 6, with a header checksum that is right for that
+            h = b"\x65" + p[1:10] + b"\0\0" + p[12:20]
+            p = h[:10] + struct.pack("!H", csum(h)) + h[12:] + p[20:]
+        s.sendto(eth(GUEST, p), to)
+    t = l4(STRAY, ME, 6, struct.pack("!HHIIBBHHH", 4204, 7, 5000, 7777, 0x50, 0x10, 65535, 0, 0), 16)
+    s.sendto(eth(GUEST, ip4(STRAY, ME, 6, t)), to)
     for data, right in ((b"bad!", False), (b"good", True)):
         u = l4(GW, ME, 17, struct.pack("!HHHH", 4000, 10, 8 + len(data), 0) + data, 6)
         u = u if right else u[:6] + bytes([u[6] ^ 0x5A]) + u[7:]
         s.sendto(eth(GUEST, ip4(GW, ME, 17, u)), to)
     asked = set()
+    rstack = None
     firsts: dict[bytes, int] = {}  # a SYN's first number, by its port
     s.settimeout(0.2)
     end = time.time() + 2
@@ -106,8 +121,12 @@ def main() -> None:
             continue
         if f[12:14] == b"\x08\x00" and f[23] == 6 and (f[47] & 0x12) == 0x12:
             asked.add(socket.inet_ntoa(f[30:34]))
+        if f[12:14] == b"\x08\x00" and f[23] == 6 and f[47] & 4 and f[30:34] == STRAY:
+            rstack = struct.unpack("!I", f[42:46])[0]
         if f[12:14] == b"\x08\x00" and f[23] == 6 and (f[47] & 0x12) == 2 and f[26:34] == ME + FAR:
             firsts.setdefault(f[34:36], struct.unpack("!I", f[38:42])[0])
+    got = len(asked & {"10.0.9.%d" % (100 + i) for i in range(20)})
+    print("flood: %s of the 20 forged SYNs got a SYN, ACK" % ("all" if got == 20 else got))
     n = list(firsts.values())
     near = [min((b - a) % 2**32, (a - b) % 2**32) < 2**24 for a, b in zip(n, n[1:])]
     if len(n) < 4:
@@ -116,10 +135,15 @@ def main() -> None:
         print("flood: our 4 SYNs start at numbers close together")
     else:
         print("flood: our 4 SYNs start at numbers far apart")
-    if "10.0.9.201" in asked and "10.0.9.200" not in asked:
-        print("flood: the SYN with a wrong checksum got no answer, the right one did")
+    four = {"10.0.9.%d" % n for n in (200, 201, 202, 203)}
+    if asked & four == {"10.0.9.201"}:
+        print("flood: only the SYN with right checksums and IP version got an answer")
     else:
-        print("flood: SYN, ACK went to %s" % (" ".join(sorted(asked & {"10.0.9.200", "10.0.9.201"})) or "neither"))
+        print("flood: SYN, ACK went to %s" % (" ".join(sorted(asked & four)) or "none"))
+    if rstack is None:
+        print("flood: no reset came to the stray ACK")
+    else:
+        print("flood: the reset to a stray ACK has %d in its ack field" % rstack)
 
 
 main()

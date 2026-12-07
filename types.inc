@@ -34,7 +34,11 @@ FRAME   equ 17  ; a frame came in: n = bytes, a = where (physical), lent until t
 WIRE    equ 18  ; send a frame: n = bytes, a = where (physical), lent until SENT gives it back
 SENT    equ 19  ; a network card sent n of the frames WIRE lent, in the order lent. At START
                 ; it says it is there, with n = the frames it takes at once, a = its MAC
-NET_BUFS equ 16 ; the frames a network card takes at once
+NET_BUFS equ 16 ; the frames a network card takes in at once
+NET_TXBUFS equ 4 * NET_BUFS     ; and may be lent to send. Frames in are read as they
+                                ; come, before any of these comes back, and a SYN from a
+                                ; new address on our network takes two: an ARP question
+                                ; and a SYN, ACK
 POINTER equ 20  ; the pointer over the picture: n = bytes per line, a = its ARGB picture
                 ; (physical, 0 hides it), b = x, then y, c = width, then height (dd each)
 
