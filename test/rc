@@ -1,0 +1,2 @@
+# /etc/rc for the tests: SlopOS runs it at boot, as a stick's starts sshd
+echo "rc ran at boot" > /tmp/rc.txt

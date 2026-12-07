@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.110 (2026-12-07)
+
+- When the boot disk brings `/etc/rc`, `/bin/sh` runs it at boot,
+  beside the first program, as Linux's `rc.local`. A stick starts
+  sshd this way. rc ends quietly, and in the desk it does not start
+  again when it ends.
+
 ## 0.0.109 (2026-12-07)
 
 - Frames to a machine on the same network go straight to it, not by

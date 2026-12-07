@@ -57,7 +57,8 @@ P_BRK    equ 32                 ; mmap hands out memory from here up
 P_WAKE   equ 40                 ; when to wake it (ms since boot), 0 for no limit
 P_FLAGS  equ 48                 ; dd: 1 = it ignores SIGCHLD, 2 = a SIGCHLD waits,
                                 ; 4 = its parent waits for its execve (CLONE_VFORK),
-                                ; 8 = the desk's first program: it starts again when it ends
+                                ; 8 = the desk's first program: it starts again when it ends,
+                                ; 16 = /etc/rc: it ends with no message
 P_PGID   equ 52
 P_FD     equ 56                 ; LX_FDS open files
 P_CLOEX  equ P_FD + LX_FDS * 8  ; a byte per fd: close it on execve
@@ -649,7 +650,16 @@ lx_start:
         jmp print
 
 ; lx_go: start the first program, once the files are loaded.
-lx_go:  lea rsi, [lx_boot]
+lx_go:  lea rdi, [lx_rcp]        ; /etc/rc, when the boot disk brings one: /bin/sh
+        call lx_findr           ; runs it beside the first program
+        test rax, rax
+        jz .boot
+        mov byte [lx_side], 1
+        lea rsi, [lx_rcboot]
+        mov edx, lx_rcboot_len
+        call lx_spawn
+        mov byte [lx_side], 0
+.boot:  lea rsi, [lx_boot]
         mov edx, lx_boot_len
         call lx_spawn
         jmp lx_kick
@@ -790,11 +800,17 @@ lx_spawn:
         lea rdi, [rbx + P_FX]
         mov ecx, FX_SIZE / 8
         rep movsq
+        cmp byte [lx_side], 0   ; /etc/rc is not the desk's first program, and
+        je .first               ; it ends with no message
+        or dword [rbx + P_FLAGS], 16
+        jmp .nd
+.first:
 %ifdef DESK
         or dword [rbx + P_FLAGS], 8
         mov rax, [lx_now]
         mov [lx_bootat], rax
 %endif
+.nd:
         mov dword [rbx + P_STATE], RUN
 .r:     mov qword [lx_cur], 0
         pop rbx
@@ -2458,7 +2474,8 @@ lx_end: push rbx
 .sc:    mov [rbx + P_STATUS], r12d
         mov dword [rbx + P_STATE], ENDED
         jmp .gone
-.top:
+.top:   test dword [rbx + P_FLAGS], 16
+        jnz .gone               ; /etc/rc: quiet
 %ifdef DESK
         test dword [rbx + P_FLAGS], 8
         jz .say
@@ -12047,6 +12064,11 @@ lx_boot_len     equ $ - lx_boot
                 db LX_ENV
 lx_boot_len     equ $ - lx_boot
 %endif
+lx_rcboot:      dd 2, LX_ENVC   ; and /etc/rc, if there is one
+                db "/bin/sh", 0
+lx_rcp:         db "/etc/rc", 0
+                db LX_ENV
+lx_rcboot_len   equ $ - lx_rcboot
 
 ; The files, built in. An entry: dq the distance to the next entry, dq its size
 ; (for a device: what it is), dd its mode, dd where its data starts, then its path
@@ -12350,6 +12372,8 @@ lx_ptys:        resb LX_PTYS * PT_SIZE
 lx_lsn:         resb LX_LSN * LS_SIZE
 lx_dumb:        resb (LX_DUMBS + 1) * DB_SIZE
 lx_fbdead:      resq 1          ; a freed picture still on the screen: its memory
+lx_side:        resb 1          ; lx_spawn starts /etc/rc, not the first program
+                alignb 8
 lx_bootat:      resq 1          ; when the desk's first program started (lx_now)
 lx_again:       resb 1          ; it ended: lx_run starts it again
 lx_over:        resb 1          ; lx_map found the program had its whole share (1) or none was left (2)

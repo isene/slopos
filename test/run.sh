@@ -393,6 +393,10 @@ seen "modes: yyyyyyy" && ok "umask, open's mode, chmod and fchmod keep a private
 type_line "chld"
 seen "chld: yyyy" && ok "a child's end runs its parent's SIGCHLD handler, let in by ppoll's mask, as sshd needs" \
     || bad "a child's end runs its parent's SIGCHLD handler, let in by ppoll's mask, as sshd needs"
+type_line "cat /tmp/rc.txt"
+seen "rc ran at boot" && ! lines | grep -qF "[dash has ended]" \
+    && ok "SlopOS runs /etc/rc from the boot disk at boot, and it ends quietly" \
+    || bad "SlopOS runs /etc/rc from the boot disk at boot, and it ends quietly"
 type_line "ptyname"
 seen "ptyname: yyyyyyyy" && ok "openpty gets a terminal's slave side, ttyname finds its name, and /dev/tty follows setsid" \
     || bad "openpty gets a terminal's slave side, ttyname finds its name, and /dev/tty follows setsid"
