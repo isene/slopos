@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.132 (2026-12-07)
+
+- The OpenSSH server on your own stick lets in no `ssh-rsa` key. An
+  old RSA key in `~/.ssh/authorized_keys` went along before.
+
 ## 0.0.131 (2026-12-07)
 
 Every brick was read line by line for bugs. These are fixed:
