@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.135-blue)
+![Version](https://img.shields.io/badge/version-0.0.136-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -449,6 +449,9 @@ passphrase nobody reads those files, you included. An empty answer starts
 SlopOS without them. The programs and settings in the first partition stay
 in the clear. Needs `python3-cryptography` and a CPU with AES steps (any
 from the last ten years).
+
+`make homefiles PASS=1` asks for a login password of your own, in place of
+`slop`. The stick gets its salted hash, in the ciphered part with `CRYPT=1`.
 
 `make homefiles SSHD=DIR` adds an OpenSSH server, where DIR is an unpacked
 `openssh-server` package from Debian or Ubuntu (`dpkg-deb -x`). It starts at

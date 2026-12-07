@@ -1,5 +1,5 @@
 #!/bin/bash
-# mkhome [--claude] [--sshd DIR] [--crypt]: your own settings, for a SlopOS stick only you use.
+# mkhome [--claude] [--sshd DIR] [--crypt] [--pass]: your own settings, for a SlopOS stick only you use.
 # Copies them from this Linux into build/home, with your home folder renamed /home/slop
 # (SlopOS's home), and writes build/home.list for mkfiles. Run it as yourself: make
 # homefiles [CLAUDE=1] [SSHD=DIR]. tile keeps SlopOS's start lines; tile, frame and glass
@@ -13,6 +13,8 @@
 # --crypt keeps what is secret out of build/home.list, which goes on the stick in the
 # clear: your login to Claude and your ssh key go in build/secret.list, for a ciphered
 # files' place (tools/mkstick --crypt). Without --crypt no ssh key of yours comes along.
+# --pass asks for a login password of your own, in place of "slop": its salted hash
+# becomes /etc/greet-pass, in the ciphered place with --crypt.
 set -eu
 umask 077
 cd "$(dirname "$0")/.."
@@ -65,13 +67,14 @@ merge() {   # merge MINE THEIRS: my lines, then the settings in THEIRS I have no
     return 0
 }
 
-claude= sshd= crypt=
+claude= sshd= crypt= pass=
 while (( $# )); do
     case $1 in
         --claude) claude=1 ;;
         --crypt) crypt=1 ;;
+        --pass) pass=1 ;;
         --sshd) sshd=${2:?mkhome: --sshd needs a folder}; shift ;;
-        *) echo "usage: mkhome [--claude] [--sshd DIR] [--crypt]"; exit 1 ;;
+        *) echo "usage: mkhome [--claude] [--sshd DIR] [--crypt] [--pass]"; exit 1 ;;
     esac
     shift
 done
@@ -163,6 +166,20 @@ EOF
     [[ -s $t ]] || echo "mkhome: no key in ~/.ssh/authorized_keys or ~/.ssh/id_ed25519.pub: sshd lets nobody in"
     put "$t" .ssh/authorized_keys
     s=$(command -v syncthing) && echo "$s => /usr/bin/syncthing" >> "$L"
+fi
+if [[ $pass ]]; then            # a login password of your own, in place of "slop"
+    read -r -s -p "New login password for the stick: " p1; echo
+    read -r -s -p "Once more: " p2; echo
+    [[ -n $p1 && $p1 == "$p2" ]] || { echo "mkhome: the two are not the same"; exit 1; }
+    mkdir -p "$o/etc"
+    printf '%s' "$p1" | python3 -c '
+import hashlib, os, sys
+p = sys.stdin.buffer.read(); s = os.urandom(16); h = hashlib.sha256(s + p).digest()
+for _ in range(99999): h = hashlib.sha256(h + p).digest()
+print(s.hex(), 100000, h.hex())' > "$o/etc/greet-pass"
+    p1= p2=
+    if [[ $crypt ]]; then echo "$o/etc/greet-pass => /etc/greet-pass" >> "$S"
+    else echo "$o/etc/greet-pass => /etc/greet-pass" >> "$L"; fi
 fi
 rm -f "$t" "$t.rc"
 echo "mkhome: $(wc -l < "$L") files in $L"

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.136 (2026-12-07)
+
+- `make homefiles PASS=1` asks for a login password of your own for
+  the stick, in place of `slop`. With `CRYPT=1` its hash goes in the
+  ciphered part.
+
 ## 0.0.135 (2026-12-07)
 
 - When the base breaks, it says so on the screen, with the fault and
