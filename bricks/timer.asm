@@ -43,8 +43,13 @@ timer:  mov eax, [rdi]
 .on:    xor edi, edi
         jmp irq_on
 .cpu:   call tm_apic
-        jc .on                  ; no timer of its own to trust: the PIT's line
-        ret
+        jnc .ret
+%ifdef LINUX                    ; no timer of its own to trust: the PIT's line
+        lea rsi, [tm_pit_on]
+        mov edx, tm_hpet_on - tm_pit_on
+        call print
+%endif
+        jmp .on
 .irq:   cmp dword [rdi + 4], 0
         jne .ret
         add qword [tm_ms], 10
@@ -64,8 +69,10 @@ tm_count:
         ret
 
 ; tm_apic: let the CPU's own timer tick, if it has one that goes on while the CPU sleeps
-; (ARAT). Its speed is not written anywhere, so it runs for the 10 ms that the PIT's
-; second counter takes to count down, which needs no interrupt. Carry set: it cannot.
+; (ARAT). Its speed: on a real machine the CPU names its crystal's (CPUID leaf 0x15), and
+; the timer runs on that crystal. Else, as under a hypervisor, it runs for the 10 ms that
+; the PIT's second counter takes to count down, which needs no interrupt. On the Dell
+; this was written for, that counter never ends. Carry set: no timer, or no speed for it.
 tm_apic:
         push rbx
         cmp qword [apic_at], 0
@@ -77,7 +84,26 @@ tm_apic:
         mov ecx, 0x3E0
         mov eax, 3              ; it counts every 16th beat of its clock
         call apic_wr
-        in al, 0x61
+        mov eax, 1
+        cpuid
+        bt ecx, 31              ; a hypervisor's timer does not run on the crystal
+        jc .pit
+        xor eax, eax
+        cpuid
+        cmp eax, 0x15
+        jb .pit
+        mov eax, 0x15
+        cpuid
+        test ecx, ecx           ; the crystal's beats a second
+        jz .pit
+        mov eax, ecx
+        xor edx, edx
+        mov ecx, 16 * 100
+        div ecx                 ; a 16th of them, for 10 ms
+        lea r8, [tm_apic_x]
+        mov r9d, tm_pit_on - tm_apic_x
+        jmp .have
+.pit:   in al, 0x61
         and al, 0xFC
         or al, 1                ; the second counter runs, the speaker stays silent
         out 0x61, al
@@ -100,7 +126,9 @@ tm_apic:
 .done:  mov ecx, 0x390
         call apic_rd
         not eax                 ; how far it came in 10 ms
-        cmp eax, 1000
+        lea r8, [tm_apic_on]
+        mov r9d, tm_apic_x - tm_apic_on
+.have:  cmp eax, 1000
         jb .stop
         mov ebx, eax
         mov ecx, 0x320
@@ -112,8 +140,8 @@ tm_apic:
         call apic_wr
         pop rbx
 %ifdef LINUX                    ; the plain image has no dmesg, and its prompt is up already
-        lea rsi, [tm_apic_on]
-        mov edx, tm_hpet_on - tm_apic_on
+        mov rsi, r8
+        mov edx, r9d
         call print
 %endif
         clc
@@ -177,7 +205,9 @@ tm_hpet:
 .say:   pop rbx
         jmp print
 
-tm_apic_on:     db "timer: the CPU's own timer ticks", 10
+tm_apic_on:     db "timer: the CPU's own timer ticks, timed by the PIT", 10
+tm_apic_x:      db "timer: the CPU's own timer ticks, at its crystal's speed", 10
+tm_pit_on:      db "timer: the PIT ticks", 10
 tm_hpet_on:     db "timer: the PIT stands still, so the HPET ticks", 10
 tm_hpet_none:   db "timer: the PIT stands still, and there is no HPET to tick", 10
 tm_hpet_end:

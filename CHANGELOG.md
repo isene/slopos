@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.138 (2026-12-07)
+
+- The CPU's own timer takes its speed from the CPU's crystal (CPUID
+  leaf 0x15) on a real machine. On the Dell the PIT's second counter
+  never ended, so 0.0.137 fell back to the PIT and still had no tick.
+  `dmesg` now names the timer in every case.
+- The desk's first terminal starts `/bin/welcome` by its full path.
+  glass searches no PATH, so 0.0.137 showed no welcome line.
+
 ## 0.0.137 (2026-12-07)
 
 - The CPU's own timer ticks, when it has one that goes on while the
