@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.128-blue)
+![Version](https://img.shields.io/badge/version-0.0.129-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -422,7 +422,10 @@ Type `dash` in bare for Debian's shell; Ctrl-D ends it.
 
 `sudo tools/mkstick /dev/sdX` turns a USB stick of 2 GB or more into one
 that boots the desktop and keeps the files programs make on its second
-partition. It wipes the stick, so check the name with `lsblk` first. Switch
+partition. On a stick of 3 GB or more that partition keeps two copies, and
+each save goes to the older one before the first sector names it, so a power
+cut in the middle of a save loses that save alone. It wipes the stick, so
+check the name with `lsblk` first. Switch
 off Secure Boot and boot from the stick. It needs a CPU with 1 GiB pages
 (Intel since 2010, AMD since 2007), and a PS/2 keyboard, which is what most
 laptop keyboards are inside, or a USB one plugged in before it boots. It has not been tried on real hardware yet.

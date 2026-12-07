@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.129 (2026-12-07)
+
+- A power cut in the middle of a save no longer tears the saved files.
+  A files' place with room for two copies (2050 MiB, a stick of 3 GB
+  or more) keeps two regions. A save writes to the one not in use,
+  then the first sector, which names it, so a cut before that sector
+  leaves the last whole save. A smaller place saves in place, as before.
+- Each change is written twice, once to each region, over two saves.
+
 ## 0.0.128 (2026-12-07)
 
 - `make homefiles SSHD=DIR` puts an OpenSSH server on your own stick:

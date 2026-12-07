@@ -195,7 +195,7 @@ while True:
 E=$!
 trap 'kill $Q $E 2>/dev/null; rm -rf "$T"' EXIT
 printf SLOPDISK > "$T/disk.img"        # a disk for the files programs make
-truncate -s 1026M "$T/disk.img"
+truncate -s 2050M "$T/disk.img"        # room for two copies: saves a power cut cannot tear
 truncate -s 1M "$T/nv.img"
 nap=; has "idle: the CPU sleeps by HLT, a light one" && nap=1   # QEMU hides MWAIT
 [ -z "${PM:-}" ] && [ -w /dev/kvm ] && PM="-overcommit cpu-pm=on"  # unless KVM passes it on
@@ -653,12 +653,23 @@ type_line "pwd > /README.md"
 type_line "dash -c 'sync && echo SY\"\"NCED'"     # no wait after it: the restart below needs sync
 has "SYNCED" && ok "sync waits until the disk has the files that changed" \
     || bad "sync waits until the disk has the files that changed"
+# a power cut in the middle of a save: Ctrl-G holds the saves while a 2.6 MB file is
+# made over; a second Ctrl-G lets the next save write one piece, then the power goes
+type_line "seq 400000 > /cut.txt; dash -c 'sync && echo CUT\"\"1'"
+has "CUT1" && printf '\007' >&3
+type_line "seq 2 400001 > /cut.txt; echo CUT\"\"2"
+has "CUT2" && printf '\007' >&3
+has "linux: test: the power goes now, one piece into a save"
 type_line exit
 has "[bare has ended]" && ok "exit ends bare" || bad "exit ends bare"
 # no PIT, so the HPET must tick; no screen checks, since QEMU's screen dumps sometimes go
 # stale with MWAIT on
 CARDS="$PM -machine pc,pit=off" DISK="$T/disk.img" boot "$T/bare.efi"
 has "slop@"
+type_line "sha256sum /cut.txt"
+seen "$(seq 400000 | sha256sum | cut -c1-64)  /cut.txt" \
+    && ok "a power cut one piece into a save loses that save alone: a file is as the last whole save left it" \
+    || bad "a power cut one piece into a save loses that save alone: a file is as the last whole save left it"
 type_line "show /new.txt"
 has "/new.txt  L1-1/1" && printf q >&3 && type_line "show /note" && has "/note  L1-3/3" \
     && ok "the files bare and scribe made are there after a restart, from the disk" \
@@ -714,12 +725,15 @@ for _ in $(seq 100); do kill -0 $Q 2>/dev/null || break; sleep 0.1; done
 kill -0 $Q 2>/dev/null && bad "poweroff switches the machine off" || ok "poweroff switches the machine off"
 # a save cut short: /back.txt's entry on the disk makes no sense now; /kept.txt, saved before it, stays.
 # /back.txt is 59 KB, too big for a hole a deleted file left before /kept.txt, so it comes after it.
+# The first sector names the region in use (dword 16: 2 for the second, which starts 1 GiB on).
 python3 -c '
-import sys
-d = open(sys.argv[1], "r+b"); b = d.read(1026 << 20)
+import struct, sys
+d = open(sys.argv[1], "r+b"); h = d.read(512)
+o = (2 << 20) + ((1 << 30) if struct.unpack_from("<I", h, 16)[0] == 2 else 0)
+d.seek(o); b = d.read(1 << 30)
 k, e = b.find(b"/kept.txt\0"), b.find(b"/back.txt\0") - 24
 assert 0 < k < e and e % 8 == 0
-d.seek(e); d.write(b"\x77" * 8)' "$T/disk.img" \
+d.seek(o + e); d.write(b"\x77" * 8)' "$T/disk.img" \
     && DISK="$T/disk.img" boot "$T/bare.efi" && has "slop@" \
     && has "linux: a file on the disk is damaged (a save cut short?), so it and those saved after it are gone" \
     && type_line "dash -c 'echo T2 \$(cat /kept.txt) \$(test -e /back.txt && echo there || echo gone)'" \

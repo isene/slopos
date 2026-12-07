@@ -44,6 +44,8 @@ LX_RAM   equ 0x40000000         ; room for files made while it runs: the top GiB
 lx_ram   equ -LX_RAM            ; addresses, given memory 2 MiB at a time as they grow
 RAM_HDR  equ 280                ; such a file's entry: 24 bytes, a 256-byte path, then its bytes
 DK_SECTORS equ (LX_RAM >> 9) + 4096     ; a disk for the files: a 2 MiB head, then all of lx_ram
+DK_REG   equ LX_RAM >> 9            ; the sectors of one copy of lx_ram
+DK_SECTORS2 equ (LX_RAM >> 8) + 4096    ; room for the head and two copies: saves a cut cannot tear
 LX_KB    equ 4096               ; typed keys the console keeps, as Linux's does
 LX_ARGS  equ 8192               ; room for the words and settings execve passes on
 DIR      equ 0x41ED             ; file modes: a folder, a program, a text, a device
@@ -333,6 +335,11 @@ lx_key:                         ; a typed key, for whoever reads the console
         jne .notest
         ud2
 .notest:
+        cmp dword [rdi + 4], 0x07       ; Ctrl-G holds the saves; again, and the next save
+        jne .nocut                      ; stops one piece in, as a power cut would
+        inc byte [lx_dhold]
+        ret
+.nocut:
 %endif
         test byte [lx_termios + 12], 0x0A       ; ICANON or ECHO: line mode
         jnz .line
@@ -9334,6 +9341,10 @@ lx_getsockopt:                  ; getsockopt(fd, level, name, val, len): zeros, 
 ; first program runs. Then once a second it writes each 2 MiB piece that changed: the CPU
 ; marks a piece's page entry dirty whenever anything writes to it, so the brick needs no
 ; list of what changed. One request at a time; programs run on while the disk works.
+; A place with room for two copies (DK_SECTORS2) has two regions: a save writes to the
+; one not in use, then the first sector, which names it. A cut before that sector leaves
+; the last whole save to load. The first sector also maps the pieces the other region
+; lacks (bit 9 of a piece's entry while it runs), and the next save writes them too.
 
 ; lx_drive: a disk brick has a disk (n = which, a = its sectors): noted, until this
 ; brick's own DRIVE with n = 0 says the list is whole. A disk found later is not used.
@@ -9548,7 +9559,9 @@ lx_dhead:
         mov rax, 'SLOPDISK'
         cmp [lx_dsec], rax
         jne .mbr
-        cmp qword [lx_dsize], DK_SECTORS
+        mov rax, [lx_dsize]
+        mov [lx_dplace], rax
+        cmp rax, DK_SECTORS
         jae lx_dload
         jmp lx_dpick
 .mbr:   cmp word [lx_dsec + 510], 0xAA55
@@ -9573,6 +9586,7 @@ lx_dtry:
         mov edx, [lx_dparts + rax + 12] ; and its sectors
         cmp rdx, DK_SECTORS
         jb lx_dtry
+        mov [lx_dplace], rdx
         add rdx, rcx
         cmp rdx, [lx_dsize]
         ja lx_dtry
@@ -9593,6 +9607,13 @@ lx_dload:
         cmp rax, rcx
         ja lx_dbad
         mov [lx_dused], rax
+        cmp qword [lx_dplace], DK_SECTORS2
+        setae byte [lx_dpp]
+        xor eax, eax
+        cmp dword [lx_dsec + 16], 2     ; 0: one region (old, or new); else 1 + the region
+        jne .r0
+        mov eax, DK_REG
+.r0:    mov [lx_droff], rax
         mov dword [lx_fp], 0
         xor eax, eax
 lx_dpiece:                      ; the last piece came (eax = 0): on to the next
@@ -9609,10 +9630,16 @@ lx_dpiece:                      ; the last piece came (eax = 0): on to the next
         mov ecx, [lx_fp]
         inc dword [lx_fp]
         lea rdx, [rax + 0x83]   ; present, writable, 2 MiB
-        mov [lx_rampd + rcx * 8], rdx
+        cmp dword [lx_dsec + 16], 0
+        je .lacks               ; one region till now: the other has none of it
+        bt [lx_dsec + 24], ecx
+        jnc .set
+.lacks: or rdx, 0x200           ; the region not in use lacks it
+.set:   mov [lx_rampd + rcx * 8], rdx
         mov rsi, rax
         lea rdx, [rcx + 1]
         shl rdx, 12             ; piece i starts at sector (i + 1) * 4096
+        add rdx, [lx_droff]     ; in the region in use
         mov ecx, 0x200000
         xor eax, eax
         lea r9, [lx_dpiece]
@@ -9637,8 +9664,31 @@ lx_dbad:                        ; it does not fit, or will not read: leave it be
 lx_flush:
         cmp byte [lx_fbusy], 0
         jne linux.ret
+%ifdef TEST
+        cmp byte [lx_dhold], 1  ; test/run.sh holds the saves
+        je linux.ret
+%endif
         mov byte [lx_fbusy], 1
         mov dword [lx_fp], 0
+        mov eax, 0x40           ; the pieces to write: those that changed and, with two
+        mov rcx, [lx_ram_used]  ; regions, those the region written to lacks, when anything
+        cmp rcx, [lx_dused]     ; changed at all
+        jne .all
+        add rcx, 8 + 0x1FFFFF
+        shr rcx, 21
+.c:     dec ecx
+        js .m
+        test byte [lx_rampd + rcx * 8], al
+        jz .c
+.all:   cmp byte [lx_dpp], 0
+        je .m
+        mov eax, 0x240
+.m:     mov [lx_dnow], eax
+        mov rax, [lx_droff]     ; the region to write to: the one not in use, with two
+        cmp byte [lx_dpp], 0
+        je .t
+        xor eax, DK_REG
+.t:     mov [lx_dtoff], rax
         xor eax, eax
 ; lx_fnext: the last piece went (eax = 0): write the next piece of lx_ram that changed,
 ; from piece lx_fp on, then the first sector if the bytes in use changed.
@@ -9655,9 +9705,16 @@ lx_fnext:
         jae .head
         mov rax, [lx_rampd + rbx * 8]
         inc ebx
-        test al, 0x40           ; dirty: written to since its last save
+        test eax, [lx_dnow]     ; dirty (written to since its last save), or lacking
         jz .p
-        and qword [lx_rampd + rbx * 8 - 8], ~0x40
+        mov rcx, rax            ; after this save the other region lacks it if it changed
+        and rcx, ~0x240
+        test al, 0x40
+        jz .cl
+        cmp byte [lx_dpp], 0
+        je .cl
+        or rcx, 0x200
+.cl:    mov [lx_rampd + rbx * 8 - 8], rcx
         mov rdi, rbx
         shl rdi, 21
         mov rcx, lx_ram - 0x200000
@@ -9666,13 +9723,27 @@ lx_fnext:
         and rsi, rax            ; where it is in memory
         mov rdx, rbx
         shl rdx, 12             ; piece i starts at sector (i + 1) * 4096
+        add rdx, [lx_dtoff]
+        mov byte [lx_dwrote], 1
         mov ecx, 0x200000
         jmp .put
-.head:  mov rax, [lx_ram_used]
+.head:  mov rax, [lx_ram_used]  ; the first sector, once, when a piece went or the bytes
+        cmp byte [lx_dwrote], 0 ; in use changed
+        jne .hd
         cmp rax, [lx_dused]
         je .end
+.hd:    mov byte [lx_dwrote], 0
         mov [lx_dused], rax
         mov [lx_dsec + 8], rax
+        mov rax, [lx_dtoff]     ; it names the region just written
+        mov [lx_droff], rax
+        xor ecx, ecx
+        cmp byte [lx_dpp], 0
+        je .fmt
+        shr rax, 21
+        lea ecx, [eax + 1]
+.fmt:   mov [lx_dsec + 16], ecx
+        call lx_dlacks
         lea rax, [lx_dsec]
         call phys
         mov rsi, rax
@@ -9681,6 +9752,14 @@ lx_fnext:
 .put:   mov [lx_fp], ebx
         pop r12
         pop rbx
+%ifdef TEST
+        cmp byte [lx_dhold], 3  ; one piece of this save went: the power goes now
+        je lx_dpower
+        cmp byte [lx_dhold], 2
+        jne .go
+        inc byte [lx_dhold]
+.go:
+%endif
         mov eax, 1              ; write
         lea r9, [lx_fnext]
         jmp lx_dask
@@ -9693,6 +9772,35 @@ lx_fnext:
         jb lx_flush             ; a sync waits for a save that starts after this one
         je lx_wake              ; the last save a sync waits for: they look again
         ret
+
+; lx_dlacks: the first sector's map of the pieces the region not in use lacks: bit i
+; for piece i, from bit 9 of its entry.
+lx_dlacks:
+        cld
+        lea rdi, [lx_dsec + 24]
+        xor eax, eax
+        mov ecx, 8
+        rep stosq
+        xor ecx, ecx
+.p:     test dword [lx_rampd + rcx * 8], 0x200
+        jz .n
+        bts [lx_dsec + 24], ecx
+.n:     inc ecx
+        cmp ecx, LX_RAM >> 21
+        jb .p
+        ret
+
+%ifdef TEST
+; lx_dpower: test/run.sh cut the power one piece into a save: the saves stop there.
+lx_dpower:
+        mov byte [lx_dhold], 0
+        lea rsi, [lx_tpower]
+        mov edx, lx_tpower_len
+        call print
+        jmp lx_doff
+lx_tpower:      db "linux: test: the power goes now, one piece into a save", 10
+lx_tpower_len   equ $ - lx_tpower
+%endif
 
 ; lx_dtidy: after a load, drop the places files left behind (removed, renamed, or
 ; moved to grow) and the files made under /tmp and /dev/shm, and let a file a program made hide
@@ -13517,6 +13625,15 @@ lx_dlost:       resd 1          ; the disk in use when its brick broke and was s
 lx_dlist:       resb 1          ; 1 at start, until all the disks have said so
 lx_fbusy:       resb 1          ; 1 while a save runs
 lx_fp:          resd 1          ; the next piece it looks at
+lx_dplace:      resq 1          ; the sectors of the files' place
+lx_droff:       resq 1          ; where the region in use starts in it: 0 or DK_REG
+lx_dtoff:       resq 1          ; and the region this save writes to
+lx_dnow:        resd 1          ; the page entry bits that make this save write a piece
+lx_dpp:         resb 1          ; 1: the place has two regions
+lx_dwrote:      resb 1          ; 1: this save wrote a piece, so the first sector goes too
+%ifdef TEST
+lx_dhold:       resb 1          ; Ctrl-G: 1 holds the saves, 2 cuts the next one short
+%endif
                 alignb 512      ; so a USB transfer of it stays inside 64 KiB
 lx_dsec:        resb 512        ; the first sector of the files' place
 lx_txfree:      resd 1          ; buffers out not lent to the card
