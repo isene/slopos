@@ -6313,7 +6313,7 @@ lx_write:                       ; write(fd, buf, n)
         jmp [rdi + rcx * 8]
 lx_wtab: dq lx_ebadf, lx_ttywrite, lx_fwrite, lx_ebadf, lx_pipewrite, lx_sockwrite
         dq lx_einval, lx_ptywrite, lx_ptywrite, lx_einval, lx_count, lx_count, lx_einval, lx_einval
-        dq lx_evwrite, lx_einval, lx_count, lx_einval, lx_dspwrite, lx_einval
+        dq lx_evwrite, lx_einval, lx_count, lx_einval, lx_dspwrite, lx_procwrite
 lx_count:
         mov rax, rdx
         ret
@@ -7124,6 +7124,7 @@ lx_procread:
         ret
 lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup, lx_pps, lx_ppcomm, lx_ppstat, lx_ppcmd
         dq lx_ppstatus, lx_pmodes, lx_pbricks, lx_plog, lx_ppci, lx_presolv, lx_parp
+        dq lx_pnl
 
 lx_parp:                        ; /proc/net/arp: the gateway, and the hosts on our
         lea rsi, [arp_head]     ; network whose MAC an ARP answer gave
@@ -7176,6 +7177,139 @@ lx_parp:                        ; /proc/net/arp: the gateway, and the hosts on o
 arp_head: db "IP address       HW type     Flags       HW address            Mask     Device", 10, 0
 arp_mid:  db "0x1         0x2         ", 0
 arp_tail: db "     *        eth0", 10, 0
+
+; lx_pnl: a netlink socket's answer, made at each read. For RTM_GETLINK the links: lo,
+; and eth0 when there is a network card. For RTM_GETADDR their IPv4 addresses: lo's,
+; and eth0's once DHCP gave one. NLMSG_DONE ends each answer. Go's net.Interfaces and
+; glibc's getifaddrs ask so, and Syncthing's UPnP needs that list. F_B: the request's
+; type, and its number from bit 32 on; rbx = the file.
+lx_pnl:
+        movzx eax, word [rbx + F_B]
+        test eax, eax
+        jz .r                   ; nothing asked yet
+        cmp eax, 18             ; RTM_GETLINK
+        je .link
+        cmp eax, 22             ; RTM_GETADDR
+        jne .done
+        lea rsi, [nl_loaddr]
+        mov ecx, NL_LOADDR
+        mov edx, 20             ; RTM_NEWADDR
+        call .msg
+        mov eax, [lx_me]
+        test eax, eax
+        jz .done                ; no address yet
+        lea rsi, [nl_ethaddr]
+        mov ecx, NL_ETHADDR
+        mov edx, 20
+        call .msg
+        mov eax, [lx_me]
+        mov edx, [lx_mask]
+        mov [rdi - NL_ETHADDR + 12], eax        ; IFA_ADDRESS
+        mov [rdi - NL_ETHADDR + 20], eax        ; IFA_LOCAL
+        popcnt ecx, edx
+        mov [rdi - NL_ETHADDR + 1], cl          ; the prefix length
+        not edx
+        or eax, edx
+        mov [rdi - NL_ETHADDR + 28], eax        ; IFA_BROADCAST
+        jmp .done
+.link:  lea rsi, [nl_lolink]
+        mov ecx, NL_LOLINK
+        mov edx, 16             ; RTM_NEWLINK
+        call .msg
+        cmp byte [lx_neton], 0
+        je .done
+        lea rsi, [nl_ethlink]
+        mov ecx, NL_ETHLINK
+        mov edx, 16
+        call .msg
+        mov eax, [lx_mac]
+        mov [rdi - NL_ETHLINK + 40], eax        ; IFLA_ADDRESS
+        mov ax, [lx_mac + 4]
+        mov [rdi - NL_ETHLINK + 44], ax
+.done:  mov eax, 20             ; NLMSG_DONE, with an error of 0
+        mov edx, 3
+        call .hdr
+        mov dword [rdi], 0
+        add rdi, 4
+.r:     ret
+.msg:   lea eax, [rcx + 16]     ; rsi = a message's body, ecx = its length, edx = its
+        call .hdr               ; type: the message at rdi
+        rep movsb
+        ret
+.hdr:   mov [rdi], eax          ; eax = the length, edx = the type: an nlmsghdr at rdi
+        mov [rdi + 4], dx
+        mov word [rdi + 6], 2   ; NLM_F_MULTI
+        mov eax, [rbx + F_B + 4]
+        mov [rdi + 8], eax      ; the request's number
+        mov rax, rbx
+        call nl_pid
+        mov [rdi + 12], eax
+        add rdi, 16
+        ret
+
+; nl_pid: rax = a netlink socket. eax = its port id: its place among the open files,
+; plus 1. getsockname and each answer give the same one, as Go and glibc check.
+nl_pid: sub rax, lx_ofiles
+        shr eax, 7
+        inc eax
+        ret
+
+; lx_procwrite: a write to a /proc file. Only a netlink socket takes one: a request,
+; whose type and number lx_pnl answers from the start.
+lx_procwrite:
+        cmp dword [rax + F_A], NL_PROC
+        jne lx_einval
+        cmp rdx, 16
+        jb lx_einval
+        movzx ecx, word [rsi + 4]       ; nlmsg_type
+        mov [rax + F_B], ecx
+        mov ecx, [rsi + 8]              ; nlmsg_seq
+        mov [rax + F_B + 4], ecx
+        mov qword [rax + F_POS], 0
+        mov rax, rdx
+        ret
+
+NL_PROC equ 15                  ; lx_proctab's entry for a netlink socket
+nl_lolink:                      ; RTM_NEWLINK bodies: ifinfomsg, then attributes
+        db 0, 0                 ; AF_UNSPEC
+        dw 772                  ; ARPHRD_LOOPBACK
+        dd 1, 0x10049, 0        ; index; IFF_UP, LOOPBACK, RUNNING, LOWER_UP
+        dw 7, 3                 ; IFLA_IFNAME
+        db "lo", 0, 0
+        dw 8, 4                 ; IFLA_MTU
+        dd 65536
+        dw 10, 1                ; IFLA_ADDRESS: none
+        db 0, 0, 0, 0, 0, 0, 0, 0
+NL_LOLINK equ $ - nl_lolink
+nl_ethlink:
+        db 0, 0
+        dw 1                    ; ARPHRD_ETHER
+        dd 2, 0x11043, 0        ; IFF_UP, BROADCAST, RUNNING, MULTICAST, LOWER_UP
+        dw 9, 3
+        db "eth0", 0, 0, 0, 0
+        dw 8, 4
+        dd 1500
+        dw 10, 1                ; the card's MAC goes here
+        db 0, 0, 0, 0, 0, 0, 0, 0
+NL_ETHLINK equ $ - nl_ethlink
+nl_loaddr:                      ; RTM_NEWADDR bodies: ifaddrmsg, then attributes;
+        db 2, 8, 0x80, 254      ; AF_INET, /8, IFA_F_PERMANENT, RT_SCOPE_HOST
+        dd 1
+        dw 8, 1                 ; IFA_ADDRESS, then IFA_LOCAL: Go takes IFA_LOCAL
+        db 127, 0, 0, 1         ; when both are there
+        dw 8, 2
+        db 127, 0, 0, 1
+NL_LOADDR equ $ - nl_loaddr
+nl_ethaddr:
+        db 2, 0, 0, 0           ; the prefix length goes in; RT_SCOPE_UNIVERSE
+        dd 2
+        dw 8, 1
+        dd 0
+        dw 8, 2
+        dd 0
+        dw 8, 4                 ; IFA_BROADCAST
+        dd 0
+NL_ETHADDR equ $ - nl_ethaddr
 
 lx_presolv:                     ; /etc/resolv.conf: the name server DHCP gave
         lea rsi, [dh_nsline]
@@ -8570,6 +8704,8 @@ lx_ptywrite:
 lx_socket:                      ; socket(domain, type, protocol)
         cmp edi, 2              ; AF_INET
         je .inet
+        cmp edi, 16             ; AF_NETLINK
+        je .nl
         cmp edi, 1              ; AF_UNIX
         jne .af
         mov eax, FT_SOCK
@@ -8598,6 +8734,15 @@ lx_socket:                      ; socket(domain, type, protocol)
         jmp lx_enfile
 .af:    mov rax, -97            ; EAFNOSUPPORT
         ret
+.nl:    test edx, edx           ; NETLINK_ROUTE alone: a /proc file of a kind, its
+        jnz .af                 ; answer made at each read by lx_pnl
+        mov eax, FT_PROC
+        call lx_fnew
+        test rax, rax
+        jz lx_enfile
+        mov qword [rax + F_A], NL_PROC
+        mov qword [rax + F_B], 0        ; nothing asked yet
+        jmp lx_install
 
 ; lx_name: rsi = a sockaddr_un, edx = its length, rdi = where to put the name. A path
 ; is made whole as lx_find makes it: from the program's folder, and inside the folder
@@ -8682,7 +8827,7 @@ lx_bind:                        ; bind(fd, addr, len): listen on a name
         test rax, rax
         jz .unix
         cmp dword [rax + F_TYPE], FT_SOCK
-        jne .unix
+        jne .nl
         mov ecx, [rax + F_TCB]
         test ecx, ecx
         jnz net_bind
@@ -8728,6 +8873,12 @@ lx_bind:                        ; bind(fd, addr, len): listen on a name
         jmp .out
 .inuse: mov rax, -98            ; EADDRINUSE
 .out:   pop rbx
+        ret
+.nl:    cmp dword [rax + F_TYPE], FT_PROC       ; a netlink socket has its port id
+        jne .unix                               ; already
+        cmp dword [rax + F_A], NL_PROC
+        jne .unix
+        xor eax, eax
         ret
 
 lx_listen:                      ; listen(fd, n): a Unix socket listens once bound;
@@ -8996,11 +9147,25 @@ lx_names:
         call lx_fd
         test rax, rax
         jz lx_ebadf
-        mov eax, [rax + F_TCB]
+        cmp dword [rax + F_TYPE], FT_PROC
+        jne .sock
+        cmp dword [rax + F_A], NL_PROC
+        je .nl
+.sock:  mov eax, [rax + F_TCB]
         test eax, eax
         jnz .tcp
         mov word [rsi], 1
         mov ecx, 2
+        jmp .len
+.nl:    mov dword [rsi], 16     ; AF_NETLINK: our port id, or the kernel's 0 for
+        xor ecx, ecx            ; getpeername
+        test r8d, r8d
+        jnz .pid
+        call nl_pid
+        mov ecx, eax
+.pid:   mov [rsi + 4], ecx
+        mov dword [rsi + 8], 0
+        mov ecx, 12
         jmp .len
 .tcp:   shl eax, 6
         lea rax, [lx_tcbs + rax - TC_SIZE]
@@ -13024,6 +13189,7 @@ lx_uname_f:
         LXF EXE, "/bin/many", "build/many"      ; a test of many pipes and connections
         LXF EXE, "/bin/flood", "build/flood"    ; a test of forged SYNs
         LXF EXE, "/bin/unix", "build/unix"      ; a test of Unix socket names
+        LXF EXE, "/bin/nlink", "build/nlink"    ; a test of netlink
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"

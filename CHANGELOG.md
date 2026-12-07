@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.120 (2026-12-07)
+
+- Netlink lists the network links and their addresses, so Go's
+  net.Interfaces and glibc's getifaddrs work. Syncthing's UPnP can
+  now find the network to ask the router for a port.
+
 ## 0.0.119 (2026-12-07)
 
 - A Unix socket name is a path: one with no leading / starts in the
