@@ -17,7 +17,7 @@ is the same map to click through, with the plan to split the linux brick.
         │ each message goes to every brick, in the order bricks.inc lists them
         ▼
   serial   screen   keyboard   usb ─┬─ shell          (make)
-                                    └─ timer, quiet, disk, sound, linux, net  (make bare, make desk)
+                                    └─ timer, quiet, disk, sound, crypt, linux, net  (make bare, make desk)
                                                              │ answers system calls
                                                              ▼
                          Linux programs, unchanged: bare, show, scribe, frame,
@@ -74,14 +74,15 @@ table). The base hands it only the types it hears.
 | wifi | 2,251 | Intel wifi cards (iwlwifi): loads the firmware, scans, joins a WPA2 network (`wpa.asm` has the key math); no data path yet |
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
+| crypt | 756 | a ciphered files' place: asks for the passphrase, makes the keys (PBKDF2, HMAC-SHA1), then AES-256-XTS between linux's `VAULT` and the disk's `DISK` |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 14,020 | Linux programs (below) |
+| linux | 14,093 | Linux programs (below) |
 | net | 315 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 22 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 22,875 lines of assembly. The linux brick is
-61% of them.
+The base and the bricks come to 23,704 lines of assembly. The linux brick is
+59% of them.
 
 ### A key press, step by step
 
@@ -129,25 +130,25 @@ when it ends. `reboot` and `poweroff` wait the same way, then call the base's
 
 | Part | What it does | Starts at line |
 |------|--------------|---------------:|
-| Start | finds memory, sets up the system call entry, starts the first program | 478 |
-| Running programs | `RESUME`, switching between programs, the 10 ms turn | 872 |
-| System calls | the table: 124 Linux calls, by Linux's own numbers; signals and their handlers | 1228 |
-| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1828 |
-| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 2382 |
-| Time | the clocks, `nanosleep` | 4629 |
-| Open files | the table of open files each program has | 4891 |
-| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 5219 |
-| Reading and writing | `read` and `write` for each kind of file | 6476 |
-| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 6956 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 8163 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 8565 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 8916 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 9478 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 10090 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 10227 |
-| Waiting on many files | `poll` and `epoll` | 12416 |
-| Device settings | `ioctl` for terminals, the screen and input | 12832 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 13105 |
+| Start | finds memory, sets up the system call entry, starts the first program | 484 |
+| Running programs | `RESUME`, switching between programs, the 10 ms turn | 878 |
+| System calls | the table: 124 Linux calls, by Linux's own numbers; signals and their handlers | 1234 |
+| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1834 |
+| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 2388 |
+| Time | the clocks, `nanosleep` | 4635 |
+| Open files | the table of open files each program has | 4897 |
+| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 5225 |
+| Reading and writing | `read` and `write` for each kind of file | 6482 |
+| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 6962 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 8169 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 8571 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 8922 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 9484 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 10158 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 10295 |
+| Waiting on many files | `poll` and `epoll` | 12484 |
+| Device settings | `ioctl` for terminals, the screen and input | 12900 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 13173 |
 
 ## Memory
 
@@ -278,7 +279,7 @@ Files come from three places, searched in this order:
 |------|-----------|--------|-----:|
 | `make` | none | serial, screen, keyboard, usb, shell | 24 KB |
 | `make test` | `-dTEST` | the same, plus timer (for the watchdog), crash and spin | |
-| `make bare` | `-dBARE` | serial, screen, keyboard, usb, timer, quiet, disk, sound, linux, net; bare, the Fe2O3 programs and the Simpler tools | 17 MB |
+| `make bare` | `-dBARE` | serial, screen, keyboard, usb, timer, quiet, disk, sound, crypt, linux, net; bare, the Fe2O3 programs and the Simpler tools | 17 MB |
 | `make desk` | `-dDESK` | the same, plus the desktop's programs, settings and font | 32 MB |
 
 `make web` boots the desk image with a bigger `\files` that adds WebKit.

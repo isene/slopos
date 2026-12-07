@@ -1,5 +1,5 @@
 #!/bin/bash
-# mkhome [--claude] [--sshd DIR]: your own settings, for a SlopOS stick only you use.
+# mkhome [--claude] [--sshd DIR] [--crypt]: your own settings, for a SlopOS stick only you use.
 # Copies them from this Linux into build/home, with your home folder renamed /home/slop
 # (SlopOS's home), and writes build/home.list for mkfiles. Run it as yourself: make
 # homefiles [CLAUDE=1] [SSHD=DIR]. tile keeps SlopOS's start lines; tile, frame and glass
@@ -8,15 +8,21 @@
 # --sshd DIR adds an OpenSSH server from DIR, an unpacked openssh-server .deb
 # (dpkg-deb -x). /etc/rc starts it at boot and makes the machine's host key the first
 # time. It lets in the keys in your ~/.ssh/authorized_keys and ~/.ssh/id_ed25519.pub,
-# but no ssh-rsa key, and never a password. Syncthing comes too when this Linux has it; it makes its own keys.
+# but no ssh-rsa key, and never a password. Syncthing comes too when this Linux has it;
+# it makes its own keys.
+# --crypt keeps what is secret out of build/home.list, which goes on the stick in the
+# clear: your login to Claude and your ssh key go in build/secret.list, for a ciphered
+# files' place (tools/mkstick --crypt). Without --crypt no ssh key of yours comes along.
 set -eu
 umask 077
 cd "$(dirname "$0")/.."
 o=$PWD/build/home
 L=build/home.list
+S=build/secret.list
 rm -rf "$o"
 mkdir -p "$o"
 : > "$L"
+: > "$S"
 
 put() {     # put FILE NAME: FILE, with your home folder made /home/slop, is ~/NAME there
     [[ -f $1 ]] || return 0
@@ -27,6 +33,16 @@ put() {     # put FILE NAME: FILE, with your home folder made /home/slop, is ~/N
     [[ -x $1 ]] && chmod +x "$o/$2"
     echo "$o/$2 => /home/slop/$2" >> "$L"
     return 0
+}
+
+sput() {    # sput FILE NAME: as put, but a secret: with --crypt it goes in the ciphered place
+    [[ -f $1 ]] || return 0
+    put "$1" "$2"
+    [[ $crypt ]] || return 0
+    local l
+    while IFS= read -r l; do [[ $l == *" => /home/slop/$2" ]] || echo "$l"; done < "$L" > "$L.new"
+    mv "$L.new" "$L"
+    echo "$o/$2 => /home/slop/$2" >> "$S"
 }
 
 key() {     # the setting a line sets: "bind Mod4+q", or "font_size" for "font_size = 18"
@@ -49,12 +65,13 @@ merge() {   # merge MINE THEIRS: my lines, then the settings in THEIRS I have no
     return 0
 }
 
-claude= sshd=
+claude= sshd= crypt=
 while (( $# )); do
     case $1 in
         --claude) claude=1 ;;
+        --crypt) crypt=1 ;;
         --sshd) sshd=${2:?mkhome: --sshd needs a folder}; shift ;;
-        *) echo "usage: mkhome [--claude] [--sshd DIR]"; exit 1 ;;
+        *) echo "usage: mkhome [--claude] [--sshd DIR] [--crypt]"; exit 1 ;;
     esac
     shift
 done
@@ -88,14 +105,19 @@ if [[ $claude ]]; then
     [[ -f $c ]] || { echo "mkhome: no ~/.local/bin/claude"; exit 1; }
     echo "$c => /usr/bin/claude" >> "$L"
     echo /bin/bash >> "$L"          # Claude Code runs its commands in bash or zsh
-    put ~/.claude/.credentials.json .claude/.credentials.json
+    sput ~/.claude/.credentials.json .claude/.credentials.json
     put ~/.claude/CLAUDE.md .claude/CLAUDE.md
     python3 -c 'import json, sys
 c = json.load(open(sys.argv[1]))     # your account and theme, none of your projects
 print(json.dumps({"hasCompletedOnboarding": True,
                   **{k: c[k] for k in ("theme", "userID", "oauthAccount") if k in c}}))' \
         ~/.claude.json > "$t"
-    put "$t" .claude.json
+    sput "$t" .claude.json
+fi
+if [[ $crypt ]]; then           # your ssh key, for ssh from SlopOS: never in the clear
+    sput ~/.ssh/id_ed25519 .ssh/id_ed25519
+    put ~/.ssh/id_ed25519.pub .ssh/id_ed25519.pub
+    sput ~/.ssh/known_hosts .ssh/known_hosts
 fi
 etc() {     # etc NAME: build/home/etc/NAME, written from stdin, is /etc/NAME there
     mkdir -p "$(dirname "$o/etc/$1")"
@@ -144,3 +166,4 @@ EOF
 fi
 rm -f "$t" "$t.rc"
 echo "mkhome: $(wc -l < "$L") files in $L"
+[[ $crypt ]] && echo "mkhome: $(wc -l < "$S") secret files in $S, for tools/mkstick --crypt"

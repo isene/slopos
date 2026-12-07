@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.132-blue)
+![Version](https://img.shields.io/badge/version-0.0.133-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -90,6 +90,7 @@ as a map to click through, with the plan to split the linux brick.
 | wifi     | Drives Intel's BE201 wifi card: starts its firmware (`/lib/firmware/iwlwifi-bz-b0-fm-c0-c101.ucode` from linux-firmware, on the boot disk), gives it the radio's settings, sets it up, prints the card's address, scans every channel once and names each network it hears, with its channel and signal. If `/etc/wifi` on the boot disk names a network (a line `name=...`), it joins the best one by that name (2.4 GHz first, then the strongest). With a line `password=...` as well it does WPA2's four key messages (SHA-1, PBKDF2 and AES key unwrap in `bricks/wpa.asm`) and gives the card the keys; only the PMK made from the password stays in memory. Then the card sleeps (D3hot) until frames can go through it, and so it does after an error or 20 s without the end (comes with the linux brick) |
 | disk     | Drives QEMU's virtio disks: says each one is there with `DRIVE`, reads or writes on `DISK`, answers `DONE` (comes with the linux brick) |
 | sound    | Drives QEMU's AC97 card: plays the samples `SOUND` lends it, and gives them back with `ROOM` once played (comes with the linux brick) |
+| crypt    | Opens a ciphered files' place (AES-256-XTS): asks for its passphrase at the start, then ciphers what the linux brick saves and deciphers what it reads, between `VAULT` and `DISK` (comes with the linux brick) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
 | linux    | Runs Linux programs in user mode (ring 3), walled off from the base and the bricks, answering their system calls: bare (`make bare`) or the CHasm desktop (`make desk`) |
 | net      | Drives QEMU's virtio network card: sends `FRAME` for each frame that comes in, sends the ones `WIRE` lends it, and gives them back with `SENT` (comes with the linux brick, after it) |
@@ -119,6 +120,8 @@ as a map to click through, with the plan to split the linux brick.
 | `WIRE`  | Send a network frame: `n` is the bytes, the first data word where it is (lent until `SENT`) |
 | `SENT`  | The network card sent `n` of the lent frames; at start, it is there, takes `n` at once, and the first data word is its MAC address |
 | `POINTER` | Draw the mouse pointer on the picture: `n` is its bytes per row, the data words where it is (0 for none), where it goes, and its size |
+| `VAULT` | The linux brick asks the crypt brick, for a ciphered files' place: `n` is the disk times 4, plus 0 to read, 1 to write or 2 to open it; the data words are as `DISK`'s |
+| `VDONE` | The crypt brick did what `VAULT` asked: `n` is 0 if it went well, the first data word the disk |
 
 New types go in `types.inc`.
 
@@ -436,6 +439,16 @@ To bring your own settings along, run `make homefiles` as yourself first, then
 keeps SlopOS's start lines, and your home folder's name becomes `/home/slop` in
 them. `make homefiles CLAUDE=1` adds Claude Code, bash and your Claude login,
 in plain text on the stick, so keep such a stick to yourself.
+
+Or cipher the saved files: `make homefiles CLAUDE=1 CRYPT=1`, then
+`sudo tools/mkstick --home --crypt /dev/sdX`. It asks for a new passphrase
+twice, and SlopOS asks for it at each start (it reads the keyboard as a US
+one). The Claude login then goes to the ciphered part alone, and your
+`~/.ssh/id_ed25519` and `known_hosts` come along there too. Without the
+passphrase nobody reads those files, you included. An empty answer starts
+SlopOS without them. The programs and settings in the first partition stay
+in the clear. Needs `python3-cryptography` and a CPU with AES steps (any
+from the last ten years).
 
 `make homefiles SSHD=DIR` adds an OpenSSH server, where DIR is an unpacked
 `openssh-server` package from Debian or Ubuntu (`dpkg-deb -x`). It starts at

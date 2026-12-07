@@ -256,18 +256,20 @@ TF_LOCAL equ 16                 ; bound to 127.x.x.x: nothing from the network r
 
 ; What this brick may hear and send, and the interrupt lines it may open (types.inc)
 linux_hears equ bit(START) | bit(KEY) | bit(FAULT) | bit(RESUME) | bit(SIZE) | bit(TICK) \
-        | bit(SCAN) | bit(MOUSE) | bit(DONE) | bit(DRIVE) | bit(ROOM) | bit(FRAME) | bit(SENT)
-linux_sends equ bit(TEXT) | bit(RESUME) | bit(DRIVE) | bit(DISK) | bit(SOUND) | bit(WIRE) | bit(PICTURE) | bit(POINTER)
+        | bit(SCAN) | bit(MOUSE) | bit(DONE) | bit(DRIVE) | bit(ROOM) | bit(FRAME) | bit(SENT) \
+        | bit(VDONE)
+linux_sends equ bit(TEXT) | bit(RESUME) | bit(DRIVE) | bit(DISK) | bit(SOUND) | bit(WIRE) | bit(PICTURE) | bit(POINTER) \
+        | bit(VAULT)
 linux_lines equ 0
 linux:  mov eax, [rdi]
-        cmp eax, SENT
+        cmp eax, VDONE
         ja .ret
         lea rcx, [lx_on]
         jmp [rcx + rax * 8]
 .ret:   ret
 lx_on:  dq lx_start, lx_key, linux.ret, linux.ret, linux.ret, lx_fault, lx_run
         dq lx_size, lx_tick, lx_scan, linux.ret, lx_mouse, lx_done, linux.ret, lx_drive
-        dq linux.ret, lx_room, lx_frame, linux.ret, lx_sent
+        dq linux.ret, lx_room, lx_frame, linux.ret, lx_sent, linux.ret, linux.ret, lx_vdone
 
 lx_size:
         mov eax, [rdi + 4]
@@ -341,6 +343,8 @@ lx_key:                         ; a typed key, for whoever reads the console
         ret
 .nocut:
 %endif
+        cmp byte [lx_dlock], 0  ; the crypt brick asks for the passphrase: it is
+        jne linux.ret           ; no program's to read
         test byte [lx_termios + 12], 0x0A       ; ICANON or ECHO: line mode
         jnz .line
         mov eax, [lx_kb_tail]
@@ -367,6 +371,8 @@ lx_key:                         ; a typed key, for whoever reads the console
 
 ; A raw scan code: an input event for /dev/input/event0, as Linux would make it.
 lx_scan:
+        cmp byte [lx_dlock], 0
+        jne linux.ret
         movzx eax, byte [rdi + 4]
         cmp al, 0xE0
         jne .code
@@ -9542,6 +9548,8 @@ lx_tback_len    equ $ - lx_tback
 lx_dpick:
         mov byte [lx_dlist], 0
         mov dword [lx_ddrive], 0
+        mov byte [lx_dcr], 0
+        mov dword [lx_dhs], 0
         xor ecx, ecx
 .n:     inc ecx
         cmp ecx, DK_DRIVES
@@ -9559,7 +9567,7 @@ lx_dsec0:
         lea rax, [lx_dsec]
         call phys
         mov rsi, rax
-        xor edx, edx
+        mov edx, [lx_dhs]
         mov ecx, 512
         xor eax, eax
 ; lx_dask: ask the disk. eax = 0 to read, 1 to write; rdx = the first sector of the
@@ -9572,14 +9580,20 @@ lx_dask:
         mov rcx, rsi            ; b = the memory, the disk's until DONE
         mov esi, [lx_ddrive]
         add esi, esi
-        or esi, eax             ; n = the disk, and read or write
         mov edi, DISK
+        cmp byte [lx_dcr], 0
+        je .n
+        add esi, esi            ; a ciphered place: the crypt brick stands in between
+        mov edi, VAULT
+.n:     or esi, eax             ; n = the disk, and read or write
         jmp send
 
 ; lx_done: a disk did what it was asked (n = 0 if it went well, a = which disk). A
 ; failure nobody waited for means the disk went (a stick pulled out): no more saves.
 lx_done:
-        mov eax, [rdi + 8]
+        cmp byte [lx_dcr], 0    ; a ciphered place: the crypt brick asked the disk, and
+        jne linux.ret           ; its VDONE is the answer
+.go:    mov eax, [rdi + 8]
         cmp eax, [lx_ddrive]
         jne linux.ret
         mov rcx, [lx_dwhen]
@@ -9604,6 +9618,53 @@ lx_doff:
         cmp eax, [lx_swant]
         jb lx_wake              ; a sync waits: it hears the disk failed
         ret
+
+; lx_vdone: the crypt brick did what it was asked, as a disk's DONE says.
+lx_vdone:
+        cmp byte [lx_dcr], 0
+        jne lx_done.go
+        ret
+
+; lx_dcopen: the files' place is ciphered: ask the crypt brick to open it. It asks for
+; the passphrase, so until it answers the keys typed are no program's.
+lx_dcopen:
+        mov byte [lx_dlock], 1
+        lea rax, [lx_dcgot]
+        mov [lx_dwhen], rax
+        mov esi, [lx_ddrive]
+        mov r8d, [lx_downer + rsi * 8 - 8]      ; c = the brick whose disk it is
+        shl esi, 2
+        or esi, 2
+        mov rdx, [lx_dbase]
+        xor ecx, ecx
+        mov edi, VAULT
+        jmp send
+lx_dcgot:
+        mov byte [lx_dlock], 0
+        test eax, eax
+        jnz lx_dpick            ; it stays locked: go on without it
+        mov dword [lx_dhs], 1   ; this brick's own first sector is the second, ciphered
+        lea r9, [lx_dchead]
+        jmp lx_dsec0
+lx_dchead:
+        test eax, eax
+        jnz lx_dbad
+        mov rax, 'SLOPDISK'
+        cmp [lx_dsec], rax
+        jne lx_dbad
+        jmp lx_dload.in
+
+; lx_dmark: ZF = 1 if lx_dsec starts with a files' place's mark; lx_dcr says which.
+lx_dmark:
+        mov byte [lx_dcr], 0
+        mov rax, 'SLOPDISK'
+        cmp [lx_dsec], rax
+        je .r
+        mov rax, 'SLOPCRPT'
+        cmp [lx_dsec], rax
+        jne .r
+        mov byte [lx_dcr], 1
+.r:     ret
 
 ; lx_fault: the base unplugged a brick (n = why, a = which, b = where). Say so on the
 ; console. If it was the brick with the disk in use, that disk failed: what waits for
@@ -9631,6 +9692,13 @@ lx_fault:
         test ecx, ecx
         jz linux.ret
         mov eax, [rdi + 8]
+%ifdef crypt_id
+        cmp eax, crypt_id       ; the crypt brick broke: its keys went with it, so a
+        jne .own                ; ciphered place is as a disk that went
+        cmp byte [lx_dcr], 0
+        jne .dead
+.own:
+%endif
         cmp eax, [lx_downer + rcx * 8 - 8]
         jne linux.ret
         cmp dword [rdi + 24], 0 ; started again: its DRIVE brings the disk back
@@ -9706,8 +9774,7 @@ lx_plog:
 lx_dhead:
         test eax, eax
         jnz lx_dpick
-        mov rax, 'SLOPDISK'
-        cmp [lx_dsec], rax
+        call lx_dmark
         jne .mbr
         mov rax, [lx_dsize]
         mov [lx_dplace], rax
@@ -9746,13 +9813,14 @@ lx_dtry:
 lx_dpmark:
         test eax, eax
         jnz lx_dpick
-        mov rax, 'SLOPDISK'
-        cmp [lx_dsec], rax
+        call lx_dmark
         jne lx_dtry
 
 ; lx_dload: the files' place is found: read back the pieces its bytes in use fill.
 lx_dload:
-        mov rax, [lx_dsec + 8]  ; the bytes in use
+        cmp byte [lx_dcr], 0
+        jne lx_dcopen
+.in:    mov rax, [lx_dsec + 8]  ; the bytes in use
         mov rcx, LX_RAM - 8
         cmp rax, rcx
         ja lx_dbad
@@ -9916,7 +9984,7 @@ lx_fnext:
         lea rax, [lx_dsec]
         call phys
         mov rsi, rax
-        xor edx, edx
+        mov edx, [lx_dhs]
         mov ecx, 512
 .put:   mov [lx_fp], ebx
         pop r12
@@ -13857,6 +13925,11 @@ lx_fseen:       resw LX_FILES   ; each file's ready bits epoll's EPOLLET has sai
 lx_epuse:       resb EP_SETS    ; 1 for each epoll set in use
         alignb 8
 lx_epool:       resb EP_SETS * EP_N * 16        ; the sets' entries
+lx_dhs:         resd 1          ; the sector of the files' place with this brick's first
+                                ; sector: 0, or 1 in a ciphered place
+lx_dcr:         resb 1          ; the files' place is ciphered: the crypt brick is asked
+lx_dlock:       resb 1          ; it asks for the passphrase: keys go to no program
+                alignb 8
 lx_ram_used:    resq 1
 lx_dname:       resb 16         ; a pid as a name, for getdents of /proc
 lx_nent:        resb RAM_HDR    ; a new entry, before it has a place

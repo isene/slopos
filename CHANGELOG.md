@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.133 (2026-12-07)
+
+- A new brick, crypt, keeps the saved files ciphered (AES-256-XTS).
+  `sudo tools/mkstick --home --crypt /dev/sdX` asks for a passphrase
+  and makes such a stick; SlopOS asks for it at each start. A stick
+  that is lost or stolen then shows none of the saved files.
+- A wrong passphrase is asked for again. An empty one starts SlopOS
+  without the saved files.
+- `make homefiles CRYPT=1` moves the Claude login to the ciphered
+  part, and brings `~/.ssh/id_ed25519` and `known_hosts` there too.
+  Without `CRYPT=1` no private ssh key goes on a stick.
+- `tools/mkcrypt` makes the ciphered part on Linux (needs
+  `python3-cryptography`). The passphrase goes through 500,000
+  rounds of PBKDF2, about a second at each start.
+
 ## 0.0.132 (2026-12-07)
 
 - The OpenSSH server on your own stick lets in no `ssh-rsa` key. An

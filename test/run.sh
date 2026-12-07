@@ -784,6 +784,35 @@ case "$r" in 1.9*|2.0*) t=${r#*, }; t=${t% turns} ;; *) t=0 ;; esac
 [ "$t" -gt 1680 ] && [ "$t" -lt 1880 ] \
     && ok "the sound card plays 440 Hz, 1 s from tone and 1 s that aplay turned into 48 kHz stereo ($r)" \
     || bad "the sound card plays 440 Hz, 1 s from tone and 1 s that aplay turned into 48 kHz stereo ($r)"
+# a ciphered files' place, made on this machine by tools/mkcrypt (it uses Python's
+# cryptography): the crypt brick asks for the passphrase and stands between linux and
+# the disk. Few rounds, so the keys are made fast where QEMU has no KVM
+truncate -s 2050M "$T/cdisk.img"
+echo "test pass 1" > "$T/cpw"
+echo "FAKE-SECRET-0123456789" > "$T/csec"
+echo "$T/csec => /home/slop/.secret" > "$T/clist"
+tools/mkcrypt --iter 2000 --pass-file "$T/cpw" "$T/cdisk.img" "$T/clist" > /dev/null \
+    && DISK="$T/cdisk.img" boot "$T/bare.efi" && has "crypt: passphrase: " \
+    && type_line "not it" && has "crypt: wrong passphrase" \
+    && type_line "test pass 1" && has "crypt: the saved files are open" && has "slop@" \
+    && type_line "cat /home/slop/.secret" && seen "FAKE-SECRET-0123456789" \
+    && ! lines | grep -q "not it\|test pass" \
+    && ok "a ciphered files' place opens with its passphrase and no other; the keys typed reach no program, and a file put in it on Linux reads" \
+    || bad "a ciphered files' place opens with its passphrase and no other; the keys typed reach no program, and a file put in it on Linux reads"
+type_line "echo PLAIN\"\"TEXT-77 > /c.txt; dash -c 'sync && echo SY\"\"NC7'"
+has "SYNC7" && DISK="$T/cdisk.img" boot "$T/bare.efi" && has "crypt: passphrase: " \
+    && type_line "test pass 1" && has "slop@" && type_line "cat /c.txt /home/slop/.secret" \
+    && seen "PLAINTEXT-77" && seen "FAKE-SECRET-0123456789" \
+    && ! grep -a -q 'PLAINTEXT-77\|FAKE-SECRET' "$T/cdisk.img" \
+    && ok "what a program saves there reads back after a restart, and the disk shows none of it in the clear" \
+    || bad "what a program saves there reads back after a restart, and the disk shows none of it in the clear"
+DISK="$T/cdisk.img" boot "$T/bare.efi"
+has "crypt: passphrase: " && printf '\r' >&3
+has "crypt: no passphrase, so the saved files stay locked" && has "slop@" \
+    && type_line "dash -c 'cat /c.txt; echo LOCK\"\"ED \$?'" && seen "LOCKED 1" \
+    && ok "an empty passphrase leaves the place locked, and the programs start without its files" \
+    || bad "an empty passphrase leaves the place locked, and the programs start without its files"
+rm -f "$T/cdisk.img"
 
 # no \files on the boot disk: SlopOS starts with its own files, and /bin/sh is bare. The
 # other end of its network card is test/flood.py: it answers DHCP, then sends 20 SYNs to

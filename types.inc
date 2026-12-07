@@ -42,6 +42,11 @@ NET_TXBUFS equ 4 * NET_BUFS     ; and may be lent to send. Frames in are read as
 POINTER equ 20  ; the pointer over the picture: n = bytes per line, a = its ARGB picture
                 ; (physical, 0 hides it), b = x, then y, c = width, then height (dd each)
 
+VAULT   equ 21  ; the linux brick asks the crypt brick, for a ciphered files' place: n = which
+                ; disk * 4, plus 0 to read, 1 to write (a, b, c as DISK's), or 2 to open it
+                ; (a = the place's first sector, c = the brick whose disk it is)
+VDONE   equ 22  ; the crypt brick did what VAULT asked: n = 0 if it went well, a = which disk
+
 ; A brick's manifest says which message types it hears and sends, and which interrupt
 ; lines it may open, a bit for each: bit(KEY) | bit(TEXT). The base hands a brick only
 ; what it hears, and refuses a send or an interrupt line it did not declare.

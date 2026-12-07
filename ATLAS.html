@@ -326,8 +326,8 @@ const SYSTEM = {
       title: 'Saved files', sub: "disk.img, or the stick's second part",
       body: `<p>Files programs make live in memory (the top GiB) and are saved here. A QEMU run uses
         <code>disk.img</code>; a USB stick keeps them in its second partition.</p>` },
-    { id: 'devices', kind: 'part', x: 40, y: 300, w: 340, h: 96, kicker: '3,813 lines · nine bricks',
-      title: 'Device bricks', sub: 'serial · screen · keyboard · usb · timer · quiet · disk · sound · net',
+    { id: 'devices', kind: 'part', x: 40, y: 300, w: 340, h: 96, kicker: '3,813 lines · ten bricks',
+      title: 'Device bricks', sub: 'serial · screen · keyboard · usb · timer · quiet · disk · sound · crypt · net',
       body: `<p>Each owns one piece of hardware and turns it into messages.</p>` +
         T(['Brick', 'Lines', 'What it does', 'Sends', 'Acts on'], [
           ['serial', '82', 'the first serial port', 'KEY', 'TEXT, IRQ 4'],
@@ -338,9 +338,10 @@ const SYSTEM = {
           ['quiet', '365', 'puts the PCI cards no brick drives to sleep: a second GPU, wifi, NVMe', 'TEXT', 'START, TICK'],
           ['disk', '199', "QEMU's virtio disks", 'DRIVE, DONE', 'DISK'],
           ['sound', '158', 'the AC97 sound card', 'ROOM', 'SOUND, TICK'],
+          ['crypt', '756', "a ciphered files' place: asks the passphrase, then AES-256-XTS between linux and the disk", 'DISK, VDONE', 'VAULT, DONE, KEY'],
           ['net', '310', "QEMU's virtio network card, after linux", 'FRAME, SENT', 'IRQ, WIRE, its own FRAME'],
         ]) },
-    { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '14,020 lines · make bare, make desk',
+    { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '14,093 lines · make bare, make desk',
       title: 'linux brick', sub: '124 Linux system calls and files, no driver',
       body: `<p>Makes SlopOS look like Linux to a program. It is 67% of all SlopOS code.</p>
         <p>It acts on START, KEY, FAULT, RESUME, SIZE, TICK, SCAN, MOUSE, DRIVE, DONE, ROOM, FRAME and SENT, and
@@ -474,7 +475,7 @@ const LEGO = {
         <p>The December 2026 review found most of its size bugs here (a write that ends past all
         room, a read from before a file's start). A brick with checked sizes at its door, and
         handles in place of addresses, removes that whole class.</p>` },
-    { id: 'g-linux', kind: 'part', x: 480, y: 150, w: 520, h: 88, kicker: '14,020 lines, no driver left',
+    { id: 'g-linux', kind: 'part', x: 480, y: 150, w: 520, h: 88, kicker: '14,093 lines, no driver left',
       title: 'linux brick', sub: 'programs, memory, files, pipes, terminals, sockets',
       body: `<p>What stays is what makes it Linux to a program. It asks the drivers by message and
         never calls another brick.</p><p>About 7,000 lines once TCP/IP leaves too.</p>` },
@@ -639,7 +640,7 @@ const TRAPS = {
 
 const VIEWS = { system: SYSTEM, linux: LINUX, lego: LEGO, flows: FLOWS, traps: TRAPS };
 const PART_NODE = { 'The base': 'base', linux: 'linux', keyboard: 'devices', screen: 'devices', usb: 'devices',
-                    disk: 'devices', sound: 'devices', net: 'devices', shell: 'shell', crash: 'devices' };
+                    disk: 'devices', sound: 'devices', crypt: 'devices', net: 'devices', shell: 'shell', crash: 'devices' };
 const LEGENDS = {
   system: [['l-person', 'You'], ['l-web', 'Programs'], ['l-part', 'Brick'], ['l-shared', 'Storage'],
            ['l-ext', 'Hardware'], ['l-ai', 'Bends the Lego rule']],

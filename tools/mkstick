@@ -1,23 +1,27 @@
 #!/bin/bash
-# mkstick [--home] [--update] DEVICE: turn a USB stick of 2 GB or more into one that boots
+# mkstick [--home] [--crypt] [--update] DEVICE: turn a USB stick of 2 GB or more into one that boots
 # the SlopOS desktop on a real PC and keeps the files programs make. It wipes the stick.
 # Partition 1 (768 MiB, FAT32) has SlopOS and \files; partition 2, the rest,
 # starts with the mark SLOPDISK and keeps the files. Run as root after
 # make slopos-desk.efi build/files. --home takes build/homefiles instead (make
 # homefiles): your own settings, for a stick only you use. --update puts a new SlopOS
 # and \files on a stick made before, and keeps the files it saved.
+# --crypt makes partition 2 a ciphered files' place (tools/mkcrypt): it asks for a
+# passphrase, which SlopOS asks for at each start, and puts the secret files of
+# make homefiles CRYPT=1 in it. With --update it only checks the stick is a ciphered one.
 set -eu
 cd "$(dirname "$0")/.."
-f=build/files u=
+f=build/files u= c=
 while [[ ${1:-} == --* ]]; do
     case $1 in
         --home) f=build/homefiles ;;
         --update) u=1 ;;
-        *) echo "usage: sudo tools/mkstick [--home] [--update] /dev/sdX"; exit 1 ;;
+        --crypt) c=1 ;;
+        *) echo "usage: sudo tools/mkstick [--home] [--crypt] [--update] /dev/sdX"; exit 1 ;;
     esac
     shift
 done
-d=${1:?usage: sudo tools/mkstick [--home] [--update] /dev/sdX}
+d=${1:?usage: sudo tools/mkstick [--home] [--crypt] [--update] /dev/sdX}
 n=${d##*/}
 [[ -b $d && -e /sys/block/$n ]] || { echo "mkstick: $d is not a whole disk"; exit 1; }
 [[ $(< "/sys/block/$n/removable") == 1 ]] || { echo "mkstick: $d is not removable"; exit 1; }
@@ -27,8 +31,10 @@ n=${d##*/}
 p=$d
 [[ $d == *[0-9] ]] && p=${d}p        # /dev/mmcblk0 has /dev/mmcblk0p1
 if [[ $u ]]; then
-    [[ $(blkid -o value -s LABEL "${p}1") == SLOPOS && $(head -c 8 "${p}2") == SLOPDISK ]] \
-        || { echo "mkstick: $d is not a SlopOS stick"; exit 1; }
+    k=SLOPDISK
+    [[ $c ]] && k=SLOPCRPT          # a stick in the clear would show the files meant to be secret
+    [[ $(blkid -o value -s LABEL "${p}1") == SLOPOS && $(head -c 8 "${p}2") == "$k" ]] \
+        || { echo "mkstick: $d is not a SlopOS stick${c:+ with ciphered files}"; exit 1; }
     m=$(mktemp -d)
     mount "${p}1" "$m"
     cp slopos-desk.efi "$m/EFI/BOOT/BOOTX64.EFI"
@@ -52,6 +58,12 @@ cp slopos-desk.efi "$m/EFI/BOOT/BOOTX64.EFI"
 cp "$f" "$m/files"
 umount "$m"
 rmdir "$m"
-{ printf SLOPDISK; head -c 504 /dev/zero; } | dd of="${p}2" bs=512 count=1 conv=fsync status=none
+if [[ $c ]]; then
+    s=build/secret.list
+    [[ $f == build/homefiles && -f $s ]] || s=
+    tools/mkcrypt "${p}2" $s
+else
+    { printf SLOPDISK; head -c 504 /dev/zero; } | dd of="${p}2" bs=512 count=1 conv=fsync status=none
+fi
 sync
 echo "mkstick: $d is ready"
