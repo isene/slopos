@@ -1,8 +1,12 @@
-; flood: a test of forged SYNs. It listens on port 9 and says "flood: listening", then
-; waits for a line; by then test/flood.py has sent 20 SYNs to port 9 from addresses
-; that never answer. Then it connects to itself by 127.0.0.1 and sends a byte, and
-; accept must hand out that connection, not a forged one. It prints "flood: y" when
-; right and "flood: n" when not. An alarm ends it after 10 s, should anything hang.
+; flood: a test of forged SYNs and wrong checksums. It listens on TCP port 9 and UDP
+; port 10, says "flood: listening", then waits for a line; by then test/flood.py has
+; sent 20 SYNs to port 9 from addresses that never answer, and to port 10 a datagram
+; "bad!" with a wrong checksum, then "good" with a right one.
+; 1: it connects to itself by 127.0.0.1 and sends a byte; accept must hand out that
+;    connection, not a forged one.
+; 2: port 10 has "good" and nothing more.
+; It prints "flood: " and a letter a check, y when right and n when not: "flood: yy"
+; is right. An alarm ends it after 10 s, should anything hang.
 ; Build: nasm -f elf64 flood.asm -o flood.o && ld flood.o -o flood
 default rel
 section .text
@@ -32,6 +36,21 @@ _start:
         syscall
         test eax, eax
         jnz .no
+        mov eax, 41                     ; socket(AF_INET, SOCK_DGRAM, 0)
+        mov edi, 2
+        mov esi, 2
+        xor edx, edx
+        syscall
+        test eax, eax
+        js .no
+        mov [ufd], eax
+        mov edi, eax
+        mov eax, 49                     ; bind to port 10 of every address
+        lea rsi, [any10]
+        mov edx, 16
+        syscall
+        test eax, eax
+        jnz .no
         mov eax, 1
         mov edi, 1
         lea rsi, [ready]
@@ -48,7 +67,7 @@ _start:
         xor edx, edx
         syscall
         test eax, eax
-        js .no
+        js .two
         mov [cfd], eax
         mov edi, eax
         mov eax, 42
@@ -56,14 +75,14 @@ _start:
         mov edx, 16
         syscall
         test eax, eax
-        jnz .no
+        jnz .two
         mov eax, 1                      ; and send a byte
         mov edi, [cfd]
         lea rsi, [zed]
         mov edx, 1
         syscall
         cmp eax, 1
-        jne .no
+        jne .two
         mov eax, 288                    ; accept4(lfd, 0, 0, SOCK_NONBLOCK)
         mov edi, [lfd]
         xor esi, esi
@@ -71,7 +90,7 @@ _start:
         mov r10d, 0x800
         syscall
         test eax, eax
-        js .no
+        js .two
         mov [pfd], eax                  ; the byte must come to it within 1 s
         mov word [pfd + 4], 1           ; POLLIN
         mov eax, 7
@@ -80,17 +99,44 @@ _start:
         mov edx, 1000
         syscall
         cmp eax, 1
-        jne .no
+        jne .two
         xor eax, eax
         mov edi, [pfd]
         lea rsi, [buf]
         mov edx, 1
         syscall
         cmp eax, 1
-        jne .no
+        jne .two
         cmp byte [buf], 'z'
-        jne .no
+        jne .two
         mov byte [msg + 7], 'y'
+.two:   mov eax, [ufd]                  ; 2: one datagram waits,
+        mov [pfd], eax
+        mov word [pfd + 4], 1           ; POLLIN
+        mov eax, 7
+        lea rdi, [pfd]
+        mov esi, 1
+        xor edx, edx
+        syscall
+        cmp eax, 1
+        jne .no
+        xor eax, eax                    ; and it is "good"
+        mov edi, [ufd]
+        lea rsi, [buf]
+        mov edx, 64
+        syscall
+        cmp eax, 4
+        jne .no
+        cmp dword [buf], 'good'
+        jne .no
+        mov eax, 7                      ; and nothing waits after it
+        lea rdi, [pfd]
+        mov esi, 1
+        xor edx, edx
+        syscall
+        test eax, eax
+        jnz .no
+        mov byte [msg + 8], 'y'
 .no:    mov eax, 1
         mov edi, 1
         lea rsi, [msg]
@@ -103,10 +149,13 @@ _start:
 section .data
 ready:  db "flood: listening", 10
 readylen equ $ - ready
-msg:    db "flood: n", 10
+msg:    db "flood: nn", 10
 msglen  equ $ - msg
 zed:    db "z"
 any:    dw 2, 9 << 8
+        dd 0
+        dq 0
+any10:  dw 2, 10 << 8
         dd 0
         dq 0
 lo:     dw 2, 9 << 8
@@ -115,6 +164,7 @@ lo:     dw 2, 9 << 8
 
 section .bss
 lfd:    resd 1
+ufd:    resd 1
 cfd:    resd 1
 pfd:    resq 1
 buf:    resb 64

@@ -1,11 +1,16 @@
 # flood.py MYPORT QEMUPORT: the network on the other end of SlopOS's card, by QEMU's
 # dgram netdev. It answers DHCP (SlopOS gets 10.0.9.15), then sends 20 SYNs to port 9
-# from made-up addresses that never answer, as a flood of forged SYNs does. It prints
-# "flood: sent 20" when done, or ends with an error after 20 s with no DHCP ask.
+# from made-up addresses that never answer, as a flood of forged SYNs does. Then a SYN
+# with a wrong checksum from 10.0.9.200 and a right one from 10.0.9.201, and to UDP
+# port 10 "bad!" with a wrong checksum and "good" with a right one. SlopOS must send
+# 10.0.9.201 a SYN, ACK (to the gateway's MAC, as no ARP answer comes) and 10.0.9.200
+# none. It prints "flood: sent 20", then what it saw. With no DHCP ask in 20 s it ends
+# with an error.
 import random
 import socket
 import struct
 import sys
+import time
 
 GUEST = bytes.fromhex("525400123456")
 US = bytes.fromhex("5254000a0901")
@@ -78,6 +83,30 @@ def main() -> None:
         t = struct.pack("!HHIIBBHHH", random.randint(1024, 65535), 9, random.getrandbits(32), 0, 0x50, 2, 65535, 0, 0)
         s.sendto(eth(GUEST, ip4(src, ME, 6, l4(src, ME, 6, t, 16))), to)
     print("flood: sent 20")
+    time.sleep(1.5)  # its answers to those go out first
+    for n, right in ((200, False), (201, True)):
+        src = socket.inet_aton("10.0.9.%d" % n)
+        t = l4(src, ME, 6, struct.pack("!HHIIBBHHH", 4000 + n, 9, 1000, 0, 0x50, 2, 65535, 0, 0), 16)
+        t = t if right else t[:16] + bytes([t[16] ^ 0x5A]) + t[17:]
+        s.sendto(eth(GUEST, ip4(src, ME, 6, t)), to)
+    for data, right in ((b"bad!", False), (b"good", True)):
+        u = l4(GW, ME, 17, struct.pack("!HHHH", 4000, 10, 8 + len(data), 0) + data, 6)
+        u = u if right else u[:6] + bytes([u[6] ^ 0x5A]) + u[7:]
+        s.sendto(eth(GUEST, ip4(GW, ME, 17, u)), to)
+    asked = set()
+    s.settimeout(0.2)
+    end = time.time() + 2
+    while time.time() < end:
+        try:
+            f = s.recv(2048)
+        except socket.timeout:
+            continue
+        if f[12:14] == b"\x08\x00" and f[23] == 6 and (f[47] & 0x12) == 0x12:
+            asked.add(socket.inet_ntoa(f[30:34]))
+    if "10.0.9.201" in asked and "10.0.9.200" not in asked:
+        print("flood: the SYN with a wrong checksum got no answer, the right one did")
+    else:
+        print("flood: SYN, ACK went to %s" % (" ".join(sorted(asked & {"10.0.9.200", "10.0.9.201"})) or "neither"))
 
 
 main()

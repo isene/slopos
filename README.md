@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.116-blue)
+![Version](https://img.shields.io/badge/version-0.0.117-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -302,8 +302,8 @@ The brick plays the parts of Linux they use:
   10.0.2.15. `/etc/resolv.conf` names the server DHCP gave. In bare, `getent hosts example.com` looks up a name. A
   program can wait on a TCP port (`listen`, `accept`); QEMU's
   `hostfwd` lets this machine connect to it. A packet with a bad
-  IPv4 header, a piece of a bigger packet, or an RST with the wrong
-  number is dropped. A SYN keeps nothing until its ACK comes back
+  IPv4 header or a wrong TCP or UDP checksum, a piece of a bigger
+  packet, or an RST with the wrong number is dropped. A SYN keeps nothing until its ACK comes back
   (SYN cookies), so SYNs from forged addresses fill no table. A
   machine on the same network gets its frames straight, once it
   answers ARP; `/proc/net/arp` lists them;

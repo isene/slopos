@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.117 (2026-12-07)
+
+- A TCP segment or UDP datagram with a wrong checksum is dropped, so
+  bytes changed on the way never reach a program.
+
 ## 0.0.116 (2026-12-07)
 
 - A SYN keeps nothing until its ACK comes back (SYN cookies). Before,

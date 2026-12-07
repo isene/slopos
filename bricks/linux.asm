@@ -9727,7 +9727,7 @@ net_ip4:
 
 ; net_udpin: a UDP datagram in the frame at rdi, esi bytes long. It waits in the
 ; channel of the socket with its port: its size (dd), from where (dd, dw, dw 0),
-; then its bytes. With no such socket, or no room, it is lost.
+; then its bytes. With no such socket, no room or a wrong checksum, it is lost.
 net_udpin:
         call net_ip4
         jc .r
@@ -9735,8 +9735,15 @@ net_udpin:
         rol dx, 8
         cmp edx, ecx
         ja .r
-        sub edx, 8              ; edx = its bytes
+        cmp edx, 8
         jb .r
+        cmp word [r9 + 6], 0    ; 0: the sender made no checksum, which IPv4 allows
+        je .nosum
+        mov ecx, edx
+        call net_l4ok
+        jc .r
+        mov edx, ecx
+.nosum: sub edx, 8              ; edx = its bytes
         mov ax, [r9 + 2]        ; to which port
         lea rcx, [lx_tcbs]
         lea r10, [lx_tcbs + LX_TCBS * TC_SIZE]
@@ -10405,7 +10412,29 @@ net_sum:
         ja .fold
         ret
 
-; net_tcpin: a TCP segment in the frame at rdi, esi bytes long.
+; net_l4ok: is the checksum of the TCP or UDP segment at r9, ecx bytes, in the IPv4
+; packet at r8 right? CF when not. Keeps rcx, r8 and r9; changes rax, rdx and rsi.
+net_l4ok:
+        push rcx
+        mov eax, ecx            ; first what the sum covers with it: the length, the
+        xchg al, ah             ; protocol and both addresses
+        movzx edx, byte [r8 + 9]
+        shl edx, 8
+        add eax, edx
+        lea rsi, [r8 + 12]
+        mov ecx, 8
+        call net_sum
+        mov ecx, [rsp]
+        mov rsi, r9
+        call net_sum
+        pop rcx
+        cmp eax, 0xFFFF         ; a right one sums to all ones, and CF is clear
+        je .r
+        stc
+.r:     ret
+
+; net_tcpin: a TCP segment in the frame at rdi, esi bytes long. One whose checksum is
+; wrong was changed on the way, and is dropped.
 net_tcpin:
         push rbx
         push r12
@@ -10413,6 +10442,8 @@ net_tcpin:
         push r14
         push r15
         call net_ip4
+        jc .out
+        call net_l4ok
         jc .out
         mov r12, r8             ; the IP header
         mov r13, r9             ; the TCP header

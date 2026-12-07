@@ -728,15 +728,19 @@ case "$r" in 1.9*|2.0*) t=${r#*, }; t=${t% turns} ;; *) t=0 ;; esac
 
 # no \files on the boot disk: SlopOS starts with its own files, and /bin/sh is bare. The
 # other end of its network card is test/flood.py: it answers DHCP, then sends 20 SYNs to
-# port 9 from addresses that never answer.
+# port 9 from addresses that never answer, then a SYN and a UDP datagram with a wrong
+# checksum and with a right one.
 NOFILES=1 NET="-netdev dgram,id=n0,local.type=inet,local.host=127.0.0.1,local.port=$((HP + 3)),remote.type=inet,remote.host=127.0.0.1,remote.port=$((HP + 2)) -device virtio-net-pci,netdev=n0,mac=52:54:00:12:34:56" boot "$T/bare.efi"
 has "slop@" && ok "SlopOS starts with no files on its boot disk" \
     || bad "SlopOS starts with no files on its boot disk"
 type_line "flood"
-seen "flood: listening" && python3 test/flood.py $((HP + 2)) $((HP + 3)) | grep -qx "flood: sent 20" \
-    && type_line "go" && seen "flood: y" \
+seen "flood: listening" && python3 test/flood.py $((HP + 2)) $((HP + 3)) > "$T/flood"
+grep -qx "flood: sent 20" "$T/flood" && type_line "go" && has "flood: y" \
     && ok "20 SYNs from forged addresses fill no queue: a real connection still gets in, and accept hands out only it" \
     || bad "20 SYNs from forged addresses fill no queue: a real connection still gets in, and accept hands out only it"
+grep -qx "flood: the SYN with a wrong checksum got no answer, the right one did" "$T/flood" && has "flood: yy" \
+    && ok "a TCP segment or UDP datagram with a wrong checksum is dropped ($(tail -1 "$T/flood"))" \
+    || bad "a TCP segment or UDP datagram with a wrong checksum is dropped ($(tail -1 "$T/flood"))"
 
 # a USB stick and no virtio disk: the files go on the stick's second partition
 truncate -s 1101M "$T/stick.img"
