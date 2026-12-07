@@ -5,12 +5,16 @@
 ; a socket on 127.0.0.1 and comes with that address; recvfrom and recvmsg with
 ; MSG_DONTWAIT on that empty socket say EAGAIN at once and leave it without
 ; O_NONBLOCK; 8 UDP sockets bound to port 0 get ports from 32768 up, not one after
-; another, so nobody can guess the next. It needs no network card. It prints "lo: "
-; and one letter a check, y when right and n when not. The right answer is
-; "lo: yyyyyyyy". An alarm ends it after 10 s, should a connection or a read hang.
+; another, so nobody can guess the next. 9: a connection its program closed while its
+; bytes wait for room keeps its channels until it goes, so a new connection gets
+; none of them; one once did, and read an end of file when the old one went. It needs
+; no network card. It prints "lo: " and one letter a check, y when right and n when
+; not. The right answer is "lo: yyyyyyyyy". An alarm ends it after 10 s, should a
+; connection or a read hang.
 ; Build: nasm -f elf64 lo.asm -o lo.o && ld lo.o -o lo
 SIZE    equ 256 << 10
-PORT    equ 40009                       ; and the next one, where nothing listens
+PORT    equ 40009                       ; and the next one, where nothing listens,
+                                        ; and the one after, for check 9
 
 default rel
 section .text
@@ -264,6 +268,66 @@ _start:
         setne al
         cmp al, 1
 .n8:    call yes_if_z
+        mov eax, 35                     ; 9: the connections before end first
+        lea rdi, [ms100]
+        xor esi, esi
+        syscall
+        mov eax, 41                     ; a listener on PORT + 2
+        mov edi, 2
+        mov esi, 1
+        xor edx, edx
+        syscall
+        test eax, eax
+        js .n9
+        mov [l2fd], eax
+        mov edi, eax
+        mov eax, 49
+        lea rsi, [lo11]
+        mov edx, 16
+        syscall
+        test eax, eax
+        jnz .n9
+        mov eax, 50
+        mov edi, [l2fd]
+        mov esi, 4
+        syscall
+        test eax, eax
+        jnz .n9
+        lea rdi, [cfd]                  ; connection A, and its server end
+        lea rsi, [sfd]
+        call pair9
+        jnz .n9
+        call fill9                      ; its bytes fill both ends: A's window shuts
+        mov eax, 35
+        lea rdi, [ms100]
+        xor esi, esi
+        syscall
+        call fill9
+        mov eax, 3                      ; the server end closes with bytes to send
+        mov edi, [sfd]
+        syscall
+        mov eax, 3                      ; A closes: its FIN shuts the last end of
+        mov edi, [cfd]                  ; the server end's channel in
+        syscall
+        mov eax, 35
+        lea rdi, [ms100]
+        xor esi, esi
+        syscall
+        lea rdi, [bfd]                  ; connection B
+        lea rsi, [b2fd]
+        call pair9
+        jnz .n9
+        mov eax, 35                     ; the server end of A tries again after 1 s,
+        lea rdi, [ms1500]               ; gets a reset, and goes
+        xor esi, esi
+        syscall
+        xor eax, eax                    ; B's server end has nothing to read yet:
+        mov edi, [b2fd]                 ; EAGAIN, not an end of file
+        lea rsi, [in]
+        mov edx, 64
+        syscall
+        cmp rax, -11
+.n9:    call yes_if_z
 .print: mov eax, 1
         mov edi, 1
         lea rsi, [msg]
@@ -272,6 +336,53 @@ _start:
         mov eax, 60
         xor edi, edi
         syscall
+
+; pair9: connect to PORT + 2 and accept that connection, nonblocking. The fds go to
+; [rdi] and [rsi]. ZF set when both worked.
+pair9:
+        push rbx
+        push r12
+        mov rbx, rdi
+        mov r12, rsi
+        mov eax, 41
+        mov edi, 2
+        mov esi, 1
+        xor edx, edx
+        syscall
+        test eax, eax
+        js .no
+        mov [rbx], eax
+        mov edi, eax
+        mov eax, 42
+        lea rsi, [lo11]
+        mov edx, 16
+        syscall
+        test eax, eax
+        jnz .no
+        mov eax, 288                    ; accept4(l2fd, 0, 0, SOCK_NONBLOCK)
+        mov edi, [l2fd]
+        xor esi, esi
+        xor edx, edx
+        mov r10d, 0x800
+        syscall
+        test eax, eax
+        js .no
+        mov [r12], eax
+        xor eax, eax
+.no:    pop r12
+        pop rbx
+        ret
+
+; fill9: write to sfd until it is full.
+fill9:
+        mov eax, 1
+        mov edi, [sfd]
+        lea rsi, [out]
+        mov edx, 65536
+        syscall
+        test rax, rax
+        jg fill9
+        ret
 
 ; yes_if_z: ZF set: the next letter is y, else n.
 yes_if_z:
@@ -283,12 +394,15 @@ yes_if_z:
         ret
 
 section .data
-msg:    db "lo: nnnnnnnn", 10
+msg:    db "lo: nnnnnnnnn", 10
 msglen  equ $ - msg
 lo9:    dw 2, (PORT >> 8) | ((PORT & 255) << 8)
         db 127, 0, 0, 1
         dq 0
 lo10:   dw 2, ((PORT + 1) >> 8) | (((PORT + 1) & 255) << 8)
+        db 127, 0, 0, 1
+        dq 0
+lo11:   dw 2, ((PORT + 2) >> 8) | (((PORT + 2) & 255) << 8)
         db 127, 0, 0, 1
         dq 0
 lo0:    dw 2, 0                         ; 127.0.0.1, port 0: any
@@ -297,6 +411,8 @@ lo0:    dw 2, 0                         ; 127.0.0.1, port 0: any
 dg:     db "dgram!"
 iov:    dq in, 64
 mh:     dq peer, 16, iov, 1, 0, 0, 0    ; recvmsg's msghdr
+ms100:  dq 0, 100000000
+ms1500: dq 1, 500000000
 
 section .bss
 lfd:    resd 1
@@ -305,6 +421,11 @@ ufd:    resd 1
 kid:    resd 1
 len:    resd 1
 status: resd 1
+l2fd:   resd 1
+cfd:    resd 1
+sfd:    resd 1
+bfd:    resd 1
+b2fd:   resd 1
 peer:   resb 16
 ports:  resd 8
 out:    resb SIZE

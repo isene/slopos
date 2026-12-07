@@ -10,8 +10,10 @@
 # that answers it must say 0 in its ack field, as it has no ACK flag (it said the first
 # number of the last SYN plus one, which helps a forger). SlopOS's 4 SYNs to 192.0.2.1
 # must start at numbers far apart, as random ones are: the CPU's clock gave numbers
-# some 10,000 apart. It prints "flood: sent 20", then
-# what it saw. With no DHCP ask in 20 s it ends with an error.
+# some 10,000 apart. Then 34 connections to port 11, where nobody accepts, from
+# addresses past the gateway: each SYN must get a SYN, ACK, and no ACK a reset; 32
+# wait in the queue and the last 2 ACKs are dropped (a full queue of 8 reset 26 of
+# them). It prints "flood: sent 20", then what it saw. With no DHCP ask in 20 s it ends with an error.
 import random
 import socket
 import struct
@@ -105,6 +107,10 @@ def main() -> None:
         s.sendto(eth(GUEST, p), to)
     t = l4(STRAY, ME, 6, struct.pack("!HHIIBBHHH", 4204, 7, 5000, 7777, 0x50, 0x10, 65535, 0, 0), 16)
     s.sendto(eth(GUEST, ip4(STRAY, ME, 6, t)), to)
+    for i in range(34):
+        src = socket.inet_aton("198.51.100.%d" % (1 + i))
+        t = l4(src, ME, 6, struct.pack("!HHIIBBHHH", 5000 + i, 11, 2000, 0, 0x50, 2, 65535, 0, 0), 16)
+        s.sendto(eth(GUEST, ip4(src, ME, 6, t)), to)
     for data, right in ((b"bad!", False), (b"good", True)):
         u = l4(GW, ME, 17, struct.pack("!HHHH", 4000, 10, 8 + len(data), 0) + data, 6)
         u = u if right else u[:6] + bytes([u[6] ^ 0x5A]) + u[7:]
@@ -112,6 +118,8 @@ def main() -> None:
     asked = set()
     rstack = None
     firsts: dict[bytes, int] = {}  # a SYN's first number, by its port
+    qsyn: set[bytes] = set()  # who got a SYN, ACK from port 11
+    qrst = 0
     s.settimeout(0.2)
     end = time.time() + 2
     while time.time() < end:
@@ -121,6 +129,15 @@ def main() -> None:
             continue
         if f[12:14] == b"\x08\x00" and f[23] == 6 and (f[47] & 0x12) == 0x12:
             asked.add(socket.inet_ntoa(f[30:34]))
+        if f[12:14] == b"\x08\x00" and f[23] == 6 and f[34:36] == b"\x00\x0b":
+            src = f[30:34]
+            if (f[47] & 0x12) == 0x12 and src not in qsyn:
+                qsyn.add(src)
+                ack = (struct.unpack("!I", f[38:42])[0] + 1) % 2**32
+                t = struct.pack("!HHIIBBHHH", struct.unpack("!H", f[36:38])[0], 11, 2001, ack, 0x50, 0x10, 65535, 0, 0)
+                s.sendto(eth(GUEST, ip4(src, ME, 6, l4(src, ME, 6, t, 16))), to)
+            if f[47] & 4:
+                qrst += 1
         if f[12:14] == b"\x08\x00" and f[23] == 6 and f[47] & 4 and f[30:34] == STRAY:
             rstack = struct.unpack("!I", f[42:46])[0]
         if f[12:14] == b"\x08\x00" and f[23] == 6 and (f[47] & 0x12) == 2 and f[26:34] == ME + FAR:
@@ -140,6 +157,7 @@ def main() -> None:
         print("flood: only the SYN with right checksums and IP version got an answer")
     else:
         print("flood: SYN, ACK went to %s" % (" ".join(sorted(asked & four)) or "none"))
+    print("flood: a full queue: %d SYN, ACKs and %d resets" % (len(qsyn), qrst))
     if rstack is None:
         print("flood: no reset came to the stray ACK")
     else:

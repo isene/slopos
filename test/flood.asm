@@ -5,6 +5,7 @@
 ; 1: it connects to itself by 127.0.0.1 and sends a byte; accept must hand out that
 ;    connection, not a forged one.
 ; 2: port 10 has "good" and nothing more.
+; It also listens on TCP port 11 and never accepts: flood.py makes 34 connections there.
 ; Beside them a child connects 4 times to 192.0.2.1 port 7, past the gateway, once
 ; DHCP gave an address; flood.py reads the 4 SYNs' first numbers.
 ; It prints "flood: " and a letter a check, y when right and n when not: "flood: yy"
@@ -34,6 +35,27 @@ _start:
         jnz .no
         mov eax, 50                     ; listen
         mov edi, [lfd]
+        mov esi, 8
+        syscall
+        test eax, eax
+        jnz .no
+        mov eax, 41                     ; port 11, where nobody accepts
+        mov edi, 2
+        mov esi, 1
+        xor edx, edx
+        syscall
+        test eax, eax
+        js .no
+        mov [qfd], eax
+        mov edi, eax
+        mov eax, 49
+        lea rsi, [any11]
+        mov edx, 16
+        syscall
+        test eax, eax
+        jnz .no
+        mov eax, 50
+        mov edi, [qfd]
         mov esi, 8
         syscall
         test eax, eax
@@ -204,6 +226,9 @@ any:    dw 2, 9 << 8
 any10:  dw 2, 10 << 8
         dd 0
         dq 0
+any11:  dw 2, 11 << 8
+        dd 0
+        dq 0
 lo:     dw 2, 9 << 8
         db 127, 0, 0, 1
         dq 0
@@ -215,6 +240,7 @@ ts:     dq 0, 100000000
 section .bss
 lfd:    resd 1
 ufd:    resd 1
+qfd:    resd 1
 cfd:    resd 1
 pfd:    resq 1
 len:    resd 1

@@ -207,9 +207,10 @@ LN_SIZE  equ 264
 
 LS_USED  equ 0                  ; a listener: dd in use, dd how many wait
 LS_N     equ 4
-LS_Q     equ 8                  ; 8 queued connections (their server-side files)
-LS_NAME  equ 72                 ; 108 bytes: the name
-LS_SIZE  equ 184
+LS_Q     equ 8                  ; LS_MAX queued connections (their server-side files)
+LS_MAX   equ 32
+LS_NAME  equ LS_Q + LS_MAX * 8  ; 108 bytes: the name
+LS_SIZE  equ LS_NAME + 112
 
 DB_MO    equ 0                  ; a picture: dq its memory (an MO_ entry, shared with frame),
 DB_PHYS  equ 8                  ; dq where that is: one block, physical
@@ -8012,13 +8013,17 @@ lx_sigread:                     ; signalfd: a SIGCHLD, as 128 bytes
 ; ---- Channels: 64 KiB rings of bytes, for pipes, sockets and terminals ----
 
 ; chan_new: eax = a free channel, emptied, or -1. The caller sets who has it open.
+; A channel with both ends closed is not free while a TCP connection still names it:
+; when that connection went, it would shut the new owner's end.
 chan_new:
         xor eax, eax
         lea rcx, [lx_chans]
 .f:     mov edx, [rcx + CH_R]
         or edx, [rcx + CH_W]
-        jz .got
-        add rcx, 16
+        jnz .nx
+        cmp byte [lx_chtcb + rax], 0
+        je .got
+.nx:    add rcx, 16
         inc eax
         cmp eax, LX_CHANS
         jb .f
@@ -9003,7 +9008,7 @@ lx_accept4:                     ; accept4(fd, addr, addrlen, flags)
         lea rdi, [rcx + LS_Q]
         lea rsi, [rcx + LS_Q + 8]
         push rcx
-        mov ecx, 7
+        lea ecx, [rdx - 1]      ; the others move up
         rep movsq
         pop rcx
         dec dword [rcx + LS_N]
@@ -9080,7 +9085,7 @@ lx_connect:                     ; connect(fd, addr, len)
         call lx_nap
         jmp .look
 .found: mov r13, rax
-        cmp dword [r13 + LS_N], 8
+        cmp dword [r13 + LS_N], LS_MAX
         jae .busy
         call chan_new           ; client to server
         test eax, eax
@@ -10769,6 +10774,7 @@ net_tcpin:
         cmp eax, 0x10           ; an ACK alone: it may answer our SYN, ACK
         jne .rst
         call tcp_accept
+        jc .out                 ; its listener's queue is full
         test rbx, rbx
         jnz .got                ; a new connection: this segment is its first
 .rst:   call tcp_rst            ; no connection of ours
@@ -10904,8 +10910,9 @@ tcp_lsn:
 .r:     ret
 
 ; tcp_passive: a SYN that found no connection (r12, r13, r14 as in net_tcpin). If a
-; socket listens on its port with room in its queue, a SYN, ACK answers it, else a
-; reset. Nothing is kept: the SYN, ACK's number is a cookie (tcp_cookie), and the ACK
+; socket listens on its port with room in its queue, a SYN, ACK answers it; with its
+; queue full, nothing does, as on Linux, and the client sends its SYN again; with no
+; socket, a reset does. Nothing is kept: the SYN, ACK's number is a cookie (tcp_cookie), and the ACK
 ; that comes back makes the connection (tcp_accept). So SYNs from forged addresses,
 ; which never come back, fill no table (SYN cookies, RFC 4987).
 tcp_passive:
@@ -10914,8 +10921,8 @@ tcp_passive:
         test rbx, rbx
         jz .rst
         imul eax, [rbx + TC_RX], LS_SIZE
-        cmp dword [lx_lsn + rax + LS_N], 8
-        jae .rst                ; 8 wait already
+        cmp dword [lx_lsn + rax + LS_N], LS_MAX
+        jae .out                ; its queue is full
         lea rbx, [lx_tcbrst]    ; the answer, made in the spare connection
         mov eax, [r12 + 12]
         mov [rbx + TC_RIP], eax
@@ -10953,7 +10960,8 @@ tcp_passive:
 ; tcp_accept: an ACK alone that found no connection (r12, r13, r14 as in net_tcpin).
 ; If its number less one is a cookie from this time slot or the last one, and a socket
 ; listens on its port with room in its queue, it makes a new connection, connected,
-; that waits for accept. rbx = the connection, or 0.
+; that waits for accept. rbx = the connection, or 0; CF when the queue was full: then
+; the segment is dropped, as on Linux, and the client sends it again.
 tcp_accept:
         push r15
         call tcp_lsn
@@ -10961,8 +10969,8 @@ tcp_accept:
         jz .out
         imul r15d, [rbx + TC_RX], LS_SIZE
         add r15, lx_lsn
-        cmp dword [r15 + LS_N], 8
-        jae .no                 ; 8 wait already
+        cmp dword [r15 + LS_N], LS_MAX
+        jae .full
         mov edi, [r13 + 4]
         bswap edi
         dec edi                 ; their first number
@@ -11051,6 +11059,11 @@ tcp_accept:
 .free:  mov dword [rbx + TC_STATE], 0
 .no:    xor ebx, ebx
 .out:   pop r15
+        clc
+        ret
+.full:  xor ebx, ebx
+        pop r15
+        stc
         ret
 
 tcp_msss:       dw 536, 1300, 1440, 1460        ; the MSS a cookie can say, as Linux's

@@ -409,9 +409,9 @@ seen "secc: yyyyyyyyyyyyyyy" \
     && ok "a seccomp filter refuses calls, two filters stack, children and execve keep them, a bad one is refused" \
     || bad "a seccomp filter refuses calls, two filters stack, children and execve keep them, a bad one is refused"
 type_line "lo"
-seen "lo: yyyyyyyy" \
-    && ok "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing, ports are random" \
-    || bad "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing, ports are random"
+seen "lo: yyyyyyyyy" \
+    && ok "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing, ports are random, a new connection never gets a closing one's buffer" \
+    || bad "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing, ports are random, a new connection never gets a closing one's buffer"
 type_line "unix"
 seen "unix: yyyy" && ok "a Unix socket name is a path from the program's folder, and a program in a chroot jail reaches only names inside it" \
     || bad "a Unix socket name is a path from the program's folder, and a program in a chroot jail reaches only names inside it"
@@ -755,6 +755,9 @@ grep -qx "flood: our 4 SYNs start at numbers far apart" "$T/flood" \
 grep -qx "flood: all of the 20 forged SYNs got a SYN, ACK" "$T/flood" \
     && ok "a burst of 20 SYNs gets 20 answers: the card gives its buffers out back in time" \
     || bad "a burst of 20 SYNs gets 20 answers: the card gives its buffers out back in time ($(grep forged "$T/flood"))"
+grep -qx "flood: a full queue: 34 SYN, ACKs and 0 resets" "$T/flood" \
+    && ok "a listener keeps 32 connections, and a full queue drops the next ones quietly, as Linux" \
+    || bad "a listener keeps 32 connections, and a full queue drops the next ones quietly, as Linux ($(grep 'full queue' "$T/flood"))"
 grep -qx "flood: the reset to a stray ACK has 0 in its ack field" "$T/flood" \
     && ok "a reset to a stray ACK tells nothing of another connection's numbers" \
     || bad "a reset to a stray ACK tells nothing of another connection's numbers ($(grep reset "$T/flood"))"

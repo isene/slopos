@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.126 (2026-12-07)
+
+- A new connection never gets the buffer of one that is still closing.
+  It once did: when the old connection went, the new one's reads
+  ended early, and a client waited 10 s for its answer.
+- A listener keeps 32 waiting connections, up from 8. When its queue
+  is full, a new connection is dropped quietly, as on Linux, so the
+  client tries again; before, it got a reset and gave up.
+
+
 ## 0.0.125 (2026-12-07)
 
 - A packet with a wrong IP header checksum, or not IPv4, is dropped.
