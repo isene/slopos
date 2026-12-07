@@ -13716,7 +13716,10 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXF EXE, "/bin/df", "build/df"          ; the room left for files
         LXF EXE, "/bin/sync", "build/sync"      ; wait until the disk has the files (userland/*.asm)
         LXF EXE, "/bin/reboot", "build/reboot"  ; save the files, start again
+lx_poweroff_f:
         LXF EXE, "/bin/poweroff", "build/poweroff"
+        LXALIAS "/bin/shutdown", lx_poweroff_f  ; the names a Linux hand types
+        LXALIAS "/bin/halt", lx_poweroff_f
 lx_uname_f:
         LXF EXE, "/bin/uname", "build/uname"
         LXALIAS "/bin/hostname", lx_uname_f     ; uname prints the machine's name when called so

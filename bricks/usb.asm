@@ -254,6 +254,18 @@ us_start:
         mov edi, [us_line]
         call irq_on
 .ev:    call us_evs             ; what came meanwhile
+        cmp qword [us_op], 0
+        je us_out
+        mov ebx, 2000           ; a real stick shows a moment after its controller starts:
+.st:    cmp dword [us_sblk], 0  ; look for it for two seconds or so, that the linux brick
+        jne us_out              ; has its disk, and the crypt brick its passphrase,
+        mov ecx, 1000           ; before the first program starts
+.ms:    out 0x80, al
+        dec ecx
+        jnz .ms
+        call us_evs
+        dec ebx
+        jnz .st
 us_out: pop r15
         pop r14
         pop r13

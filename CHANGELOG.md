@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.139 (2026-12-07)
+
+- The USB brick looks for a stick for about two seconds at start. A
+  real stick shows a moment after its controller starts; on the Dell
+  it came after the login screen, too late for the saved files, the
+  passphrase and your own login password.
+- `shutdown` and `halt` are names for `poweroff`.
+
 ## 0.0.138 (2026-12-07)
 
 - The CPU's own timer takes its speed from the CPU's crystal (CPUID

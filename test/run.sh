@@ -932,6 +932,15 @@ has "usb: disk" && has "/usb.txt  L1-" \
 printf q >&3
 type_line exit
 has "[bare has ended]"
+# and a ciphered stick on such a controller: the passphrase is asked for before bare starts
+truncate -s 2050M "$T/cstick.img"
+tools/mkcrypt --iter 2000 --pass-file "$T/cpw" "$T/cstick.img" "$T/clist" > /dev/null \
+    && USB="${STICK/stick.img/cstick.img}" boot "$T/noline.efi" && has "crypt: passphrase: " \
+    && type_line "test pass 1" && has "crypt: the saved files are open" && has "slop@" \
+    && type_line "cat /home/slop/.secret" && seen "FAKE-SECRET-0123456789" \
+    && ok "a ciphered USB stick on a controller with no interrupt line asks for its passphrase and opens" \
+    || bad "a ciphered USB stick on a controller with no interrupt line asks for its passphrase and opens"
+rm -f "$T/cstick.img"
 USB="-device qemu-xhci -device usb-kbd -device usb-mouse" boot "$T/desk.efi" 2048
 # login KEYS...: choose the desk on bolt-greet's menu and type a password
 login() { sleep 1; keys 1; sleep 1; keys "$@" ret; }
