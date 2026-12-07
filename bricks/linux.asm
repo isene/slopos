@@ -24,7 +24,8 @@ LX_ASLR  equ 0x40000000         ; execve puts a program that may go anywhere at 
 LX_PROCS equ 128                ; programs and threads at once
 LX_FDS   equ 128                ; open files per program
 LX_FILES equ 1024               ; open files in all
-LX_CHANS equ 32                 ; byte channels (pipes, sockets, terminals), 64 KiB each
+LX_CHANS equ 128                ; byte channels (pipes, sockets, terminals), 64 KiB each;
+                                ; 32 to each 2 MiB piece of lx_rings
 LX_PTYS  equ 8                  ; terminals programs can make (/dev/ptmx)
 LX_NB    equ 8                  ; hosts on our own network whose MAC we keep (a power of 2)
 LX_SECF  equ 16                 ; seccomp filters at once, in all
@@ -35,7 +36,7 @@ LX_LSN   equ 8                  ; sockets listening on a name
 LX_DUMBS equ 6                  ; pictures: the greeter keeps 2 while frame draws in 2 or 3
 LX_PASS  equ 64                 ; fds on their way through sockets
 LX_MEMS  equ 64                 ; pieces of shared memory (memfd_create)
-LX_TCBS  equ 16                 ; TCP connections
+LX_TCBS  equ 64                 ; TCP connections
 LX_LOS   equ 32                 ; frames inside this machine that wait (net_lo), a power of 2
 MO_N     equ 32                 ; 2 MiB pieces in each, so 64 MiB at most
 LX_KEEP  equ 16                 ; 2 MiB pieces a file may not take: room for programs to start
@@ -567,12 +568,17 @@ lx_start:
         jmp .mc
 .mnext: add rsi, [mm_dsize]
         jmp .md
-.mdone: call lx_chunk           ; the channels' bytes
+.mdone:                         ; the channels' bytes, 32 rings to each 2 MiB piece
+%assign ri 0
+%rep LX_CHANS / 32
+        call lx_chunk
         test rax, rax
         jz .noroom
         mov rcx, PHYS
         add rax, rcx
-        mov [lx_rings], rax
+        mov [lx_rings + ri * 8], rax
+%assign ri ri + 1
+%endrep
         lea rdi, [lx_procs]     ; each program slot has its table of page directories;
         lea rsi, [lx_pds]       ; past its room the table is empty, so an address there
         mov ecx, LX_PROCS       ; reaches nothing, not even in a system call
@@ -7802,9 +7808,12 @@ chan_get:
         sub eax, [rbx + CH_HEAD]
         cmp rdx, rax
         cmovb rax, rdx          ; rax = how many
-        mov rsi, rcx
-        shl rsi, 16
-        add rsi, [lx_rings]     ; the ring
+        mov rsi, rcx            ; the ring: in piece channel / 32, at channel % 32
+        shr esi, 5
+        mov rsi, [lx_rings + rsi * 8]
+        and ecx, 31
+        shl ecx, 16
+        add rsi, rcx
         movzx r8d, word [rbx + CH_HEAD] ; where in it
         add [rbx + CH_HEAD], eax
         mov r9, rax
@@ -7835,9 +7844,12 @@ chan_put:
         add eax, 0x10000        ; room
         cmp rdx, rax
         cmovb rax, rdx
-        mov rdi, rcx
-        shl rdi, 16
-        add rdi, [lx_rings]
+        mov rdi, rcx            ; the ring, as chan_get finds it
+        shr edi, 5
+        mov rdi, [lx_rings + rdi * 8]
+        and ecx, 31
+        shl ecx, 16
+        add rdi, rcx
         movzx r8d, word [rbx + CH_TAIL]
         add [rbx + CH_TAIL], eax
         mov r9, rax
@@ -10843,9 +10855,12 @@ tcp_peek:
         mov edx, [lx_chans + rax + CH_HEAD]
         add edx, r10d
         movzx edx, dx
-        mov rsi, rcx
-        shl rsi, 16
-        add rsi, [lx_rings]
+        mov rsi, rcx            ; the ring, as chan_get finds it
+        shr esi, 5
+        mov rsi, [lx_rings + rsi * 8]
+        and ecx, 31
+        shl ecx, 16
+        add rsi, rcx
         mov ecx, 0x10000        ; up to the ring's end, then from its start
         sub ecx, edx
         cmp ecx, r9d
@@ -12772,6 +12787,7 @@ lx_uname_f:
         LXF EXE, "/bin/aslr", "build/aslr"      ; a test of random addresses at execve
         LXF EXE, "/bin/secc", "build/secc"      ; a test of seccomp filters
         LXF EXE, "/bin/lo", "build/lo"          ; a test of connections by 127.0.0.1
+        LXF EXE, "/bin/many", "build/many"      ; a test of many pipes and connections
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"
@@ -12913,7 +12929,7 @@ lx_over:        resb 1          ; lx_map found the program had its whole share (
 lx_ending:      resq 1          ; the program lx_end closes the files of
 lx_kevs:        resb 128 * 24   ; input events from the keyboard
 lx_free:        resq 32768 / 64 ; a bit per free 2 MiB of memory
-lx_rings:       resq 1          ; where the channels' bytes are
+lx_rings:       resq LX_CHANS / 32  ; where the channels' bytes are, 2 MiB each
 lx_now:         resq 1          ; ms since boot
 lx_tbase:       resq 1          ; added to each TICK's time: lx_now when the timer broke
 lx_total:       resq 1          ; how many 2 MiB pieces there were at start

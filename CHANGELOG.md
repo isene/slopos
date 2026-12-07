@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.115 (2026-12-07)
+
+- 128 pipes, terminals and sockets can be open at once instead of 32,
+  and 64 TCP connections instead of 16, so a desk with Syncthing,
+  Claude Code and an ssh login has room.
+
 ## 0.0.114 (2026-12-07)
 
 - Connections inside the machine work, by 127.0.0.1 or our own

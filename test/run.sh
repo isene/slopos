@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/lo build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/lo build/many build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -412,6 +412,9 @@ type_line "lo"
 seen "lo: yyyyyy" \
     && ok "with no network card, TCP and UDP work inside the machine by 127.0.0.1, and a port with no listener refuses" \
     || bad "with no network card, TCP and UDP work inside the machine by 127.0.0.1, and a port with no listener refuses"
+type_line "many"
+seen "many: yy" && ok "50 pipes and 12 TCP connections stay open at once, and each carries its own bytes" \
+    || bad "50 pipes and 12 TCP connections stay open at once, and each carries its own bytes"
 type_line "creds"
 seen "creds: yyyyyyyyyyy" && ok "chroot shuts a program in a folder, and one that gave root up cannot take it back or signal root" \
     || bad "chroot shuts a program in a folder, and one that gave root up cannot take it back or signal root"
@@ -501,9 +504,10 @@ has "churn: 300 files of 4 MiB came and went, a write past the end left zeros, f
     && ok "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), a write past the end leaves zeros, ftruncate sizes a file, F_GETLK finds no lock" \
     || bad "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), a write past the end leaves zeros, ftruncate sizes a file, F_GETLK finds no lock"
 # files fill the memory: the write gets ENOSPC, 32 MiB stays for programs, rm gives it back
+# (the test machine has 110 MiB, so the file is small: about 36 MiB comes back)
 type_line "dash -c 'yes 0123456789012345678901234567890123456789012345678901234567890123456789 > /full; echo FULL \$?; df; wc -c /full; head -2 /proc/meminfo; rm /full; head -2 /proc/meminfo; echo FREED'"
 seen "FREED"; read -r m1 m2 <<< "$(lines | grep -a '^MemFree:' | tail -2 | grep -oE '[0-9]+' | tr '\n' ' ')"
-seen "FULL 0" && has "linux: wc found no free memory and was ended" && [ $((${m2:-0} - ${m1:-0})) -gt 40000 ] \
+seen "FULL 0" && has "linux: wc found no free memory and was ended" && [ $((${m2:-0} - ${m1:-0})) -gt 30000 ] \
     && ok "files that fill the memory get ENOSPC, programs still start, and rm gives the memory back (${m1:-?} -> ${m2:-?} kB free)" \
     || bad "files that fill the memory get ENOSPC, programs still start, and rm gives the memory back (${m1:-?} -> ${m2:-?} kB free)"
 has "      0 100% /" && ok "df says no room is left for files when the memory is full" \
