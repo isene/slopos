@@ -18,6 +18,9 @@ LX_TOP   equ LX_GIB << 30
         jae %2
 %endmacro
 LX_STK   equ LX_TOP - 0x200000  ; its stack: the last 2 MiB
+LX_ASLR  equ 0x40000000         ; execve puts a program that may go anywhere at a random
+                                ; place up to this far past LX_VIRT, and its loader up to
+                                ; this far past it, so an attack cannot know its addresses
 LX_PROCS equ 128                ; programs and threads at once
 LX_FDS   equ 128                ; open files per program
 LX_FILES equ 1024               ; open files in all
@@ -3688,7 +3691,7 @@ lx_check:
         xor r10d, r10d          ; a program with fixed addresses
         cmp word [rax + 16], 2
         je .ty
-        mov r10d, LX_VIRT       ; one that may go anywhere goes at the start
+        mov r10d, LX_VIRT + LX_ASLR     ; one that may go anywhere: up to LX_ASLR past
         cmp word [rax + 16], 3
         jne .no
 .ty:    mov r8, [rax + 32]
@@ -3830,10 +3833,18 @@ lx_load:
         dec ecx
         jnz .nc
         mov byte [rdi], 0
-.nme:   xor r14d, r14d          ; r14 = where it goes: 0 for fixed addresses,
-        cmp word [rbx + 16], 3  ; the start for a program that may go anywhere
+.nme:   sub rsp, 8              ; where things go is random, as on Linux (ASLR)
+        mov rdi, rsp
+        mov esi, 8
+        call lx_random
+        pop rax
+        mov [lx_aslr], rax
+        xor r14d, r14d          ; r14 = where it goes: 0 for fixed addresses, else a
+        cmp word [rbx + 16], 3  ; random 2 MiB step in LX_ASLR past LX_VIRT
         jne .fx
-        mov r14d, LX_VIRT
+        mov r14, rax
+        and r14d, (LX_ASLR - 1) & -0x200000
+        add r14, LX_VIRT
 .fx:    mov r10, r14
         mov r9d, LX_VIRT
         call lx_span            ; r9 = where its pieces end
@@ -3858,8 +3869,12 @@ lx_load:
         jz .no
         mov r15d, [rax + 20]
         add r15, rax            ; its ELF file
-        add r9, 0x1FFFFF        ; it goes at the next 2 MiB past the program
-        and r9, -0x200000
+        add r9, 0x1FFFFF        ; it goes a random 2 MiB step in LX_ASLR past the
+        and r9, -0x200000       ; program
+        mov rax, [lx_aslr]
+        shr rax, 32
+        and eax, (LX_ASLR - 1) & -0x200000
+        add r9, rax
         mov [lx_ib], r9
         push rbx
         mov rbx, r15
@@ -3884,6 +3899,9 @@ lx_load:
         mov rcx, [lx_args_end]
         sub rcx, rsi
         mov rdx, LX_TOP
+        movzx eax, word [lx_aslr]       ; up to 64 KiB lower, at random
+        and eax, -16
+        sub rdx, rax
         sub rdx, rcx
         and rdx, -16
         mov rdi, rdx
@@ -12240,6 +12258,7 @@ lx_uname_f:
         LXF EXE, "/bin/creds", "build/creds"    ; a test of user ids and chroot
         LXF EXE, "/bin/chld", "build/chld"      ; a test of SIGCHLD's handler and ppoll's mask
         LXF EXE, "/bin/ptyname", "build/ptyname"        ; a test of openpty and ttyname
+        LXF EXE, "/bin/aslr", "build/aslr"      ; a test of random addresses at execve
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"
@@ -12392,6 +12411,7 @@ lx_fsnow:       resq 1          ; the FS base loaded now
 lx_seed:        resq 1          ; getrandom's state
 lx_args_end:    resq 1
 lx_ib:          resq 1          ; where lx_load put a program's loader
+lx_aslr:        resq 1          ; and the random bits it placed the program by
 lx_pdfree:      resq 1          ; free page-directory pages, a list through their first word
 lx_passseq:     resd 1          ; the order fds were passed in
                 alignb 8

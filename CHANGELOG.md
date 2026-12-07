@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.111 (2026-12-07)
+
+- Programs land at random addresses (ASLR), as on Linux. At each
+  start a PIE goes up to 1 GiB past its usual place, its loader up to
+  1 GiB past it, and the stack up to 64 KiB lower; mmap's memory moves
+  with them. An attack on sshd can no longer aim at addresses it knows
+  in advance.
+
 ## 0.0.110 (2026-12-07)
 
 - When the boot disk brings `/etc/rc`, `/bin/sh` runs it at boot,

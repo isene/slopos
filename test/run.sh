@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -400,6 +400,9 @@ seen "rc ran at boot" && ! lines | grep -qF "[dash has ended]" \
 type_line "ptyname"
 seen "ptyname: yyyyyyyy" && ok "openpty gets a terminal's slave side, ttyname finds its name, and /dev/tty follows setsid" \
     || bad "openpty gets a terminal's slave side, ttyname finds its name, and /dev/tty follows setsid"
+type_line "aslr"
+seen "aslr: yyy" && ok "execve puts a PIE, its stack and its mmap memory at random addresses" \
+    || bad "execve puts a PIE, its stack and its mmap memory at random addresses"
 type_line "creds"
 seen "creds: yyyyyyyyyyy" && ok "chroot shuts a program in a folder, and one that gave root up cannot take it back or signal root" \
     || bad "chroot shuts a program in a folder, and one that gave root up cannot take it back or signal root"
