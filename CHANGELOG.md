@@ -25,8 +25,8 @@
   card, for frames out and in, the names in `/etc/wifi` and the PMK.
 - Not done yet: joining again after a network drops the card, a new
   key for frames to all, and more than one speed (24 Mbps now).
-- The wifi parts are not tried on the air yet: this build is the first
-  to try them.
+- Tried on the air: on a WPA2 network it joined, got an address and
+  looked up a name.
 
 ## 0.0.142 (2026-12-07)
 
