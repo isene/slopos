@@ -402,8 +402,8 @@ type_line "ptyname"
 seen "ptyname: yyyyyyyy" && ok "openpty gets a terminal's slave side, ttyname finds its name, and /dev/tty follows setsid" \
     || bad "openpty gets a terminal's slave side, ttyname finds its name, and /dev/tty follows setsid"
 type_line "aslr"
-seen "aslr: yyy" && ok "execve puts a PIE, its stack and its mmap memory at random addresses" \
-    || bad "execve puts a PIE, its stack and its mmap memory at random addresses"
+seen "aslr: yyyy" && ok "execve puts a PIE, its stack and its mmap memory at random addresses, and the stack runs no code" \
+    || bad "execve puts a PIE, its stack and its mmap memory at random addresses, and the stack runs no code"
 type_line "secc"
 seen "secc: yyyyyyyyyyyyyyy" \
     && ok "a seccomp filter refuses calls, two filters stack, children and execve keep them, a bad one is refused" \

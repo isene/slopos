@@ -636,6 +636,29 @@ lx_start:
         mov dword [lx_mx], 0x1F80
         ldmxcsr [lx_mx]
         FPSAVE [lx_fpu0]
+        push rbx
+        mov eax, 0x80000001
+        cpuid
+        bt edx, 20              ; NX: memory can be marked as holding no code. A
+        jnc .nonx               ; program's stack gets it (lx_map), so code an attack
+        bts qword [lx_nx], 63   ; writes there faults instead of running
+        mov ecx, 0xC0000080     ; EFER.NXE
+        rdmsr
+        bts eax, 11
+        wrmsr
+.nonx:  xor eax, eax            ; SMEP: the base never runs code from a program's
+        cpuid                   ; memory, so a bug that jumps there faults instead of
+        cmp eax, 7              ; running what the program put there with the base's
+        jb .nosmep              ; rights
+        mov eax, 7
+        xor ecx, ecx
+        cpuid
+        bt ebx, 7
+        jnc .nosmep
+        mov rax, cr4
+        bts rax, 20
+        mov cr4, rax
+.nosmep: pop rbx
         mov ecx, 0xC0000080     ; EFER: let the syscall instruction work
         rdmsr
         or eax, 1
@@ -1899,7 +1922,11 @@ lx_map:
         jz .none
         inc dword [rcx + P_HELD]
         or rax, 0x87            ; present, writable, the program's, 2 MiB
-        mov [rdx], rax
+        mov rcx, LX_STK         ; its stack holds no code
+        cmp rdi, rcx
+        jb .set
+        or rax, [lx_nx]
+.set:   mov [rdx], rax
 .ok:    mov eax, 1
 .r:     ret
 .over:  mov byte [lx_over], 1   ; lx_caught says why it ends
@@ -3663,7 +3690,11 @@ lx_copy:
         inc dword [rbx + P_HELD]
         mov rdi, rax
         or rax, 0x87
-        mov [r11 + rdx * 8], rax
+        test rsi, rsi           ; no code in it (the stack): nor in the copy
+        jns .keepnx
+        bts rax, 63
+.keepnx: mov [r11 + rdx * 8], rax
+        btr rsi, 63
         and rsi, -0x200000
         mov rcx, PHYS
         add rsi, rcx
@@ -13357,6 +13388,7 @@ lx_seed:        resq 1          ; getrandom's state
 lx_args_end:    resq 1
 lx_ib:          resq 1          ; where lx_load put a program's loader
 lx_aslr:        resq 1          ; and the random bits it placed the program by
+lx_nx:          resq 1          ; bit 63 if the CPU can mark memory as holding no code
 lx_pdfree:      resq 1          ; free page-directory pages, a list through their first word
 lx_passseq:     resd 1          ; the order fds were passed in
                 alignb 8

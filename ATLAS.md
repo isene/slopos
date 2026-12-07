@@ -74,12 +74,12 @@ table). The base hands it only the types it hears.
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 13,477 | Linux programs (below) |
+| linux | 13,509 | Linux programs (below) |
 | net | 310 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 22,297 lines of assembly. The linux brick is
+The base and the bricks come to 22,329 lines of assembly. The linux brick is
 60% of them.
 
 ### A key press, step by step
@@ -129,24 +129,24 @@ when it ends. `reboot` and `poweroff` wait the same way, then call the base's
 | Part | What it does | Starts at line |
 |------|--------------|---------------:|
 | Start | finds memory, sets up the system call entry, starts the first program | 470 |
-| Running programs | `RESUME`, switching between programs, the 10 ms turn | 841 |
-| System calls | the table: 124 Linux calls, by Linux's own numbers; signals and their handlers | 1197 |
-| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1788 |
-| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 2333 |
-| Time | the clocks, `nanosleep` | 4475 |
-| Open files | the table of open files each program has | 4737 |
-| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 5064 |
-| Reading and writing | `read` and `write` for each kind of file | 6288 |
-| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 6754 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 7958 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 8351 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 8702 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 9225 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 9691 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 9828 |
-| Waiting on many files | `poll` and `epoll` | 11910 |
-| Device settings | `ioctl` for terminals, the screen and input | 12326 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 12599 |
+| Running programs | `RESUME`, switching between programs, the 10 ms turn | 864 |
+| System calls | the table: 124 Linux calls, by Linux's own numbers; signals and their handlers | 1220 |
+| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1811 |
+| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 2360 |
+| Time | the clocks, `nanosleep` | 4506 |
+| Open files | the table of open files each program has | 4768 |
+| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 5095 |
+| Reading and writing | `read` and `write` for each kind of file | 6319 |
+| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 6785 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 7989 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 8382 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 8733 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 9256 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 9722 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 9859 |
+| Waiting on many files | `poll` and `epoll` | 11941 |
+| Device settings | `ioctl` for terminals, the screen and input | 12357 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 12630 |
 
 ## Memory
 

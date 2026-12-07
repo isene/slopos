@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.122 (2026-12-07)
+
+- A program's stack runs no code (the CPU's no-execute bit), so code
+  an attack writes there faults instead of running.
+- The base never runs code from a program's memory (SMEP, where the
+  CPU has it).
+
+
 ## 0.0.121 (2026-12-07)
 
 - A socket's own port is random (49152 to 65535) and never one in

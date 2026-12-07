@@ -2,9 +2,11 @@
 ; and so do its stack and the memory mmap gives it, as on Linux. An attack on sshd then
 ; cannot know in advance where its code or data are. This program runs itself again 4
 ; times (fork, then execve of /proc/self/exe with a word), and each run sends back where
-; its code, its stack and an mmap are. It prints "aslr: " and one letter a check, y when
-; a later run had it somewhere else than the first run did, n when not. The right answer
-; is "aslr: yyy" (all three later runs land where the first did one time in 512^3).
+; its code, its stack and an mmap are. A 4th check: a child copies code onto its stack
+; and calls it, which must end it with SIGSEGV, as the stack holds no code. It prints
+; "aslr: " and one letter a check, y when right (for the first three: a later run had it
+; somewhere else than the first run did), n when not. The right answer is "aslr: yyyy"
+; (all three later runs land where the first did one time in 512^3).
 ; Build: nasm -f elf64 aslr.asm -o aslr.o && ld -pie --no-dynamic-linker aslr.o -o aslr
 default rel
 section .text
@@ -95,6 +97,30 @@ _start:
         mov byte [msg + 8], 'y'
 .nx:    dec r15d
         jnz .run
+        mov eax, 57                     ; 4: a child runs code from its stack
+        syscall
+        test eax, eax
+        jnz .w4
+        sub rsp, 16
+        mov rax, [stub]
+        mov [rsp], rax
+        mov eax, [stub + 8]
+        mov [rsp + 8], eax
+        call rsp                        ; SIGSEGV here; else the stub exits with 42
+        mov eax, 60
+        mov edi, 1
+        syscall
+.w4:    mov edi, eax                    ; wait4(child, &status, 0, 0)
+        mov eax, 61
+        lea rsi, [status]
+        xor edx, edx
+        xor r10d, r10d
+        syscall
+        mov eax, [status]
+        and eax, 0x7f
+        cmp eax, 11
+        jne .say
+        mov byte [msg + 9], 'y'
 .say:   mov eax, 1
         mov edi, 1
         lea rsi, [msg]
@@ -105,14 +131,21 @@ _start:
         syscall
 
 section .data
-msg:    db "aslr: nnn", 10
+msg:    db "aslr: nnnn", 10
 msglen  equ $ - msg
 self:   db "/proc/self/exe", 0
 again:  db "again", 0
 envp:   dq 0
+stub:   db 0xB8, 60, 0, 0, 0            ; mov eax, 60
+        db 0xBF, 42, 0, 0, 0            ; mov edi, 42
+        db 0x0F, 0x05                   ; syscall
+        db 0, 0, 0, 0
 
 section .bss
 fds:    resd 2
 got:    resq 3
 argv:   resq 3
 path:   resb 256
+status: resd 1
+
+section .note.GNU-stack noalloc noexec nowrite progbits ; Linux too: a stack with no code
