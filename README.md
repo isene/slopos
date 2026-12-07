@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.113-blue)
+![Version](https://img.shields.io/badge/version-0.0.114-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -204,7 +204,8 @@ owner's; there is one user, `slop`, in `/etc/passwd`. A program can
 give root up (`setuid`) and shut itself in a folder (`chroot`), as sshd
 does before it reads from the network. Programs land at random addresses
 at each start (ASLR), as on Linux, and sshd's part that reads from the
-network before a login runs in its seccomp sandbox. Type `show README.md` and
+network before a login runs in its seccomp sandbox. Programs reach each
+other by 127.0.0.1, with or without a network card. Type `show README.md` and
 [show](https://github.com/isene/show), the CHasm pager, pages through this
 file; `q` brings bare back.
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.114 (2026-12-07)
+
+- Connections inside the machine work, by 127.0.0.1 or our own
+  address, with or without a network card: ssh logs in to the machine's
+  own sshd, and Syncthing's own tools can reach its web page. With no
+  card, a connection to anywhere else fails at once instead of waiting.
+- lseek on /dev/null says 0, as on Linux.
+
 ## 0.0.113 (2026-12-07)
 
 - A program that listens on 127.0.0.1 is reachable from this machine

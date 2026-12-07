@@ -1,8 +1,9 @@
 ; modes: a test of file modes, as ssh-keygen needs them: it saves a private key under
 ; umask 077, and ssh refuses a key that others can read. umask, open's mode, chmod,
-; fchmod, O_TRUNC keeping a file's mode, and a child getting its parent's umask. It
+; fchmod, O_TRUNC keeping a file's mode, a child getting its parent's umask, and
+; lseek on /dev/null saying 0, as ssh needs with UserKnownHostsFile=/dev/null. It
 ; prints "modes: " and one letter a check, y when right and n when not. The right
-; answer is "modes: yyyyyyy".
+; answer is "modes: yyyyyyyy".
 ; Build: nasm -f elf64 modes.asm -o modes.o && ld modes.o -o modes
 default rel
 section .text
@@ -81,6 +82,17 @@ _start:
         mov eax, 87                     ; unlink(path)
         lea rdi, [path]
         syscall
+        mov eax, 2                      ; open /dev/null to write: lseek says 0
+        lea rdi, [null]
+        mov esi, 1
+        syscall
+        mov edi, eax
+        mov eax, 8                      ; lseek(fd, 0, SEEK_END)
+        xor esi, esi
+        mov edx, 2
+        syscall
+        test rax, rax
+        call put
         mov byte [r15], 10
         lea rdx, [r15 + 1]
         lea rsi, [msg]
@@ -108,8 +120,9 @@ put:    mov cl, 'y'                     ; the next letter: y when ZF is set
         ret
 
 section .data
-msg:    db "modes: nnnnnnn", 10
+msg:    db "modes: nnnnnnnn", 10
 path:   db "/tmp/modes-test", 0
+null:   db "/dev/null", 0
 
 section .bss
 st:     resb 144

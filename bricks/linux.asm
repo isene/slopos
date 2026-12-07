@@ -36,6 +36,7 @@ LX_DUMBS equ 6                  ; pictures: the greeter keeps 2 while frame draw
 LX_PASS  equ 64                 ; fds on their way through sockets
 LX_MEMS  equ 64                 ; pieces of shared memory (memfd_create)
 LX_TCBS  equ 16                 ; TCP connections
+LX_LOS   equ 32                 ; frames inside this machine that wait (net_lo), a power of 2
 MO_N     equ 32                 ; 2 MiB pieces in each, so 64 MiB at most
 LX_KEEP  equ 16                 ; 2 MiB pieces a file may not take: room for programs to start
 LX_RAM   equ 0x40000000         ; room for files made while it runs: the top GiB of
@@ -837,6 +838,10 @@ lx_spawn:
 ; RESUME: run each program that can run, once, until it waits or yields.
 lx_run: push rbx
         mov byte [lx_rpend], 0
+        cmp dword [lx_lon], 0   ; frames inside this machine first (net_lo)
+        je .nolo
+        call lx_lodo
+.nolo:
 %ifdef DESK
         cmp byte [lx_again], 0
         je .p0
@@ -6036,7 +6041,9 @@ lx_lseek:                       ; lseek(fd, offset, whence)
         mov [rax + F_POS], rsi
         mov rax, rsi
         ret
-.pipe:  mov rax, -29            ; ESPIPE
+.pipe:  cmp dword [rax + F_TYPE], FT_NULL
+        je lx_zero              ; /dev/null stays at 0, as on Linux
+        mov rax, -29            ; ESPIPE
         ret
 
 ; getdents64(fd, buf, n): the folder's entries. The place counts entries of
@@ -8515,9 +8522,7 @@ lx_socket:                      ; socket(domain, type, protocol)
         mov eax, FT_SOCK
         call lx_fnew
         jmp lx_install
-.inet:  cmp byte [lx_neton], 0
-        je .af
-        mov eax, esi
+.inet:  mov eax, esi             ; with no card too: 127.0.0.1 works
         and eax, 15
         cmp eax, 2              ; SOCK_DGRAM: UDP
         je udp_new
@@ -9628,8 +9633,8 @@ lx_sent:
         ret
 
 ; lx_ntfault: the net brick broke, and the frames lent to it went with it. Started
-; again, its SENT gives them all back and sends what waited. Out for good, a new socket
-; is refused.
+; again, its SENT gives them all back and sends what waited. Out for good, only
+; connections inside this machine work (127.0.0.1).
 lx_ntfault:
         mov dword [lx_txfree], 0
         cmp dword [rdi + 24], 0
@@ -9669,8 +9674,12 @@ net_frame:
         je .dhcp                ; IP header: DHCP's answer
 .ip:    mov eax, [lx_me]
         cmp [rdi + 30], eax
+        je .us
+        cmp byte [lx_inlo], 0   ; to 127.x.x.x: from this machine only, never from
+        je .r                   ; the network
+        cmp byte [rdi + 30], 127
         jne .r
-        mov al, [rdi + 23]
+.us:    mov al, [rdi + 23]
         cmp al, 6               ; TCP
         je net_tcpin
         cmp al, 17              ; UDP
@@ -9725,7 +9734,9 @@ net_udpin:
         cmp ax, [rcx + TC_LPORT]
         jne .n
         test byte [rcx + TC_FLAGS], TF_LOCAL
-        jz .got                 ; not one bound to 127.0.0.1
+        jz .got                 ; not one bound to 127.0.0.1,
+        cmp byte [lx_inlo], 0
+        jne .got                ; or it is, and this came from this machine
 .n:     add rcx, TC_SIZE
         cmp rcx, r10
         jb .f
@@ -9842,9 +9853,16 @@ net_nb:
 ; net_to: eax = the address a frame goes to. rsi = the MAC it goes to: every card's
 ; for a broadcast; for another host on our network, the one its ARP answer gave; else,
 ; and until that answer comes, the gateway's. A host with no answer yet gets an ARP
-; question, again a second later. Changes rax rcx rdx rsi rdi.
+; question, again a second later. For 127.x.x.x or our own address the frame stays
+; in this machine: lx_lo tells net_txbuf so. Changes rax rcx rdx rsi rdi.
 net_to:
-        lea rsi, [lx_bcmac]
+        cmp al, 127
+        je .lo
+        cmp eax, [lx_me]
+        jne .net
+        test eax, eax
+        jnz .lo
+.net:   lea rsi, [lx_bcmac]
         cmp eax, -1
         je .r
         mov ecx, [lx_mask]
@@ -9881,6 +9899,9 @@ net_to:
         pop r9
         pop r8
 .gw:    lea rsi, [lx_gwmac]
+        ret
+.lo:    mov byte [lx_lo], 1
+        lea rsi, [lx_mac]
         ret
 
 ; net_arpout: send an ARP packet: ecx = 1 to ask, 2 to answer; rsi = to which MAC,
@@ -10257,9 +10278,15 @@ lx_ip:  push rbx
         ret
 
 ; net_txbuf: rdi = room for the next frame out, or 0 while the card has every buffer.
-; Changes rax.
+; A frame net_to found for this machine gets a place in the loop ring instead, or 0
+; while that is full. Changes rax.
 net_txbuf:
         xor edi, edi
+        movzx eax, byte [lx_lo]
+        mov byte [lx_lo], 0
+        mov [lx_lotx], al
+        test eax, eax
+        jnz .lo
         cmp dword [lx_txfree], 0
         je .r
         movzx eax, byte [lx_ntxw]
@@ -10267,10 +10294,19 @@ net_txbuf:
         shl eax, 11
         lea rdi, [lx_ntx + rax]
 .r:     ret
+.lo:    cmp dword [lx_lon], LX_LOS
+        jae .r                  ; TCP sends it again (net_kick, after lx_lodo)
+        mov eax, [lx_low]
+        and eax, LX_LOS - 1
+        shl eax, 11
+        lea rdi, [lx_lobuf + rax]
+        ret
 
 ; net_send: lend the card the frame from net_txbuf, edx bytes long, with WIRE.
 ; Changes rax, rdx, rdi.
 net_send:
+        cmp byte [lx_lotx], 0
+        jne net_lo
         push rsi
         push r9
         push r10
@@ -10290,6 +10326,51 @@ net_send:
 .r:     pop r10
         pop r9
         pop rsi
+        ret
+
+; net_lo: the frame from net_txbuf, edx bytes long, is for this machine. It waits in
+; the loop ring; the next RESUME hands it to net_frame (lx_lodo).
+net_lo:
+        mov byte [lx_lotx], 0
+        mov eax, [lx_low]
+        and eax, LX_LOS - 1
+        mov [lx_lolen + rax * 4], edx
+        inc dword [lx_low]
+        inc dword [lx_lon]
+        cmp byte [lx_rpend], 0
+        jne .r
+        mov byte [lx_rpend], 1
+        push rsi
+        push r9
+        push r10
+        mov edi, RESUME
+        xor esi, esi
+        call send
+        pop r10
+        pop r9
+        pop rsi
+.r:     ret
+
+; lx_lodo: hand net_frame each frame in the loop ring, those there now: the answers
+; they make wait for the next RESUME. Then send what waited for room in it.
+lx_lodo:
+        push qword [lx_low]
+.f:     mov eax, [lx_lor]
+        cmp eax, [rsp]
+        je .done
+        and eax, LX_LOS - 1
+        mov esi, [lx_lolen + rax * 4]
+        shl eax, 11
+        lea rdi, [lx_lobuf + rax]
+        mov byte [lx_inlo], 1
+        call net_frame
+        mov byte [lx_inlo], 0
+        inc dword [lx_lor]
+        dec dword [lx_lon]
+        jmp .f
+.done:  pop rax
+        cmp byte [lx_txwait], 0
+        jne net_kick
         ret
 
 ; net_sum: add ecx bytes at rsi to the sum in eax, as the Internet checksum adds.
@@ -10477,7 +10558,9 @@ tcp_passive:
         cmp dx, [rbx + TC_LPORT]
         jne .n
         test byte [rbx + TC_FLAGS], TF_LOCAL
-        jz .lsn                 ; not one bound to 127.0.0.1
+        jz .lsn                 ; not one bound to 127.0.0.1,
+        cmp byte [lx_inlo], 0
+        jne .lsn                ; or it is, and this came from this machine
 .n:     add rbx, TC_SIZE
         lea rcx, [lx_tcbs + LX_TCBS * TC_SIZE]
         cmp rbx, rcx
@@ -10678,8 +10761,11 @@ tcp_send:
         mov [r12], eax
         mov dword [r12 + 4], 0x00400000 ; no number, do not fragment
         mov dword [r12 + 8], 0x0640     ; TTL 64, TCP, then the checksum
+        mov eax, [rbx + TC_RIP] ; to 127.x.x.x: from that address too, as on Linux
+        cmp al, 127
+        je .src
         mov eax, [lx_me]
-        mov [r12 + 12], eax
+.src:   mov [r12 + 12], eax
         mov eax, [rbx + TC_RIP]
         mov [r12 + 16], eax
         mov rsi, r12
@@ -11024,7 +11110,12 @@ tcp_connect:
         mov rax, -97
         cmp word [rsi], 2       ; AF_INET
         jne .out
-        mov eax, [rsi + 4]
+        mov rax, -101           ; ENETUNREACH: no card, and not this machine
+        cmp byte [lx_neton], 0
+        jne .card
+        cmp byte [rsi + 4], 127
+        jne .out
+.card:  mov eax, [rsi + 4]
         mov [rbx + TC_RIP], eax
         mov eax, [rsi]
         shr eax, 16             ; the port, as the wire has it
@@ -11219,8 +11310,11 @@ udp_send:
         mov [r9], eax
         mov dword [r9 + 4], 0x00400000  ; no number, do not fragment
         mov dword [r9 + 8], 0x1140      ; TTL 64, UDP, then the checksum
+        mov eax, r14d           ; to 127.x.x.x: from that address too
+        cmp al, 127
+        je .src
         mov eax, [lx_me]
-        mov [r9 + 12], eax
+.src:   mov [r9 + 12], eax
         mov [r9 + 16], r14d
         mov rsi, r9
         mov ecx, 20
@@ -12677,6 +12771,7 @@ lx_uname_f:
         LXF EXE, "/bin/ptyname", "build/ptyname"        ; a test of openpty and ttyname
         LXF EXE, "/bin/aslr", "build/aslr"      ; a test of random addresses at execve
         LXF EXE, "/bin/secc", "build/secc"      ; a test of seccomp filters
+        LXF EXE, "/bin/lo", "build/lo"          ; a test of connections by 127.0.0.1
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"
@@ -12877,6 +12972,14 @@ lx_nbs:         resb LX_NB * 16 ; hosts on our network and their MACs (net_nb)
 lx_secf:        resb LX_SECF * SECF_SIZE        ; seccomp filters (lx_secset)
 lx_dhdue:       resq 1          ; when to ask again (ms since boot), 0 for never
 lx_txwait:      resb 1          ; 1: a segment waits for a buffer out
+lx_lo:          resb 1          ; 1: net_to found the frame is for this machine
+lx_lotx:        resb 1          ; 1: net_txbuf gave a place in the loop ring
+lx_inlo:        resb 1          ; 1: net_frame has a frame from the loop ring
+                alignb 4
+lx_low:         resd 1          ; frames put in the loop ring, ever
+lx_lor:         resd 1          ; and handed to net_frame
+lx_lon:         resd 1          ; waiting there now
+lx_lolen:       resd LX_LOS     ; each one's bytes
 lx_chtcb:       resb LX_CHANS   ; a channel's TCP connection + 1, or 0
                 alignb 64
 lx_tcbs:        resb LX_TCBS * TC_SIZE
@@ -12927,6 +13030,7 @@ lx_ftxt:        resb 64         ; a crash line's text
 lx_fcr2:        resq 1          ; what a page fault touched
         alignb 4096
 lx_ntx:         resb NET_BUFS * 2048    ; frames out, lent to the card with WIRE
+lx_lobuf:       resb LX_LOS * 2048      ; frames inside this machine (net_lo)
 lx_pds:         resb LX_PROCS * 4096    ; each program's table of page directories
 lx_args:        resb LX_ARGS    ; dd words, dd settings, then the strings
                 resb 8192       ; a stack for execve and endings, off the program's own

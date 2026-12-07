@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/lo build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -389,8 +389,8 @@ type_line "segv"
 seen "segv: yyyyyy" && ok "a CPU fault reaches the program's own SIGSEGV handler, on its sigaltstack" \
     || bad "a CPU fault reaches the program's own SIGSEGV handler, on its sigaltstack"
 type_line "modes"
-seen "modes: yyyyyyy" && ok "umask, open's mode, chmod and fchmod keep a private file private, and a child gets its parent's umask" \
-    || bad "umask, open's mode, chmod and fchmod keep a private file private, and a child gets its parent's umask"
+seen "modes: yyyyyyyy" && ok "umask, open's mode, chmod and fchmod keep a private file private, a child gets its parent's umask, and lseek on /dev/null says 0" \
+    || bad "umask, open's mode, chmod and fchmod keep a private file private, a child gets its parent's umask, and lseek on /dev/null says 0"
 type_line "chld"
 seen "chld: yyyy" && ok "a child's end runs its parent's SIGCHLD handler, let in by ppoll's mask, as sshd needs" \
     || bad "a child's end runs its parent's SIGCHLD handler, let in by ppoll's mask, as sshd needs"
@@ -408,6 +408,10 @@ type_line "secc"
 seen "secc: yyyyyyyyyyyyyyy" \
     && ok "a seccomp filter refuses calls, two filters stack, children and execve keep them, a bad one is refused" \
     || bad "a seccomp filter refuses calls, two filters stack, children and execve keep them, a bad one is refused"
+type_line "lo"
+seen "lo: yyyyyy" \
+    && ok "with no network card, TCP and UDP work inside the machine by 127.0.0.1, and a port with no listener refuses" \
+    || bad "with no network card, TCP and UDP work inside the machine by 127.0.0.1, and a port with no listener refuses"
 type_line "creds"
 seen "creds: yyyyyyyyyyy" && ok "chroot shuts a program in a folder, and one that gave root up cannot take it back or signal root" \
     || bad "chroot shuts a program in a folder, and one that gave root up cannot take it back or signal root"
@@ -591,9 +595,9 @@ seen_re "brick net broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
     || bad "a net brick that breaks is started again: TCP and UDP go out, and a connection comes in ($l)"
 printf '\017\017\017\025' >&3    # broken four times: it stays out
 seen_re "brick net broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
-    && type_line "net" && has "net: failed at s" \
-    && ok "with the net brick out for good, a new socket is refused" \
-    || bad "with the net brick out for good, a new socket is refused"
+    && type_line "net" && has "net: failed at c" \
+    && ok "with the net brick out for good, a connection out fails at once" \
+    || bad "with the net brick out for good, a connection out fails at once"
 printf '\016' >&3                # the test image's serial brick breaks on Ctrl-N
 seen_re "brick serial broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
     && type_line "echo SER\"\"IAL back" && seen "SERIAL back" \
