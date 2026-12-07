@@ -493,7 +493,12 @@ wall_set:
 ; only the types its manifest names; the base refuses the rest and says so.
 ; edi = type, esi = n, rdx, rcx, r8 = the three data words.
 ; eax = 0, or -1 if the message was refused, or lost on a full queue. Changes r9, r10.
-send:   mov eax, [current]
+send:   cmp edi, TEXT
+        jne .ty
+        lea eax, [rsi - 1]      ; a TEXT holds 1 to 24 bytes: the bricks that print
+        cmp eax, 24             ; count on it
+        jae .no
+.ty:    mov eax, [current]
         test eax, eax
         js post                 ; the base sends what it needs to
         cmp edi, 32
@@ -1009,7 +1014,7 @@ fault:  cmp qword [rsp], 14     ; a page fault: a brick may give the page and go
         mov edx, ebx
         call post
         test r8d, r8d
-        jz bus_loop
+        jz .on
         call wall                       ; its memory may be written
         mov rdi, [brick_mem + rbx * 8]  ; started again: its memory back to zeros, as
         mov rcx, [brick_mem + rbx * 8 + 8]      ; at boot,
@@ -1018,16 +1023,13 @@ fault:  cmp qword [rsp], 14     ; a page fault: a brick may give the page and go
         cld
         rep stosb
         mov byte [unplugged + rbx], 0
-        lea rdi, [msg]                  ; then START, for it alone
-        mov ecx, 4
-        rep stosq
-        mov [current], ebx
+        mov [current], ebx              ; then START, for it alone
         mov dword [wd_ticks], 0
         sti
-        lea rdi, [msg]
+        lea rdi, [start_msg]
         call [bricks + rbx * 8]
-        mov dword [current], -1
-        jmp bus_loop
+.on:    sti                             ; the message it broke on goes on to the bricks
+        jmp bus_loop.skip               ; after it: ebx is still the brick that broke
 
 .base:  lea rsi, [base_broke]
         mov edx, 0x3F8
@@ -1142,6 +1144,7 @@ gdtr:   dw 55
         dq gdt
 idtr:   dw 48 * 16 - 1
         dq idt
+start_msg:      times 32 db 0   ; START, as the base hands it to a brick started again
 base_broke:
         db 13, 10, "SlopOS: the base broke", 13, 10, 0
 

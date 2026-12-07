@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/lo build/many build/flood build/unix build/nlink build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/lo build/many build/flood build/unix build/nlink build/elfs build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -149,6 +149,9 @@ has "refused: crash may not send a message of type 1" && has "refused: crash may
 printf '!' >&3
 seen_re "brick crash broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
     && ok "a brick that breaks is reported" || bad "a brick that breaks is reported"
+seen "spin: heard the key crash broke on" \
+    && ok "the message a brick broke on still reaches the bricks after it" \
+    || bad "the message a brick broke on still reaches the bricks after it"
 type_line bricks
 seen "crash (unplugged)" && seen "keyboard" \
     && ok "it is unplugged, and the rest runs on" || bad "it is unplugged, and the rest runs on"
@@ -313,6 +316,10 @@ type_line "wall"
 has "wall: the base's memory, the ports, the interrupt flag and a thread's saved registers are out of reach, also through system calls" \
     && ok "programs run in ring 3 (reading the base's memory, a port or cli ends them), and system calls on kernel stacks, with each address checked" \
     || bad "programs run in ring 3 (reading the base's memory, a port or cli ends them), and system calls on kernel stacks, with each address checked"
+type_line "elfs"
+has "elfs: a program file that lies about its pieces is refused, and so are numbers too large, places before a file, and a picture of no size" \
+    && ok "execve refuses a program file whose pieces lie outside the file or a program's room, and too-large numbers to fcntl, mmap and getrandom are held" \
+    || bad "execve refuses a program file whose pieces lie outside the file or a program's room, and too-large numbers to fcntl, mmap and getrandom are held"
 type_line "dash -c 'echo DM \$(dmesg | grep -c \"idle: the CPU sleeps\") \$(dmesg | grep -c slop@)'"
 seen "DM 1 0" && ok "dmesg shows what the base and the bricks said, and no program's output" \
     || bad "dmesg shows what the base and the bricks said, and no program's output"
@@ -528,6 +535,9 @@ seen "FREED"; read -r m1 m2 <<< "$(lines | grep -a '^MemFree:' | tail -2 | grep 
 seen "FULL 0" && has "linux: wc found no free memory and was ended" && [ $((${m2:-0} - ${m1:-0})) -gt 30000 ] \
     && ok "files that fill the memory get ENOSPC, programs still start, and rm gives the memory back (${m1:-?} -> ${m2:-?} kB free)" \
     || bad "files that fill the memory get ENOSPC, programs still start, and rm gives the memory back (${m1:-?} -> ${m2:-?} kB free)"
+type_line "dash -c 'cd /tmp && seq 300000 > big && cp big big2 && tar cf b.tar big && mkdir bx && cd bx && tar xf ../b.tar && cmp ../big ../big2 && cmp ../big big && cd .. && rm -r big big2 b.tar bx && echo BIG\"\"OK'"
+has "BIGOK" && ok "cp and tar copy and pack a 2 MB file, byte for byte" \
+    || bad "cp and tar copy and pack a 2 MB file, byte for byte"
 has "      0 100% /" && ok "df says no room is left for files when the memory is full" \
     || bad "df says no room is left for files when the memory is full"
 type_line "dash -c 'orphan; sleep 1'"
@@ -594,20 +604,20 @@ printf 'show ../RE\t\r' >&3
 has "../README.md  L1-" && ok "tab completion reads the folder, and .. goes up" \
     || bad "tab completion reads the folder, and .. goes up"
 printf q >&3
-printf '\036' >&3                # the test image's sound brick breaks on Ctrl-^
-seen_re "brick sound broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+printf '\036' >&3            # the test image's sound brick breaks on Ctrl-^; Ctrl-U
+seen_re "brick sound broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" && printf '\025' >&3 \
     && type_line "tone 0" && has "tone: 1 s of silence went to /dev/dsp" \
     && ok "a sound brick that breaks is started again, and the card plays on" \
     || bad "a sound brick that breaks is started again, and the card plays on"
-printf '\036\036\036' >&3        # broken four times: it stays out
-seen_re "brick sound broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
+printf '\036\036\036' >&3    # broken four times: it stays out
+seen_re "brick sound broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" && printf '\025' >&3 \
     && type_line "tone 0" && has "tone: failed at o" \
     && ok "with the sound brick out for good, /dev/dsp says so at once" \
     || bad "with the sound brick out for good, /dev/dsp says so at once"
-printf '\017\025' >&3            # the test image's net brick breaks on Ctrl-O; Ctrl-U
+printf '\017' >&3            # the test image's net brick breaks on Ctrl-O; Ctrl-U
                                  # takes it out of bare's line
 l=
-seen_re "brick net broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+seen_re "brick net broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" && printf '\025' >&3 \
     && type_line "net" && count "net: 256 KiB went to cat and came back in order" 2 \
     && count "net: two UDP datagrams went out at once and came back" 2 && count "net: listening on port 7" 2 \
     && l=$(exec 5<>/dev/tcp/127.0.0.1/$HP && read -t 5 -r g <&5 && printf 'hi again\n' >&5 \
@@ -615,35 +625,35 @@ seen_re "brick net broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
 [ "$l" = "slop: hello|echo: hi again" ] \
     && ok "a net brick that breaks is started again: TCP and UDP go out, and a connection comes in" \
     || bad "a net brick that breaks is started again: TCP and UDP go out, and a connection comes in ($l)"
-printf '\017\017\017\025' >&3    # broken four times: it stays out
-seen_re "brick net broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
+printf '\017\017\017' >&3    # broken four times: it stays out
+seen_re "brick net broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" && printf '\025' >&3 \
     && type_line "net" && has "net: failed at c" \
     && ok "with the net brick out for good, a connection out fails at once" \
     || bad "with the net brick out for good, a connection out fails at once"
-printf '\016' >&3                # the test image's serial brick breaks on Ctrl-N
-seen_re "brick serial broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+printf '\016' >&3            # the test image's serial brick breaks on Ctrl-N; Ctrl-U
+seen_re "brick serial broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" && printf '\025' >&3 \
     && type_line "echo SER\"\"IAL back" && seen "SERIAL back" \
     && ok "a serial brick that breaks is started again, and the console types and shows" \
     || bad "a serial brick that breaks is started again, and the console types and shows"
 type_line "dash -c 'read u x < /proc/uptime; echo UP1 \${u%.*}'"
 seen_re "UP1 [0-9]+" && u1=$(lines | grep -a '^UP1 ' | tail -1) && u1=${u1#UP1 }
-printf '\002\025' >&3            # the test image's timer brick breaks on Ctrl-B; Ctrl-U
+printf '\002' >&3            # the test image's timer brick breaks on Ctrl-B; Ctrl-U
                                  # takes it out of bare's line
-seen_re "brick timer broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+seen_re "brick timer broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" && printf '\025' >&3 \
     && type_line "dash -c 'sleep 1; read u x < /proc/uptime; echo UP2 \${u%.*}'" && seen_re "UP2 [0-9]+" \
     && u2=$(lines | grep -a '^UP2 ' | tail -1) && u2=${u2#UP2 } && [ "$u2" -ge "$((u1 + 1))" ] \
     && ok "a timer brick that breaks is started again: sleep wakes, and the clock goes on ($u1 s, then $u2 s)" \
     || bad "a timer brick that breaks is started again: sleep wakes, and the clock goes on (${u1:-} s, then ${u2:-} s)"
-printf '\001' >&3                # the test image's quiet brick breaks on Ctrl-A
-seen_re "brick quiet broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+printf '\001' >&3            # the test image's quiet brick breaks on Ctrl-A; Ctrl-U
+seen_re "brick quiet broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" && printf '\025' >&3 \
     && count " 8086:10d3 asleep (D3hot)" 2 && count " 1b36:0010 asleep (D3hot)" 2 \
     && count "quiet: 00:02.0 1234:1111 shows the screen: awake" 2 \
     && ok "a quiet brick that breaks is started again and puts the cards to sleep again" \
     || bad "a quiet brick that breaks is started again and puts the cards to sleep again"
 i1=$(ink "$T/s1.ppm")
-printf '\030\025' >&3            # the test image's screen brick breaks on Ctrl-X; Ctrl-U
+printf '\030' >&3            # the test image's screen brick breaks on Ctrl-X; Ctrl-U
                                  # takes it out of bare's line
-seen_re "brick screen broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+seen_re "brick screen broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" && printf '\025' >&3 \
     && type_line "echo SC\"\"REEN" && seen "SCREEN" && i2=$(ink "$T/s2.ppm") \
     && [ "$i2" -gt 0 ] && [ "$i2" -lt "$i1" ] \
     && ok "a screen brick that breaks is started again: a clean screen, and new text on it ($i1 -> $i2 pixels)" \
@@ -705,8 +715,8 @@ type_line "echo kept > /kept.txt && reboot"     # at once: no time for the save 
 count "slop@" $((n + 1)) && type_line "dash -c 'echo K2 \$(cat /kept.txt)'" && has "K2 kept" \
     && ok "reboot saves the files that changed, then starts the machine again" \
     || bad "reboot saves the files that changed, then starts the machine again"
-printf '\034' >&3                # the test image's disk brick breaks on Ctrl-\
-seen_re "brick disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+printf '\034' >&3            # the test image's disk brick breaks on Ctrl-\; Ctrl-U
+seen_re "brick disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" && printf '\025' >&3 \
     && seen "linux: the disk is back, so every file is saved to it again" \
     && type_line "dash -c 'seq 12000 > /back.txt; sync; cat /proc/bricks'" \
     && seen_re "disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
@@ -714,15 +724,32 @@ seen_re "brick disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
     && type_line "dash -c 'echo B2 \$(tail -1 /back.txt)'" && has "B2 12000" \
     && ok "a disk brick that breaks is started again, and the files are saved to it again" \
     || bad "a disk brick that breaks is started again, and the files are saved to it again"
-printf '\034\034\034\034' >&3    # broken four times: after three restarts it stays out
-seen_re "brick disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" \
+printf '\034\034\034\034' >&3  # broken four times: after three restarts it stays out
+seen_re "brick disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" && printf '\025' >&3 \
     && type_line "dash -c 'echo x > /x; sync; echo SY\"\"NC2 \$?; cat /proc/bricks'" && seen "SYNC2 0" \
     && seen_re "disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+" && seen "linux" \
+    && has "linux: the disk failed, so files are not saved from now on" \
     && ok "a brick that breaks a fourth time stays out, bare and /proc/bricks say why, and sync does not wait" \
     || bad "a brick that breaks a fourth time stays out, bare and /proc/bricks say why, and sync does not wait"
 type_line poweroff
 for _ in $(seq 100); do kill -0 $Q 2>/dev/null || break; sleep 0.1; done
 kill -0 $Q 2>/dev/null && bad "poweroff switches the machine off" || ok "poweroff switches the machine off"
+# a disk someone prepared: /back.txt's entry says it is a device. Only files and folders load.
+command cp --sparse=always "$T/disk.img" "$T/disk2.img" && python3 -c '
+import struct, sys
+d = open(sys.argv[1], "r+b"); h = d.read(512)
+o = (2 << 20) + ((1 << 30) if struct.unpack_from("<I", h, 16)[0] == 2 else 0)
+d.seek(o); b = d.read(1 << 30)
+e = b.find(b"/back.txt\0") - 24
+assert e > 0 and e % 8 == 0
+d.seek(o + e + 16); d.write(struct.pack("<I", 0x21B6))' "$T/disk2.img" \
+    && DISK="$T/disk2.img" boot "$T/bare.efi" && has "slop@" \
+    && has "linux: a file on the disk is damaged (a save cut short?), so it and those saved after it are gone" \
+    && type_line "dash -c 'echo T3 \$(cat /kept.txt) \$(test -e /back.txt && echo there || echo gone)'" \
+    && seen "T3 kept gone" \
+    && ok "an entry on the disk that is no file and no folder is not loaded" \
+    || bad "an entry on the disk that is no file and no folder is not loaded"
+rm -f "$T/disk2.img"
 # a save cut short: /back.txt's entry on the disk makes no sense now; /kept.txt, saved before it, stays.
 # /back.txt is 59 KB, too big for a hole a deleted file left before /kept.txt, so it comes after it.
 # The first sector names the region in use (dword 16: 2 for the second, which starts 1 GiB on).
@@ -832,8 +859,8 @@ printf q >&3
 echo "device_add usb-kbd,bus=xhci.0,port=1.4,id=k3" >&4
 count "usb: keyboard" 3 && ok "a keyboard plugged into a hub while SlopOS runs is found" \
     || bad "a keyboard plugged into a hub while SlopOS runs is found"
-printf '\035' >&3                # the test image's usb brick breaks on Ctrl-]
-seen_re "brick usb broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
+printf '\035' >&3            # the test image's usb brick breaks on Ctrl-]; Ctrl-U
+seen_re "brick usb broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" && printf '\025' >&3 \
     && count "usb: keyboard" 6 && seen "linux: the disk is back, so every file is saved to it again" \
     && keys e c h o spc u s b spc b a c k ret && seen "usb back" \
     && type_line "dash -c 'echo USB\"\"MARK > /ub.txt; sync; echo UB\"\"DONE'" && seen "UBDONE" \

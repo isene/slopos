@@ -3,7 +3,7 @@
 reads args
 
 // the first place (from 0) where a and b differ, or -1 when they are the same
-firstDiff(a : List[Int], b : List[Int]) : Int {
+firstDiff(a : Bytes, b : Bytes) : Int {
   n = a.length
   if b.length < n {
     n = b.length
@@ -19,10 +19,6 @@ firstDiff(a : List[Int], b : List[Int]) : Int {
   n
 }
 
-example firstDiff([1, 2, 3], [1, 2, 3]) == -1
-example firstDiff([1, 2, 3], [1, 5, 3]) == 1
-example firstDiff([1, 2], [1, 2, 3]) == 2
-
 main(sys) {
   if sys.args.length != 2 {
     sys.screen.error("usage: cmp file1 file2")
@@ -36,16 +32,8 @@ main(sys) {
       exit(2)
     }
   }
-  ab = sys.files.readBytes(an)
-  bb = sys.files.readBytes(bn)
-  a : List[Int] = []
-  for i in 0..ab.length {
-    a.push(ab.at(i))
-  }
-  b : List[Int] = []
-  for i in 0..bb.length {
-    b.push(bb.at(i))
-  }
+  a = sys.files.readBytes(an)
+  b = sys.files.readBytes(bn)
   d = firstDiff(a, b)
   if d < 0 {
     exit(0)

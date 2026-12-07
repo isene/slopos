@@ -276,6 +276,8 @@ screen_byte:
         mov esi, [sc_row]
         jmp screen_blank
 .to:    inc edx
+        cmp edx, eax            ; the cursor may wait past the last column
+        cmova edx, eax
         jmp screen_blank
 .all:   mov edx, eax
         jmp screen_blank
@@ -290,6 +292,8 @@ screen_byte:
         jmp screen_blank
 .elto:  mov edx, [sc_col]
         inc edx
+        cmp edx, [sc_cols]      ; the cursor may wait past the last column
+        cmova edx, [sc_cols]
         jmp screen_blank
 .sgr:   push rbx                ; colours: each number in turn
         xor ebx, ebx
@@ -526,6 +530,8 @@ screen_scroll:
         mov ecx, [sc_cols]
         mov eax, [sc_ink]
         rep stosd
+        jmp screen_redraw
+
 ; sc_picture: a PICTURE message. Copy the picture it lends to the screen, and the
 ; pointer over it. From then on a program draws the screen, so text stays away.
 sc_picture:
@@ -545,6 +551,10 @@ sc_picture:
         cmp r9d, [fb_w]
         cmova r9d, [fb_w]
         mov r10d, [sc_picp]
+        mov eax, r10d           ; no wider than one of its lines is long
+        shr eax, 2
+        cmp r9d, eax
+        cmova r9d, eax
         mov r11d, [fb_pitch]
         shl r11, 2
         mov rbx, PHYS
@@ -581,7 +591,16 @@ sc_pointer:
         mov [sc_ptrx], rax      ; and y
         mov rax, [rdi + 24]
         mov [sc_ptrw], rax      ; and its height
-        mov r9d, 1
+        mov eax, [sc_ptrw]      ; 1 to 256 each way, or it stays hidden: the size is a
+        dec eax                 ; program's word, and 0 would never end the loops below
+        cmp eax, 256
+        jae .hide
+        mov eax, [sc_ptrh]
+        dec eax
+        cmp eax, 256
+        jb .show
+.hide:  mov qword [sc_ptr], 0
+.show:  mov r9d, 1
         ; on into sc_paint
 
 ; sc_paint: r9d = 1: draw the pointer on the screen; 0: put back the picture under it.

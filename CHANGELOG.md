@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.0.131 (2026-12-07)
+
+Every brick was read line by line for bugs. These are fixed:
+
+- A program file that lies about its sizes is refused. Before, its
+  pieces could land on the base's memory.
+- The message a brick broke on still reaches the bricks after it.
+  Before, they never heard it: a key that broke one brick was lost.
+- A picture of no size, or of more than 8192 dots a side, is refused.
+  One of size 0 handed a program memory another program had used.
+- A file entry on the disk that is neither a file nor a folder is not
+  loaded. A prepared disk could plant a device that reaches the base.
+- A file that landed in the room of a larger, deleted one kept all of
+  that room at the next start. With 200 MB of it on a 256 MB machine,
+  no program could start. The start now trims each file to its bytes.
+- A write, a truncate or a move past all the room is refused, as are
+  negative places in a file. The size sum could wrap.
+- Only the DHCP server that gave the address may take it back, and
+  frames that claim to come from this machine itself are dropped.
+- When the disk brick is out for good, `sync` says so (EIO) and the
+  console says files are not saved from now on.
+- `cmp` reads files as bytes: two 2 MB files take 6 MB. Before, it
+  used half the memory and was ended.
+- The Atlas opens at a box from a link (`ATLAS.html#flows/f-5`) and
+  draws the splits the review proposes.
+
+## 0.0.130 (2026-12-07)
+
+- cp and tar no longer need 8 times a file's size in memory. They pass
+  a file's bytes on whole, with Simpler's new writeBytes for Bytes and
+  appendBytes. A 3 MB file took 38 MB, and now takes 5 MB; tar writes
+  an archive in parts as it goes.
+
 ## 0.0.129 (2026-12-07)
 
 - A power cut in the middle of a save no longer tears the saved files.

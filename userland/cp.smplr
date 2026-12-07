@@ -26,12 +26,7 @@ example last("a/b/c/") == "c"
 example last("f") == "f"
 
 one(files : Files, from : Str, to : Str) !IO {
-  b = files.readBytes(from)
-  out : List[Int] = []
-  for i in 0..b.length {
-    out.push(b.at(i))
-  }
-  files.writeBytes(to, out)
+  files.writeBytes(to, files.readBytes(from))
 }
 
 // tree copies the folder from and all in it to a new folder to.

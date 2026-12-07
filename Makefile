@@ -82,7 +82,7 @@ homefiles: files.list tools/mkfiles tools/mkhome build/ca-certificates.crt
 	tools/mkfiles build/homeall.list build/homefiles.asm
 	umask 077; nasm -f bin build/homefiles.asm -o build/homefiles
 
-build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/lo build/many build/flood build/unix build/nlink: build/%: test/%.asm
+build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/lo build/many build/flood build/unix build/nlink build/elfs: build/%: test/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $(LDTEST) $@.o -o $@
 

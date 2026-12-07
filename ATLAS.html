@@ -260,7 +260,7 @@ marker#arrow-legacy path { fill: var(--ink-muted); }
         <circle class="dot" cx="24" cy="20" r="2.1"/>
       </svg></span>
       <div><div class="crumbs"></div>
-      <h1>SlopOS Atlas<small>bricks, messages and the linux brick, 0.0.50</small></h1></div>
+      <h1>SlopOS Atlas<small>bricks, messages and the linux brick</small></h1></div>
     <nav id="tabs" aria-label="Views">
       <button data-view="system" aria-pressed="true">System map</button>
       <button data-view="linux" aria-pressed="false">Inside linux</button>
@@ -305,7 +305,7 @@ marker#arrow-legacy path { fill: var(--ink-muted); }
 // =====================================================================
 // ==== DATA BLOCK ====
 // atlas.py drops a system's own data in here. See DATA-FORMAT.md.
-// SlopOS 0.0.50, from the source: slopos.asm, bricks/*.asm, bricks.inc, types.inc.
+// SlopOS, from the source: slopos.asm, bricks/*.asm, bricks.inc, types.inc.
 const PART_BODIES = {};
 
 const T = (head, rows) => `<table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>` +
@@ -340,7 +340,7 @@ const SYSTEM = {
           ['sound', '158', 'the AC97 sound card', 'ROOM', 'SOUND, TICK'],
           ['net', '310', "QEMU's virtio network card, after linux", 'FRAME, SENT', 'IRQ, WIRE, its own FRAME'],
         ]) },
-    { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '13,731 lines · make bare, make desk',
+    { id: 'linux', kind: 'part', x: 480, y: 300, w: 520, h: 96, kicker: '14,020 lines · make bare, make desk',
       title: 'linux brick', sub: '124 Linux system calls and files, no driver',
       body: `<p>Makes SlopOS look like Linux to a program. It is 67% of all SlopOS code.</p>
         <p>It acts on START, KEY, FAULT, RESUME, SIZE, TICK, SCAN, MOUSE, DRIVE, DONE, ROOM, FRAME and SENT, and
@@ -468,16 +468,26 @@ const LEGO = {
       body: `<p>Nothing changes for programs. The system calls stay the same.</p>` },
     { id: 'g-files', kind: 'legacy', x: 40, y: 150, w: 360, h: 88, kicker: 'after tcpip',
       title: 'files brick', sub: 'paths, \\files, saved files',
-      body: `<p>About 1,500 lines. Each <code>open</code> and <code>stat</code> becomes a message and an
-        answer, and the program waits in between; a <code>read</code> needs none.</p>` },
-    { id: 'g-linux', kind: 'part', x: 480, y: 150, w: 520, h: 88, kicker: '13,731 lines, no driver left',
+      body: `<p>About 1,500 lines: the built-in list, the files programs make, path lookup, rename,
+        unlink, truncate and the disk save. Each <code>open</code> and <code>stat</code> becomes a
+        message and an answer, and the program waits in between.</p>
+        <p>The December 2026 review found most of its size bugs here (a write that ends past all
+        room, a read from before a file's start). A brick with checked sizes at its door, and
+        handles in place of addresses, removes that whole class.</p>` },
+    { id: 'g-linux', kind: 'part', x: 480, y: 150, w: 520, h: 88, kicker: '14,020 lines, no driver left',
       title: 'linux brick', sub: 'programs, memory, files, pipes, terminals, sockets',
       body: `<p>What stays is what makes it Linux to a program. It asks the drivers by message and
         never calls another brick.</p><p>About 7,000 lines once TCP/IP leaves too.</p>` },
     { id: 'g-tcp', kind: 'legacy', x: 1080, y: 150, w: 360, h: 88, kicker: 'after the walls',
       title: 'tcpip brick', sub: 'ARP, IPv4, TCP, UDP',
-      body: `<p>About 1,170 lines. The channel code calls <code>tcp_win</code> and <code>tcp_push</code>
-        directly today, so this cut is harder than the drivers.</p>` },
+      body: `<p>About 2,100 lines. The channel code calls <code>tcp_win</code> and <code>tcp_push</code>
+        directly today, so this cut is harder than the drivers.</p>
+        <p>The review's first choice: this is the code strangers on the network reach. As a brick
+        marked <code>RESTART</code>, a bad packet would cost the open connections; today it would
+        take the linux brick, and every program, with it.</p>
+        <p>Messages: <code>OPEN</code>, <code>BIND</code>, <code>LISTEN</code>, <code>CONNECT</code>,
+        <code>CLOSE</code>; <code>OUT</code> and <code>IN</code> lend bytes; <code>STATE</code> says
+        connected, accepted or failed.</p>` },
     { id: 'g-bus', kind: 'gateway', x: 40, y: 320, w: 1400, h: 88, kicker: 'one new rule, since 0.0.31',
       title: 'The bus', sub: 'a message may lend a buffer: the receiver uses it until it answers',
       body: `<p>Messages carry 24 bytes of data. A disk piece is 2 MiB, a picture several MiB, so the drivers
@@ -507,9 +517,38 @@ const LEGO = {
       title: 'usb brick', sub: 'the stick answers DISK',
       body: `<p>linux no longer calls <code>us_rw</code>, <code>us_sblk</code> or <code>us_wstart</code>;
         <code>DISK</code> messages reach them.</p>` },
+    { id: 'g-wlan', kind: 'legacy', x: 40, y: 650, w: 260, h: 96, kicker: 'from the wifi brick',
+      title: 'wlan brick', sub: 'joining a network, WPA2 keys',
+      body: `<p>The wifi brick does two jobs: it drives one family of Intel cards, and it speaks
+        802.11 and WPA2. The second job moves here, with <code>wpa.asm</code>, so a second card
+        needs a driver only.</p>
+        <p>Messages: the driver says <code>AIR</code>, <code>SCANNED</code>, <code>AIRSENT</code>;
+        wlan says <code>SCAN</code>, <code>TUNE</code>, <code>AIROUT</code>, <code>KEY</code>,
+        <code>LEAVE</code>.</p>` },
+    { id: 'g-stor', kind: 'legacy', x: 340, y: 650, w: 260, h: 96, kicker: 'from the usb brick',
+      title: 'storage brick', sub: 'the stick: DISK, DONE',
+      body: `<p>About 270 lines of the usb brick read and write the stick. They wait for the stick
+        inside one message, for seconds at worst. As a brick of its own it takes one step per
+        message, and a stick that stalls no longer costs the keyboard.</p>` },
+    { id: 'g-pic', kind: 'legacy', x: 640, y: 650, w: 260, h: 96, kicker: 'from the screen brick',
+      title: 'picture brick', sub: 'PICTURE, POINTER',
+      body: `<p>The screen brick draws text, and it copies the desktop's pictures. Split in two, a
+        bug in the picture half leaves the text console alive to say so.</p>` },
+    { id: 'g-keys', kind: 'legacy', x: 940, y: 650, w: 260, h: 96, kicker: 'from the keyboard brick',
+      title: 'keys brick', sub: 'SCAN in, KEY out',
+      body: `<p>The keyboard brick talks to the PS/2 chip and turns scan codes into keys. The
+        second half is the same for a USB keyboard, so it can be one brick both feed.</p>` },
+    { id: 'g-load', kind: 'legacy', x: 1240, y: 650, w: 200, h: 96, kicker: 'from the linux brick',
+      title: 'loader, memory, time', sub: 'three small bricks',
+      body: `<p>Three parts of the linux brick with a narrow door: the ELF loader
+        (<code>LOAD</code>, <code>LOADED</code>), the 2 MiB pieces of memory (<code>PIECE</code>,
+        <code>DROP</code>, <code>WIPE</code>), and sleeping (<code>SLEEP</code>, <code>WAKE</code>).</p>
+        <p>Signals, the table of programs and the open files stay together in linux.</p>` },
   ],
   edges: [
     ['g-progs', 'g-linux', 'system calls'],
+    ['g-usb', 'g-stor', 'splits', 'legacy'],
+    ['g-scr', 'g-pic', 'splits', 'legacy'],
     ['g-linux', 'g-files', 'open, read', 'legacy', { arc: 'above' }],
     ['g-linux', 'g-tcp', 'sockets', 'legacy', { arc: 'above' }],
     ['g-linux', 'g-bus', 'asks by message, lends buffers'],
@@ -865,6 +904,15 @@ try { savedTheme = localStorage.getItem('atlas_theme') || savedTheme; } catch (e
 setTheme(savedTheme);
 document.getElementById('theme').addEventListener('click', () => setTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'));
 render(TABS[0]);   // the first tab, whatever it is called
+// A link may name a view and a box: ATLAS.html#flows/f-5 opens "A brick crashes".
+function fromHash() {
+  const [v, id] = location.hash.slice(1).split('/');
+  if (!VIEWS[v]) return;
+  render(v);
+  if (id && model.byId[id]) select(id);
+}
+window.addEventListener('hashchange', fromHash);
+fromHash();
 
 // Drag the drawer's left edge to widen it; the width is remembered per browser.
 (function () {

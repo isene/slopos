@@ -104,14 +104,20 @@ header(name : Str, size : Int, dir : Bool, mtime : Int) : List[Int] {
 
 example header("a.txt", 5, false, 0).length == 512
 
-pad(out : List[Int]) {
-  while out.length % 512 != 0 {
+// n 0 bytes.
+zeros(n : Int) : List[Int] {
+  out : List[Int] = []
+  for i in 0..n {
     out.push(0)
   }
+  out
 }
 
-// path, which the archive calls name, and for a folder all that is in it.
-pack(out : List[Int], files : Files, screen : Screen, path : Str, name : Str, loud : Bool, now : Int) !IO {
+example zeros(3) == [0, 0, 0]
+
+// path, which the archive calls name, and for a folder all that is in it, added to the end of
+// archive. The value is the number of bytes added.
+pack(archive : Str, files : Files, screen : Screen, path : Str, name : Str, loud : Bool, now : Int) : Int !IO {
   if files.exists(path + "/") {
     folder = name
     if !folder.endsWith("/") {
@@ -120,7 +126,8 @@ pack(out : List[Int], files : Files, screen : Screen, path : Str, name : Str, lo
     if loud {
       screen.print(folder)
     }
-    add_all(out, header(folder, 0, true, now))
+    files.appendBytes(archive, header(folder, 0, true, now))
+    n = 512
     base = path
     if !base.endsWith("/") {
       base = base + "/"
@@ -130,9 +137,9 @@ pack(out : List[Int], files : Files, screen : Screen, path : Str, name : Str, lo
       if e.endsWith("/") {
         e = e.slice(0, e.length - 1)
       }
-      pack(out, files, screen, base + e, folder + e, loud, now)
+      n = n + pack(archive, files, screen, base + e, folder + e, loud, now)
     }
-    return
+    return n
   }
   if !files.exists(path) {
     fail("tar: no such file: " + path)
@@ -141,11 +148,11 @@ pack(out : List[Int], files : Files, screen : Screen, path : Str, name : Str, lo
     screen.print(name)
   }
   b = files.readBytes(path)
-  add_all(out, header(name, b.length, false, now))
-  for i in 0..b.length {
-    out.push(b.at(i))
-  }
-  pad(out)
+  files.appendBytes(archive, header(name, b.length, false, now))
+  files.appendBytes(archive, b)
+  p = (512 - b.length % 512) % 512
+  files.appendBytes(archive, zeros(p))
+  512 + b.length + p
 }
 
 // The text in n bytes from at, up to the first 0 byte.
@@ -260,11 +267,10 @@ unpack(files : Files, progs : Programs, screen : Screen, archive : Str, extract 
     if k > 0 {
       progs.run("mkdir", ["-p", name.slice(0, k)])
     }
-    bytes : List[Int] = []
-    for i in 0..size {
-      bytes.push(b.at(data + i))
+    if data + size > b.length {
+      fail("tar: the archive ends inside " + name)
     }
-    files.writeBytes(name, bytes)
+    files.writeBytes(name, b.slice(data, data + size))
     if !files.exists(name) {
       fail("tar: cannot write " + name)
     }
@@ -297,21 +303,18 @@ main(sys) {
     if o.rest.length == 0 {
       fail("tar: name what to pack")
     }
-    out : List[Int] = []
+    empty : List[Int] = []
+    sys.files.writeBytes(archive, empty)
+    total = 0
     for p in o.rest {
       name = p
       while name.startsWith("/") {
         name = name.slice(1)
       }
-      pack(out, sys.files, sys.screen, p, name, loud, sys.clock.now)
+      total = total + pack(archive, sys.files, sys.screen, p, name, loud, sys.clock.now)
     }
-    for i in 0..1024 {
-      out.push(0)
-    }
-    while out.length % 10240 != 0 {
-      out.push(0)
-    }
-    sys.files.writeBytes(archive, out)
+    // two 0 blocks end an archive, and it fills out to a record of 10240 bytes
+    sys.files.appendBytes(archive, zeros(1024 + (10240 - (total + 1024) % 10240) % 10240))
     if !sys.files.exists(archive) {
       fail("tar: cannot write " + archive)
     }

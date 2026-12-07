@@ -1357,7 +1357,12 @@ lx_sigone:
         jb .stk
         mov rsi, [rcx + P_SS]
         lea rsi, [rsi + rdx + 128]      ; its top, with no red zone to keep
-.stk:   sub rsi, 128 + 512      ; past the red zone, and room for the SSE registers
+.stk:   mov rdx, LX_VIRT + 4096 ; the stack pointer is the program's word: outside its
+        cmp rsi, rdx            ; room, the sums below would wrap around
+        jb .bad
+        cmp rsi, [lx_utop]
+        ja .bad
+        sub rsi, 128 + 512      ; past the red zone, and room for the SSE registers
         and rsi, -64
         mov r11, rsi            ; r11 = where they go
         sub rsi, SF_SIZE
@@ -1526,6 +1531,8 @@ lx_sigret:
         mov rdx, LX_VIRT
         cmp rsi, rdx
         jb .bad
+        cmp rsi, [lx_utop]
+        jae .bad
         lea rdx, [rsi + SF_SIZE]
         cmp rdx, [lx_utop]
         ja .bad
@@ -1547,6 +1554,8 @@ lx_sigret:
         mov rcx, LX_VIRT
         cmp rdx, rcx
         jb .bad
+        cmp rdx, [lx_utop]
+        jae .bad
         lea rcx, [rdx + 512]
         cmp rcx, [lx_utop]
         ja .bad
@@ -2236,6 +2245,9 @@ lx_wipe:
 .keep:  ret
 
 lx_mmap:                        ; mmap(addr, n, prot, flags, fd, offset)
+        mov rax, LX_TOP
+        cmp rsi, rax
+        ja lx_take.no
         lea rsi, [rsi + 0xFFF]
         and rsi, -0x1000        ; whole pages
         test r10d, 0x10         ; MAP_FIXED: just there
@@ -2336,8 +2348,10 @@ lx_mfixed:
 lx_take:
         call lx_owner           ; threads share one break
         mov rax, [rcx + P_BRK]
-        lea rdi, [rax + rsi]
         mov rdx, LX_STK
+        cmp rsi, rdx            ; more than a program's room: the sum below would wrap
+        ja .no
+        lea rdi, [rax + rsi]
         cmp rdi, rdx
         ja .no
         mov [rcx + P_BRK], rdi
@@ -3149,6 +3163,9 @@ lx_setfs:
         ret
 
 lx_random:                      ; getrandom(buf, n, flags): bytes from RDRAND, or on a CPU
+        mov eax, 1 << 25        ; 32 MiB a call at most, as on Linux: no interrupt
+        cmp rsi, rax            ; comes in while it fills
+        cmova rsi, rax
         mov rcx, rsi            ; without it xorshift bytes from the clock, which a
         cmp byte [lx_hwrand], 0 ; watcher could guess
         jne lx_hwrandom
@@ -3192,12 +3209,14 @@ lx_hwrandom:                    ; rcx bytes from RDRAND to rdi, 8 at a time
         ret
 
 lx_rdrand:                      ; rax = 8 bytes from RDRAND. It may say "none yet" for a
+        cmp byte [lx_hwrand], 0 ; (a CPU without it would fault on the instruction)
+        je .clk
         mov edx, 10             ; moment, so ask up to 10 times, as Intel says
 .a:     rdrand rax
         jc .r
         dec edx
         jnz .a
-        rdtsc                   ; still none: the clock, mixed with the last state
+.clk:   rdtsc                   ; still none: the clock, mixed with the last state
         shl rdx, 32
         or rax, rdx
         xor rax, [lx_seed]
@@ -3394,7 +3413,12 @@ lx_reboot:
 ; before the call: the save after the one that runs now, which may have missed some.
 lx_sync:
         cmp qword [lx_dnext], 0
+        jne .disk
+        cmp byte [lx_dfail], 0
         je lx_zero              ; no disk: the files live in memory only
+        mov rax, -5             ; the disk failed: EIO, each time
+        ret
+.disk:
         push rbx
         mov ebx, [lx_saves]
         inc ebx                 ; ebx = the save this call waits for
@@ -3479,7 +3503,8 @@ lx_clone:                       ; clone(flags, stack, ptid, ctid, tls)
 .ck2:   test edi, 0x100000      ; CLONE_PARENT_SETTID: written now
         jz .ck3
         UPTR rdx, lx_efault
-.ck3:   push rbx
+        mov eax, [rdx]          ; touched now: a bad address ends the caller before the
+.ck3:   push rbx                ; new thread holds a slot and files
         push r12
         push r13
         lea r12, [rsp + 32]     ; what lx_syscall saved: r10 r9 r8 rdx rsi rdi r11 rcx
@@ -3867,7 +3892,7 @@ lx_tgkill:                      ; tgkill(program, thread, signal): that one thre
         jle lx_einval
         mov edi, esi
         mov esi, edx
-        jmp lx_kill
+        jmp lx_skill            ; with kill's rule for a program that gave root up
 
 ; lx_killgrp: kill(0 or -group, signal), esi checked. Each program in the group gets
 ; the signal as from kill, the caller last, as its own may end it. kill(-1): ignored.
@@ -3961,6 +3986,13 @@ lx_kill:                        ; kill(pid, signal): the handler the program set
         je lx_zero
         cmp rax, [lx_cur]
         je lx_die
+        mov rdx, [lx_cur]       ; a thread of the caller's own program: the caller ends
+        test rdx, rdx           ; with it, and must not run on (no caller: a timer's signal)
+        jz .oth
+        mov edx, [rdx + P_TGID]
+        cmp edx, [rax + P_TGID]
+        je lx_die
+.oth:
         mov rdi, rax
         call lx_endgrp
         xor eax, eax
@@ -4132,6 +4164,84 @@ lx_execve:                      ; execve(path, words, settings): replace the pro
 .fail:  pop rcx
         ret
 
+; lx_elfok: rax = an ELF file, r11 = its length. CF = 1 unless all it says lies inside the
+; file and inside a program's room: the list of pieces, each piece's bytes in the file, the
+; room each piece asks for (with no sum that wraps around), and the name of its loader. A
+; file is whatever a program wrote, so nothing in it is taken on trust. Keeps rax rsi rdx r11.
+lx_elfok:
+        push rdx
+        cmp r11, 64
+        jb .bad
+        cmp dword [rax], 0x464C457F     ; 0x7F "ELF"
+        jne .bad
+        cmp word [rax + 18], 0x3E       ; for x86-64
+        jne .bad
+        xor r10d, r10d          ; a program with fixed addresses
+        cmp word [rax + 16], 2
+        je .ty
+        mov r10d, LX_VIRT + LX_ASLR     ; one that may go anywhere: up to LX_ASLR past
+        cmp word [rax + 16], 3
+        jne .bad
+.ty:    movzx edi, word [rax + 54]      ; the list: each line whole, all inside the file
+        cmp edi, 56
+        jb .bad
+        movzx ecx, word [rax + 56]
+        mov r8, [rax + 32]
+        cmp r8, r11
+        ja .bad
+        mov r9, r11
+        sub r9, r8
+        mov edx, ecx
+        imul rdx, rdi
+        cmp rdx, r9
+        ja .bad
+        add r8, rax
+.ph:    test ecx, ecx
+        jz .ok
+        mov r9, [r8 + 8]        ; where a piece's bytes are in the file, and how many
+        mov rdx, [r8 + 32]
+        cmp dword [r8], 1
+        je .in
+        cmp dword [r8], 3
+        jne .next
+        test rdx, rdx
+        jz .bad
+.in:    cmp r9, r11
+        ja .bad
+        push r11
+        sub r11, r9
+        cmp rdx, r11
+        pop r11
+        ja .bad
+        cmp dword [r8], 3
+        jne .mem
+        add r9, rax             ; the loader's name ends in a 0, inside the file
+        cmp byte [r9 + rdx - 1], 0
+        jne .bad
+        jmp .next
+.mem:   cmp rdx, [r8 + 40]      ; no more bytes than the room it asks for,
+        ja .bad
+        mov r9, [r8 + 16]       ; and that room lies in a program's
+        add r9, r10
+        jc .bad
+        cmp r9, LX_VIRT
+        jb .bad
+        mov rdx, LX_STK
+        cmp r9, rdx
+        jae .bad
+        sub rdx, r9
+        cmp [r8 + 40], rdx
+        ja .bad
+.next:  add r8, rdi
+        dec ecx
+        jmp .ph
+.ok:    clc
+        pop rdx
+        ret
+.bad:   stc
+        pop rdx
+        ret
+
 ; lx_check: rdi = a file's entry. rax = 0 if it is a program that fits here, else the
 ; error. Keeps rsi and rdx.
 lx_check:
@@ -4140,53 +4250,55 @@ lx_check:
         cmp dword [rdi + 16], DEV
         je .acc
         mov eax, [rdi + 20]
-        add rax, rdi            ; the file
-        cmp dword [rax], 0x464C457F     ; 0x7F "ELF"
-        jne .no
-        cmp word [rax + 18], 0x3E       ; for x86-64
-        jne .no
-        xor r10d, r10d          ; a program with fixed addresses
-        cmp word [rax + 16], 2
-        je .ty
-        mov r10d, LX_VIRT + LX_ASLR     ; one that may go anywhere: up to LX_ASLR past
-        cmp word [rax + 16], 3
-        jne .no
-.ty:    mov r8, [rax + 32]
+        add rax, rdi            ; the file,
+        mov r11, [rdi + 8]      ; and how long it is
+        call lx_elfok
+        jc .no
+        mov r8, [rax + 32]
         add r8, rax             ; its pieces
         movzx ecx, word [rax + 56]
 .ph:    test ecx, ecx
         jz .ok
-        cmp dword [r8], 3       ; the loader for shared libraries it names must be here
-        jne .ld
+        cmp dword [r8], 3       ; the loader for shared libraries it names must be here,
+        jne .next               ; and pass the same checks: execve places it too
         push rsi                ; execve still needs rsi and rdx
         push rdx
         push rax
         push rcx
+        push r8
         mov rdi, [r8 + 8]
         add rdi, rax
         call lx_find
-        pop rcx
         test rax, rax
+        jz .gone
+        mov r11, [rax + 8]
+        mov edi, [rax + 20]
+        add rax, rdi
+        call lx_elfok
+        jc .lbad
+        cmp word [rax + 16], 3  ; a loader goes where execve puts it
+        jne .lbad
+        pop r8
+        pop rcx
         pop rax
         pop rdx
         pop rsi
-        jz .noent
-.ld:    cmp dword [r8], 1
-        jne .next
-        mov r9, [r8 + 16]
-        add r9, r10
-        cmp r9, LX_VIRT
-        jb .no
-        add r9, [r8 + 40]
-        mov r11, LX_STK
-        cmp r9, r11
-        ja .no
 .next:  movzx r9d, word [rax + 54]
         add r8, r9
         dec ecx
         jmp .ph
 .ok:    xor eax, eax
         ret
+.gone:  add rsp, 16
+        pop rax
+        pop rdx
+        pop rsi
+        jmp .noent
+.lbad:  add rsp, 16
+        pop rax
+        pop rdx
+        pop rsi
+        jmp .no
 .acc:   mov rax, -13            ; EACCES
         ret
 .no:    mov rax, -8             ; ENOEXEC
@@ -4338,6 +4450,9 @@ lx_load:
         mov r10, r9
         call lx_span
         pop rbx
+        mov rax, LX_STK         ; the loader must end under the stack
+        cmp r9, rax
+        ja .no
 .end:   add r9, 0xFFF           ; memory for it and its stack comes as it is touched
         and r9, -0x1000
         mov rcx, [lx_cur]
@@ -5084,7 +5199,8 @@ lx_fcntl:                       ; fcntl(fd, cmd, arg)
 .setfl: and edx, 0x800
         mov [rax + F_FLAGS], edx
         jmp lx_zero
-.dupfd: cmp edx, LX_FDS
+.dupfd: mov edx, edx            ; the number is 32 bits: the rest of rdx is the program's
+        cmp edx, LX_FDS
         jae lx_einval
 .df:    cmp qword [rcx + P_FD + rdx * 8], 0
         je .dgot
@@ -5569,6 +5685,9 @@ lx_move:
         mov rax, [rbx + 8]
         cmp rdx, rax
         cmovb rdx, rax          ; at least what it has
+        mov rax, LX_RAM
+        cmp rdx, rax
+        ja .full                ; more than all the room: doubled, it would wrap
         lea rdx, [rdx * 2 + 4095]
         and rdx, -4096
         mov r12, [lx_ram_used]
@@ -5740,7 +5859,14 @@ lx_fwrite:                      ; a file: rax = it, rsi = buf, rdx = n
         mov rax, [rcx + 8]
         mov [rbx + F_POS], rax
 .at:    mov r8, [rbx + F_POS]
+        mov rax, LX_RAM         ; a write that starts, is longer or ends past all the
+        cmp r8, rax             ; room files have: no room. The sum once wrapped, and
+        ja .full                ; the file's room came out tiny or negative
+        cmp rdx, rax
+        ja .full
         add r8, rdx             ; where the write ends
+        cmp r8, rax
+        ja .full
         mov rax, lx_ram
         cmp rcx, rax
         jb .move                ; built in: it moves to memory
@@ -6386,6 +6512,8 @@ lx_pread:                       ; pread(fd, buf, n, offset): files only
         jz lx_ebadf
         cmp dword [rax + F_TYPE], FT_FILE
         jne lx_einval
+        test r10, r10           ; a place before the file's start read the brick's own
+        js lx_einval            ; memory, from before the file
         push qword [rax + F_POS]
         push rax
         mov [rax + F_POS], r10
@@ -6400,6 +6528,8 @@ lx_pwrite:                      ; pwrite(fd, buf, n, offset): files only
         jz lx_ebadf
         cmp dword [rax + F_TYPE], FT_FILE
         jne lx_einval
+        test r10, r10           ; a place before the file's start read the brick's own
+        js lx_einval            ; memory, from before the file
         push qword [rax + F_POS]
         push rax
         mov [rax + F_POS], r10
@@ -6564,8 +6694,15 @@ lx_sendmsg:                     ; sendmsg(fd, msg, flags): its buffers, and the 
         test r14, r14
         js .data
         mov r15, [rbx]
+        cmp r15, 16             ; its length: the header at least, and inside the
+        jb .data                ; control bytes the call names. 253 fds at most, as
+        cmp r15, [r13 + 40]     ; Linux: a length under 16 once came out as 2^62 fds
+        ja .data
         sub r15, 16
         shr r15, 2              ; how many fds
+        mov eax, 253
+        cmp r15, rax
+        cmova r15, rax
         add rbx, 16
 .fd:    test r15, r15
         jz .data
@@ -6604,6 +6741,9 @@ lx_sendmmsg:                    ; sendmmsg(fd, msgs, count, flags): sendmsg for 
         mov r12d, edi
         mov rbx, rsi
         mov r13d, edx
+        mov eax, 1024           ; as Linux: no more in one call
+        cmp r13d, eax
+        cmova r13d, eax
         xor r14d, r14d          ; sent
 .m:     cmp r14d, r13d
         jae .done
@@ -6997,6 +7137,9 @@ lx_ftruncate:                   ; ftruncate(fd, size): a file or shared memory g
 ; smaller size stay in its room, and a later write past the end zeroes them.
 .file:  test rsi, rsi
         js lx_einval
+        mov rdx, LX_RAM
+        cmp rsi, rdx
+        ja .big
         push rsi
         push qword [rax + F_POS]
         push qword [rax + F_FLAGS]
@@ -9387,6 +9530,7 @@ lx_dback:
         mov rax, [lx_now]
         inc rax
         mov [lx_dnext], rax     ; the saves start at the next tick
+        mov byte [lx_dfail], 0
         lea rsi, [lx_tback]
         mov edx, lx_tback_len
         jmp print
@@ -9447,7 +9591,13 @@ lx_done:
 .idle:  test eax, eax
         jz linux.ret
 lx_doff:
-        mov dword [lx_ddrive], 0
+        cmp qword [lx_dnext], 0
+        je .q
+        mov byte [lx_dfail], 1
+        lea rsi, [lx_dgone]
+        mov edx, lx_dgone_len
+        call print
+.q:     mov dword [lx_ddrive], 0
         mov qword [lx_dnext], 0
         mov byte [lx_fbusy], 0
         mov eax, [lx_saves]
@@ -9611,7 +9761,10 @@ lx_dload:
         setae byte [lx_dpp]
         xor eax, eax
         cmp dword [lx_dsec + 16], 2     ; 0: one region (old, or new); else 1 + the region
+        ja lx_dbad
         jne .r0
+        cmp byte [lx_dpp], 0    ; region 2 on a place with room for one: the saves would
+        je lx_dbad              ; write past its end
         mov eax, DK_REG
 .r0:    mov [lx_droff], rax
         mov dword [lx_fp], 0
@@ -9653,6 +9806,22 @@ lx_dpiece:                      ; the last piece came (eax = 0): on to the next
         jmp lx_go
 lx_dbad:                        ; it does not fit, or will not read: leave it be,
         mov dword [lx_ddrive], 0
+        xor ecx, ecx            ; the pieces read so far go back: their bytes would
+.gv:    mov rdx, [lx_rampd + rcx * 8]   ; follow the first new file as if they were files
+        test rdx, rdx
+        jz .gn
+        mov qword [lx_rampd + rcx * 8], 0
+        shr rdx, 21
+        and edx, 0x7FFFFFF
+        bts [lx_free], rdx
+        mov rax, rcx
+        shl rax, 21
+        sub rax, LX_RAM
+        invlpg [rax]
+.gn:    inc ecx
+        cmp ecx, LX_RAM >> 21
+        jb .gv
+        mov qword [lx_ram_used], 0
         mov rax, lx_ram         ; and start with no files made
         mov qword [rax], 0
         lea rsi, [lx_nodisk]
@@ -9832,6 +10001,13 @@ lx_dtidy:
         lea rdx, [rsi + rcx]
         cmp byte [rsi + 24], 0
         je .gone
+        mov eax, [rsi + 16]     ; one with a name is a folder or a file: programs make
+        cmp eax, DIR            ; nothing else, and an alias or a device from the disk
+        je .mok                 ; would let its writer reach the base's memory
+        and eax, ~0o777
+        cmp eax, 0x8000
+        jne .cut
+.mok:
         cmp dword [rsi + 24], '/tmp'
         jne .shm
         cmp byte [rsi + 28], '/'
@@ -9841,12 +10017,21 @@ lx_dtidy:
         jne .keep
         cmp byte [rsi + 32], '/'
         je .drop
-.keep:  cmp rsi, rdi
+.keep:  mov rax, [rsi + 8]      ; a file that landed in the room of a larger one that
+        add rax, 4095           ; went kept all of that room: it keeps what its bytes
+        and rax, -4096          ; need, and the rest goes back
+        add rax, RAM_HDR
+        cmp rax, rcx
+        jae .fits
+        mov rcx, rax
+        mov [rsi], rax
+.fits:  cmp rsi, rdi
         je .same
         rep movsb
+        mov rsi, rdx
         jmp .e
-.same:  mov rsi, rdx
-        mov rdi, rdx
+.same:  add rdi, rcx
+        mov rsi, rdx
         jmp .e
 .gone:  cmp dword [rsi + 16], TOMB      ; a built-in that went stays gone
         je .keep
@@ -9858,22 +10043,25 @@ lx_dtidy:
         mov edx, lx_dcut_len
         call print
         pop rdi
-        mov rsi, lx_ram
-        add rsi, [lx_ram_used]
-.end:   cmp rsi, rdi
-        je .hide
-        mov rax, rdi
-        mov rcx, lx_ram
-        sub rax, rcx
+.end:   mov rcx, lx_ram         ; the list ends at rdi, whatever the first sector says:
+        mov rsi, rcx            ; what follows in the pieces read is zeroed, as a new file
+        add rsi, [lx_ram_used]  ; expects of the room it lands in (a prepared disk could
+        mov rax, rdi            ; hide entries there). Only words not zero are written,
+        sub rax, rcx            ; so a clean piece does not count as changed
         mov [lx_ram_used], rax
-        lea rcx, [rsi + 8]      ; the list ends sooner: zero what was past its new end,
-        sub rcx, rdi            ; as a new file expects of the room it lands in
-        xor eax, eax
-        rep stosb
-        mov rcx, rdi            ; and the pieces wholly past it go back
-        mov rdi, [lx_ram_used]
-        mov rax, lx_ram
-        lea rdi, [rax + rdi + 8]
+        mov rdx, lx_ram
+        sub rsi, rdx
+        lea rcx, [rsi + 8 + 0x1FFFFF]
+        and rcx, -0x200000      ; the end of the pieces read, from lx_ram
+.zr:    cmp rax, rcx
+        jae .zd
+        cmp qword [rdx + rax], 0
+        je .zn
+        mov qword [rdx + rax], 0
+.zn:    add rax, 8
+        jmp .zr
+.zd:    add rcx, rdx
+        lea rdi, [rdi + 8]      ; and the pieces wholly past it go back
         call lx_give
 .hide:  mov rsi, lx_ram         ; each file made...
 .f:     cmp qword [rsi], 0
@@ -10111,7 +10299,19 @@ net_frame:
         jne .r
         cmp dword [rdi + 34], 0x44004300        ; from port 67 to 68 after a 20-byte
         je .dhcp                ; IP header: DHCP's answer
-.ip:    mov eax, [lx_me]
+.ip:    cmp byte [lx_inlo], 0
+        jne .to
+        mov eax, [rdi + 26]     ; from the network: never "from" the loop, everyone,
+        cmp al, 127             ; this machine or a group
+        je .r
+        cmp eax, -1
+        je .r
+        cmp eax, [lx_me]
+        je .r
+        and al, 0xF0
+        cmp al, 0xE0
+        je .r
+.to:    mov eax, [lx_me]
         cmp [rdi + 30], eax
         je .us
         cmp byte [lx_inlo], 0   ; to 127.x.x.x: from this machine only, never from
@@ -10539,7 +10739,7 @@ dh_in:
         mov ecx, [rsi + 2]
         cmp al, 1               ; the mask of our network
         jne .o54
-        mov [lx_mask], ecx
+        mov [lx_dhmask], ecx
         jmp .next
 .o54:   cmp al, 54
         jne .o3
@@ -10567,7 +10767,14 @@ dh_in:
         je .ack
         cmp r8b, 6
         jne .out
-        mov byte [lx_dhst], 1   ; NAK
+        cmp r9d, [lx_dhsrv]     ; NAK: from the server asked, while an ask is out. Any
+        jne .out                ; machine on the network could say it, and then hand
+        mov cl, [lx_dhst]       ; out its own gateway
+        cmp cl, 2
+        je .nak
+        cmp cl, 4
+        jne .out
+.nak:   mov byte [lx_dhst], 1
         jmp .ask
 .offer: cmp byte [lx_dhst], 1
         jne .out                ; the first offer only
@@ -10577,12 +10784,16 @@ dh_in:
 .ask:   mov dword [lx_dhwait], 2000
         pop rbx
         jmp dh_ask
-.ack:   mov cl, [lx_dhst]
+.ack:   cmp r9d, [lx_dhsrv]     ; from the server asked
+        jne .out
+        mov cl, [lx_dhst]
         cmp cl, 2
         je .yes
         cmp cl, 4
         jne .out
 .yes:   mov byte [lx_dhst], 3
+        mov ecx, [lx_dhmask]
+        mov [lx_mask], ecx
         call dh_half            ; ask to keep it when half the lease is gone
         jrcxz .due
         add rcx, [lx_now]
@@ -10681,12 +10892,58 @@ net_test:
         call dh_half
         cmp rcx, 3600000
         jne .bad
+        lea rdi, [nt_dh]        ; DHCP answers from a server never asked: a NAK while
+        mov byte [rdi + 14], 0x45       ; the address is kept, then a NAK and an ACK
+        mov byte [rdi + 42], 2          ; while an ask is out. Nothing may change
+        mov eax, [lx_dhxid]
+        mov [rdi + 46], eax
+        mov dword [rdi + 278], 0x63538263
+        mov dword [rdi + 282], 0x36060135       ; 53, 1, NAK; 54, 4, 2.2.2.2;
+        mov byte [rdi + 286], 4                 ; 1, 4, 255.0.0.0; the end
+        mov dword [rdi + 287], 0x02020202
+        mov word [rdi + 291], 0x0401
+        mov dword [rdi + 293], 0x000000FF
+        mov byte [rdi + 297], 255
+        movzx eax, byte [lx_dhst]
+        push rax
+        push qword [lx_dhsrv]
+        mov r13d, [lx_mask]
+        mov dword [lx_dhsrv], 0x01010101
+        mov bl, 3
+        call .try
+        jne .dhbad
+        mov bl, 2
+        call .try
+        jne .dhbad
+        mov byte [nt_dh + 284], 5
+        call .try
+        jne .dhbad
+        pop rax
+        mov [lx_dhsrv], eax
+        pop rax
+        mov [lx_dhst], al
         clc
         jmp .out
+.dhbad: pop rax
+        mov [lx_dhsrv], eax
+        pop rax
+        mov [lx_dhst], al
 .bad:   stc
 .out:   pop r13
         pop rbx
         ret
+.try:   mov [lx_dhst], bl       ; one DHCP answer in state bl: ZF if nothing changed
+        lea rdi, [nt_dh]
+        mov esi, 300
+        push rbx
+        push r13
+        call dh_in
+        pop r13
+        pop rbx
+        cmp [lx_dhst], bl
+        jne .t
+        cmp [lx_mask], r13d
+.t:     ret
 
 ; Frames for net_test, 42 bytes long: Ethernet, then an IPv4 header (its first byte,
 ; its length, its flags, and what to flip in its checksum, made right here), then 57th
@@ -10995,6 +11252,11 @@ net_tcpin:
 .wnd:   movzx eax, word [r13 + 14]
         xchg al, ah
         mov [rbx + TC_WND], eax
+        test eax, eax           ; a shut window, said by a peer that answers: it is
+        jnz .data               ; there, so keep asking at the slowest pace and do
+        cmp dword [rbx + TC_TRIES], 5   ; not give the connection up (an ssh stopped
+        jbe .data                       ; with Ctrl-S once lost it after two minutes)
+        mov dword [rbx + TC_TRIES], 5
 .data:  mov eax, [r13 + 4]
         bswap eax
         mov ecx, [rbx + TC_RCV]
@@ -12960,6 +13222,16 @@ lx_dflip:
         jmp lx_show
 
 lx_dcreate:                     ; CREATE_DUMB: height, width, bpp in; handle, pitch, size out
+        cmp dword [rdx + 8], 32 ; 32 bits a dot, and 1 to 8192 dots each way: a size of 0
+        jne lx_einval           ; (asked for, or wrapped to) once gave the program a piece
+        mov eax, [rdx]          ; of memory another program had used, not wiped
+        dec eax
+        cmp eax, 8192
+        jae lx_einval
+        mov eax, [rdx + 4]
+        dec eax
+        cmp eax, 8192
+        jae lx_einval
         mov ecx, 1
 .f:     imul eax, ecx, DB_SIZE
         lea rdi, [lx_dumb + rax]
@@ -13122,7 +13394,8 @@ lx_dfree:
 .nc:    mov rax, [rsi + DB_MO]
         cmp edi, [lx_fbshown]
         jne .un
-        xchg rax, [lx_fbdead]   ; it waits; one freed before it goes now
+        mov dword [lx_fbshown], 0       ; its number may go to a new picture, and freeing
+        xchg rax, [lx_fbdead]   ; that one must not free this; one freed before it goes now
         test rax, rax
         jz .r
 .un:    call mo_unref
@@ -13150,6 +13423,10 @@ lx_dcursor:
         lea rax, [lx_dumb + rax]
         cmp dword [rax + DB_USED], 0
         je .go
+        cmp dword [rax + DB_W], 256     ; a pointer is small: a bigger picture stays
+        ja .go                          ; hidden, as the screen brick paints it dot by dot
+        cmp dword [rax + DB_H], 256
+        ja .go
         mov rdx, [rax + DB_PHYS]
         mov esi, [rax + DB_PITCH]
         mov r8, [rax + DB_W]    ; and its height
@@ -13207,6 +13484,8 @@ lx_data:
 
 lx_noroom:      db "linux: no memory for programs", 10
 lx_noroom_len   equ $ - lx_noroom
+lx_dgone:       db "linux: the disk failed, so files are not saved from now on", 10
+lx_dgone_len    equ $ - lx_dgone
 lx_nodisk:      db "linux: the files on the disk will not load, so it stays as it is", 10
 lx_nodisk_len   equ $ - lx_nodisk
 lx_dcut:        db "linux: a file on the disk is damaged (a save cut short?), so it and those saved after it are gone", 10
@@ -13448,6 +13727,7 @@ lx_uname_f:
         LXF EXE, "/bin/flood", "build/flood"    ; a test of forged SYNs
         LXF EXE, "/bin/unix", "build/unix"      ; a test of Unix socket names
         LXF EXE, "/bin/nlink", "build/nlink"    ; a test of netlink
+        LXF EXE, "/bin/elfs", "build/elfs"      ; a test of program files that lie
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"
@@ -13513,6 +13793,12 @@ lx_uname_f:
         LXTXT "/etc/nsswitch.conf", {"hosts: files dns", 10}
         LXDEV FT_PROC + 13 * 256, "/etc/resolv.conf"
         LXF DIR, "/tmp"
+%ifdef TEST
+%ifndef DESK
+        LXF DIR, "/dev/dri"             ; test/elfs.asm asks the screen for pictures of
+        LXDEV FT_DRM, "/dev/dri/card0"  ; sizes that make no sense
+%endif
+%endif
 %ifdef DESK
         LXF DIR, "/dev/dri"
         LXDEV FT_DRM, "/dev/dri/card0"
@@ -13562,6 +13848,7 @@ lx_ofiles:      resb LX_FILES * F_SIZE
 %ifdef TEST
 nt_tcb: resb TC_SIZE            ; net_test's connection and TCP header
 nt_tcp: resb 20
+nt_dh:  resb 304                ; and its DHCP answer
 %endif
 lx_ptn:         resb 16         ; readlink: /dev/pts/N
 lx_floor:       resq 1          ; lx_find: .. goes no lower in lx_pbuf than this
@@ -13609,6 +13896,8 @@ lx_pass:        resb LX_PASS * PS_SIZE
 lx_mems:        resb LX_MEMS * MO_LEN
                 alignb 8
 lx_tcpdue:      resq 1          ; when the first TCP timer is due, 0 for none
+lx_dfail:       resb 1          ; 1: the disk in use failed, and sync says EIO
+lx_dhmask:      resd 1          ; the mask a DHCP answer names, kept once it is an ACK
 lx_dnext:       resq 1          ; when to save the files that changed, 0 for no disk
 lx_saves:       resd 1          ; how many saves have ended
 lx_swant:       resd 1          ; the last save a sync waits for

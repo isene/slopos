@@ -2,7 +2,7 @@
 
 A map of SlopOS: its parts, how a key press travels through them, how it
 compares with Linux and BSD, and where each file lives. It is kept up to
-date with each release (this is 0.0.50). [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
+date with each release. [ATLAS.html](https://raw.githack.com/isene/slopos/master/ATLAS.html)
 is the same map to click through, with the plan to split the linux brick.
 
 ## The picture
@@ -66,20 +66,21 @@ table). The base hands it only the types it hears.
 | Brick | Lines | What it owns |
 |-------|------:|--------------|
 | serial | 82 | the first serial port: `TEXT` out, `KEY` in |
-| screen | 777 | the screen UEFI handed over: draws `TEXT` in the 8x13 font, and the pictures and pointer frame lends with `PICTURE` and `POINTER` |
+| screen | 796 | the screen UEFI handed over: draws `TEXT` in the 8x13 font, and the pictures and pointer frame lends with `PICTURE` and `POINTER` |
 | keyboard | 209 | the PS/2 chip: `SCAN`, `KEY` and `MOUSE` |
 | usb | 1,732 | the xHCI USB chip: keyboards, mice, hubs, one stick |
 | timer | 119 | the PIT chip, or the HPET when the PIT stands still: a `TICK` 100 times a second |
 | quiet | 778 | cards no brick drives: asleep from the start; RC6 for Intel graphics (0x7Dxx); NVIDIA power cut (D3cold) on one laptop's firmware; started again if it breaks |
+| wifi | 2,251 | Intel wifi cards (iwlwifi): loads the firmware, scans, joins a WPA2 network (`wpa.asm` has the key math); no data path yet |
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 13,731 | Linux programs (below) |
+| linux | 14,020 | Linux programs (below) |
 | net | 315 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
-| spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
+| spin | 22 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 22,556 lines of assembly. The linux brick is
+The base and the bricks come to 22,875 lines of assembly. The linux brick is
 61% of them.
 
 ### A key press, step by step
@@ -131,22 +132,22 @@ when it ends. `reboot` and `poweroff` wait the same way, then call the base's
 | Start | finds memory, sets up the system call entry, starts the first program | 478 |
 | Running programs | `RESUME`, switching between programs, the 10 ms turn | 872 |
 | System calls | the table: 124 Linux calls, by Linux's own numbers; signals and their handlers | 1228 |
-| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1819 |
-| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 2368 |
-| Time | the clocks, `nanosleep` | 4514 |
-| Open files | the table of open files each program has | 4776 |
-| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 5103 |
-| Reading and writing | `read` and `write` for each kind of file | 6350 |
-| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 6816 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 8020 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 8422 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 8773 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 9335 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 9902 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 10039 |
-| Waiting on many files | `poll` and `epoll` | 12154 |
-| Device settings | `ioctl` for terminals, the screen and input | 12570 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 12843 |
+| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1828 |
+| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 2382 |
+| Time | the clocks, `nanosleep` | 4629 |
+| Open files | the table of open files each program has | 4891 |
+| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 5219 |
+| Reading and writing | `read` and `write` for each kind of file | 6476 |
+| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 6956 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 8163 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 8565 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 8916 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 9478 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 10090 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 10227 |
+| Waiting on many files | `poll` and `epoll` | 12416 |
+| Device settings | `ioctl` for terminals, the screen and input | 12832 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 13105 |
 
 ## Memory
 
@@ -181,6 +182,23 @@ memory. Three places bend that:
   linux brick checks every address a program hands it. The base and the
   bricks, though, all share the most trusted mode, so a brick with a bug
   can reach any memory.
+
+## Splits the December 2026 review proposes
+
+Each brick was read for bugs and for parts that could stand alone. None of these is
+done yet; ATLAS.html shows them under "Proposed bricks".
+
+| New brick | Cut from | Why |
+|-----------|----------|-----|
+| tcpip | linux | the code strangers on the network reach; as a `RESTART` brick a bad packet costs connections, not every program |
+| files | linux | paths, the files programs make and the disk save; sizes checked at one door |
+| loader, memory, time | linux | three parts with a narrow door: `LOAD`, `PIECE`, `SLEEP` |
+| wlan | wifi | joining and WPA2 apart from the card's driver, so a second card needs a driver only |
+| storage | usb | the stick takes one step per message, so a stick that stalls does not cost the keyboard |
+| picture | screen | a bug in the picture half leaves the text console alive |
+| keys | keyboard | scan codes to keys, the same for PS/2 and USB |
+
+quiet stays whole, and so do signals, the table of programs and the open files in linux.
 
 ## How Linux-like, how BSD-like
 
