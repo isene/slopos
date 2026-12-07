@@ -74,12 +74,12 @@ table). The base hands it only the types it hears.
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 13,287 | Linux programs (below) |
+| linux | 13,298 | Linux programs (below) |
 | net | 310 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 14 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 22,107 lines of assembly. The linux brick is
+The base and the bricks come to 22,118 lines of assembly. The linux brick is
 60% of them.
 
 ### A key press, step by step
@@ -141,12 +141,12 @@ when it ends. `reboot` and `poweroff` wait the same way, then call the base's
 | Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 7824 |
 | Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 8217 |
 | Sockets | Unix sockets, and TCP and UDP when there is a network card | 8568 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 9050 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 9516 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 9653 |
-| Waiting on many files | `poll` and `epoll` | 11721 |
-| Device settings | `ioctl` for terminals, the screen and input | 12137 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 12410 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 9060 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 9526 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 9663 |
+| Waiting on many files | `poll` and `epoll` | 11731 |
+| Device settings | `ioctl` for terminals, the screen and input | 12147 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 12420 |
 
 ## Memory
 

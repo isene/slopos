@@ -8599,8 +8599,10 @@ lx_socket:                      ; socket(domain, type, protocol)
 .af:    mov rax, -97            ; EAFNOSUPPORT
         ret
 
-; lx_name: rsi = a sockaddr_un, edx = its length, rdi = where to put the name.
-; A leading 0 (an abstract name) is dropped, so both kinds of X11 names meet.
+; lx_name: rsi = a sockaddr_un, edx = its length, rdi = where to put the name. A path
+; is made whole as lx_find makes it: from the program's folder, and inside the folder
+; chroot shut it in, so a jailed program reaches only names in its jail. An abstract
+; name (a leading 0) is kept as it is without the 0, so both kinds of X11 names meet.
 ; lx_dirof: rsi = a socket's name. rax = the entry of the folder it would be in, or 0
 ; when that folder is missing, so that no server can ever listen there.
 lx_dirof:
@@ -8615,10 +8617,10 @@ lx_dirof:
         jnz .c
         lea rax, [lx_nbuf + 1]
         cmp rdx, rax
-        jbe .yes                ; in the program's folder, or in /
+        jbe .yes                ; in /, or an abstract name with no /
         mov byte [rdx - 1], 0
         lea rdi, [lx_nbuf]
-        jmp lx_find
+        jmp lx_findr            ; a whole path: no chroot again
 .yes:   mov eax, 1
         ret
 
@@ -8627,8 +8629,16 @@ lx_name:
         sub edx, 2
         jle .end
         cmp byte [rsi], 0
-        jne .c
-        inc rsi
+        je .abs
+        push rdi
+        call .c                 ; the path as it came, then made whole in lx_pbuf
+        mov rdi, [rsp]
+        call lx_find
+        pop rdi
+        lea rsi, [lx_pbuf]
+        mov edx, 256
+        jmp .c
+.abs:   inc rsi
         dec edx
 .c:     mov ecx, 107
 .ch:    test edx, edx
@@ -13013,6 +13023,7 @@ lx_uname_f:
         LXF EXE, "/bin/lo", "build/lo"          ; a test of connections by 127.0.0.1
         LXF EXE, "/bin/many", "build/many"      ; a test of many pipes and connections
         LXF EXE, "/bin/flood", "build/flood"    ; a test of forged SYNs
+        LXF EXE, "/bin/unix", "build/unix"      ; a test of Unix socket names
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"

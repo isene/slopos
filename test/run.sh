@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/lo build/many build/flood build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/lo build/many build/flood build/unix build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -412,6 +412,9 @@ type_line "lo"
 seen "lo: yyyyyyy" \
     && ok "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing" \
     || bad "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing"
+type_line "unix"
+seen "unix: yyyy" && ok "a Unix socket name is a path from the program's folder, and a program in a chroot jail reaches only names inside it" \
+    || bad "a Unix socket name is a path from the program's folder, and a program in a chroot jail reaches only names inside it"
 type_line "many"
 seen "many: yy" && ok "50 pipes and 12 TCP connections stay open at once, and each carries its own bytes" \
     || bad "50 pipes and 12 TCP connections stay open at once, and each carries its own bytes"

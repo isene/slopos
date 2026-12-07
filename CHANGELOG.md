@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.119 (2026-12-07)
+
+- A Unix socket name is a path: one with no leading / starts in the
+  program's folder, and a program in a chroot jail reaches only names
+  inside the jail. Before, a jailed program could connect to any
+  server's socket outside it.
+
 ## 0.0.118 (2026-12-07)
 
 - MSG_DONTWAIT works: a send or receive with it gives EAGAIN instead
