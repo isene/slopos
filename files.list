@@ -6,3 +6,4 @@
 /usr/bin/xev
 /usr/bin/zenity
 /etc/fonts/fonts.conf
+build/ca-certificates.crt => /etc/ssl/certs/ca-certificates.crt   the roots TLS trusts: Mozilla's alone

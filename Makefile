@@ -57,26 +57,31 @@ window: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd $(DISK)
 userland:
 	for f in userland/*.smplr; do simpler build $$f -o programs/$$(basename $$f .smplr) || exit 1; done
 
-build/files: files.list tools/mkfiles
+# Mozilla's roots alone: this machine's bundle may hold roots added for one workplace
+build/ca-certificates.crt: $(wildcard /usr/share/ca-certificates/mozilla/*.crt)
+	mkdir -p build
+	cat /usr/share/ca-certificates/mozilla/*.crt > $@
+
+build/files: files.list tools/mkfiles build/ca-certificates.crt
 	mkdir -p build
 	tools/mkfiles files.list build/files.asm
 	nasm -f bin build/files.asm -o $@
 
 # test/run.sh boots with these: build/files and the files of test/files.list
-build/testfiles: files.list test/files.list test/hosts tools/mkfiles
+build/testfiles: files.list test/files.list test/hosts tools/mkfiles build/ca-certificates.crt
 	mkdir -p build
 	cat files.list test/files.list > build/test.list
 	tools/mkfiles build/test.list build/testfiles.asm
 	nasm -f bin build/testfiles.asm -o $@
 
 # your own settings for a stick only you use; CLAUDE=1 adds Claude Code and your login
-homefiles: files.list tools/mkfiles tools/mkhome
+homefiles: files.list tools/mkfiles tools/mkhome build/ca-certificates.crt
 	tools/mkhome $(if $(CLAUDE),--claude)
 	cat files.list build/home.list > build/homeall.list
 	tools/mkfiles build/homeall.list build/homefiles.asm
 	umask 077; nasm -f bin build/homefiles.asm -o build/homefiles
 
-build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm: build/%: test/%.asm
+build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge: build/%: test/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $(LDTEST) $@.o -o $@
 
@@ -89,7 +94,7 @@ $(ASMTOOLS) build/greet-session build/greet-auth: build/%: userland/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $@.o -o $@
 
-slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm $(ASMTOOLS)
+slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge $(ASMTOOLS)
 	nasm -f bin -dBARE slopos.asm -o $@
 	@$(FITS)
 

@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.104-blue)
+![Version](https://img.shields.io/badge/version-0.0.105-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -20,8 +20,9 @@ the whole CHasm desktop, with frame (the display server), tile (the
 window manager) and glass (the terminal), and Fe2O3 programs written in
 Rust: scribe (the editor), pointer (the file manager), tock (the
 calendar), astro and the CHasm configurators. Debian's own shell, dash,
-runs too, with its shared C library, and so do WebKit's test browser
-and gaze.
+runs too, with its shared C library, and so do WebKit's test browser,
+gaze and Syncthing, a Go program, put on the boot disk through
+`files.list`.
 
 It started as a question: can Claude Code write a working OS? The name is
 a joke on the "AI slop" fight. It does not try to save battery.
@@ -180,7 +181,7 @@ the file Linux runs.
 
 The brick loads bare at its usual address (`0x400000`) and starts it.
 When bare makes a system call, the CPU jumps into the brick, which
-answers 113 of them: keys for `read`, `TEXT` for `write`, a terminal for
+answers 136 of them: keys for `read`, `TEXT` for `write`, a terminal for
 `ioctl`, and files for `open`, `stat` and `getdents64`. bare runs until it
 waits for a key; then the loop goes on with other messages. A program that
 runs through a whole timer tick (10 ms) waits its turn too, so a thread
@@ -260,7 +261,17 @@ The brick plays the parts of Linux they use:
   a typed line waits for Enter and Backspace takes back a byte;
 - pipes, `poll`, the clock, and word when a child program ends;
 - signals with handlers (`sigaction`, `kill`): astro signals frame when
-  a new wallpaper is ready, and frame reads it;
+  a new wallpaper is ready, and frame reads it. A handler may run on a
+  stack of its own (`sigaltstack`). A CPU fault in a program (a bad
+  address, a division by zero) reaches its handler as `SIGSEGV`,
+  `SIGFPE` or `SIGILL`, which Go makes a panic; with no handler the
+  program ends and the console says where, as "linux: NAME broke: CPU
+  fault 14 at 0x18 ip 0x…";
+- `epoll` sets of up to 128 fds, with `EPOLLET`, which says each
+  change once, so Go's network code sleeps until something changes
+  (a read makes what comes next news again, as crossterm needs);
+- `/etc/ssl/certs/ca-certificates.crt`, Mozilla's roots for TLS, made
+  at build time from the building machine's copy of them;
 - groups of programs (`setpgid`, `setsid`) and `kill` of a whole group,
   so a log-out ends every program of the session; a closed glass sends
   `SIGHUP` to its bare, which saves its history and ends;

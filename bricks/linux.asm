@@ -84,7 +84,9 @@ P_SIGO   equ P_AINT + 8         ; dq: in rt_sigsuspend, the mask its handler's r
                                 ; brings back, with bit 8 (SIGKILL) set; 0 otherwise
 P_IMG    equ P_SIGO + 8         ; dq: where its program's own file (and ld.so) ends in
                                 ; memory; madvise keeps what is below it
-P_SIZE   equ (P_IMG + 8 + 63) / 64 * 64
+P_SS     equ P_IMG + 8          ; dq: the stack its handlers run on (sigaltstack)
+P_SSZ    equ P_SS + 8           ; dq: and its size, 0 for none
+P_SIZE   equ (P_SSZ + 8 + 63) / 64 * 64
 ; A signal's frame on a program's stack, as Linux lays it out (rt_sigframe): the
 ; restorer's address, the ucontext (its registers at +40, its mask at +296), a siginfo
 SF_UC    equ 8
@@ -103,9 +105,9 @@ F_A      equ 16                 ; dq: the file's entry, a channel, a terminal...
 F_B      equ 24                 ; dq: a second channel, a listener
 F_FLAGS  equ 32                 ; dd: O_NONBLOCK
 F_PKT    equ 36                 ; dd: 1 for a socket that keeps packets apart
-F_EP     equ 40                 ; epoll: EP_N watched fds (fd + 1, events, data)
-F_TCB    equ 40                 ; a TCP socket: dd its connection + 1 (no socket has F_EP)
-EP_N     equ 5
+F_TCB    equ 40                 ; a TCP socket: dd its connection + 1
+EP_N     equ 128                ; fds one epoll set watches (fd + 1, events, data)
+EP_SETS  equ 32                 ; epoll sets at once, in lx_epool (an epoll's F_A)
 F_SIZE   equ 128
 FT_TTY   equ 1                  ; the console
 FT_FILE  equ 2                  ; a built-in file or folder (F_A: its entry)
@@ -940,17 +942,132 @@ lx_nap: mov rcx, [lx_cur]       ; rax = the latest time to wake (ms), 0 for no l
         mov dword [rcx + P_STATE], SLEEP
         jmp lx_leave
 
-; A CPU fault while a program ran: end that program and say so.
+; A CPU fault while a program ran. One in its own code that its handler catches becomes
+; a signal, as on Linux: SIGSEGV for a bad address, SIGFPE for a division by zero,
+; SIGILL for an unknown instruction. Go makes a nil pointer a panic so, which fmt
+; recovers from. Else the program ends and the console says so.
 lx_caught:
-        mov rbx, [lx_cur]
+        test byte [rsp + 24], 3 ; cs: the program's own code?
+        jz .end
+        cmp byte [lx_over], 0   ; out of memory: it ends
+        jne .end
+        mov eax, [rsp]          ; the fault
+        mov ecx, 11             ; SIGSEGV for 13 and 14
+        cmp eax, 14
+        je .sig
+        cmp eax, 13
+        je .sig
+        mov ecx, 8              ; SIGFPE for 0
+        test eax, eax
+        jz .sig
+        mov ecx, 4              ; SIGILL for 6
+        cmp eax, 6
+        jne .end
+.sig:   mov rax, cr2            ; before a page of the frame faults anew
+        mov [lx_fcr2], rax
+        mov rax, rsp            ; off the interrupt stack, which the next fault (a page
+        mov rsp, [lx_cur]       ; of the stack the frame goes on) starts again, onto
+        mov rsp, [rsp + P_KTOP] ; this thread's own, free while it ran in ring 3
+        push qword [rax + 48]   ; the fault's frame: ss, rsp, flags, cs, rip, error, fault
+        push qword [rax + 40]
+        push qword [rax + 32]
+        push qword [rax + 24]
+        push qword [rax + 16]
+        push qword [rax + 8]
+        push qword [rax]
+        push qword [rax + 40]   ; then a system call's, as lx_sigone reads it
+        push qword [rax + 16]
+        push r11
+        push rdi
+        push rsi
+        push rdx
+        push r8
+        push r9
+        push r10
+        lea r8d, [rcx - 1]      ; r8 = the signal - 1
+        mov rcx, [lx_cur]
+        bt qword [rcx + P_SIGM], r8     ; blocked, or no handler: it ends, as on Linux
+        jc .back
+        imul r9, r8, 24
+        lea r9, [rcx + P_SIGH + r9]
+        cmp qword [r9], 1
+        jbe .back
+        mov r10, [fault_rax]
+        call lx_sigone
+        mov rsi, [rsp + 64]     ; the frame: what lx_sigone could not know
+        mov rax, [fault_rcx]
+        mov [rsi + SF_SC + 112], rax    ; rcx
+        mov rax, [rsp + 104]
+        mov [rsi + SF_SC + 136], rax    ; flags
+        mov rax, [rsp + 80]
+        mov [rsi + SF_SC + 152], rax    ; error code
+        mov rax, [rsp + 72]
+        mov [rsi + SF_SC + 160], rax    ; trap number
+        mov edx, eax
+        mov rax, [rsp + 88]     ; si_addr: where it was, for 0 and 6
+        mov ecx, 1              ; FPE_INTDIV
+        test edx, edx
+        jz .info
+        mov ecx, 2              ; ILL_ILLOPN
+        cmp edx, 6
+        je .info
+        xor eax, eax
+        mov ecx, 0x80           ; SI_KERNEL, for 13
+        cmp edx, 13
+        je .info
+        mov rax, [lx_fcr2]      ; 14: what it touched
+        mov [rsi + SF_SC + 176], rax
+        mov ecx, [rsp + 80]
+        and ecx, 1
+        inc ecx                 ; SEGV_MAPERR, or SEGV_ACCERR when the page was there
+.info:  mov [rsi + SF_INFO + 8], ecx
+        mov [rsi + SF_INFO + 16], rax
+        mov rax, [rsp + 56]     ; into the handler, on the frame
+        mov [rsp + 88], rax
+        mov rax, [rsp + 64]
+        mov [rsp + 112], rax
+        and qword [rsp + 104], ~0x500   ; no DF, no TF
+        pop r10
+        pop r9
+        pop r8
+        pop rdx
+        pop rsi
+        pop rdi
+        pop r11
+        add rsp, 32             ; to the rip of the fault's frame
+        mov rcx, [fault_rcx]
+        xor eax, eax
+        iretq
+.back:  add rsp, 72             ; to the copy of the fault's frame
+.end:   mov rbx, [lx_cur]
         test rbx, rbx
         jz fault.unplug         ; the brick itself broke
         mov esi, [rsp]
+        mov r13, [rsp + 16]     ; where it was
+        mov r14, cr2            ; and what a page fault touched
         lea rsp, [lx_kstack_top]
         push rsi
+        lea rdi, [lx_ftxt]      ; " broke: CPU fault 14 at 0x... ip 0x...", as Linux
+        lea rsi, [lx_broke]     ; logs a segfault
+        call lx_cat
+        mov eax, [rsp]
+        call lx_dec
+        cmp dword [rsp], 14
+        jne .ip
+        lea rsi, [lx_fat]
+        call lx_cat
+        mov rax, r14
+        mov ecx, 12
+        call lx_hex
+.ip:    lea rsi, [lx_fip]
+        call lx_cat
+        mov rax, r13
+        mov ecx, 12
+        call lx_hex
+        mov byte [rdi], 0
         mov rdi, rbx
-        lea rsi, [lx_broke]
-        mov edx, [rsp]
+        lea rsi, [lx_ftxt]
+        mov edx, -1
         mov r12d, 11            ; as if killed by SIGSEGV
         movzx eax, byte [lx_over]
         test eax, eax
@@ -1074,7 +1191,9 @@ lx_syscall:
 .efault: mov rax, -14           ; EFAULT
         jmp .back
 .nosys: mov rax, -38            ; ENOSYS: not here
-.back:  mov rcx, [lx_cur]       ; a signal waits: its handler may run first
+.back:  cmp rax, -11            ; EAGAIN: what the fd in rdi has is new again to
+        je .again               ; epoll's EPOLLET
+.chk:   mov rcx, [lx_cur]       ; a signal waits: its handler may run first
         cmp qword [rcx + P_SIGP], 0
         jne .sig
 .ret:   pop r10
@@ -1090,6 +1209,16 @@ lx_syscall:
         o64 sysret              ; back to ring 3
 .sig:   call lx_sigdo
         jmp .ret
+.again: push rax
+        mov edi, [rsp + 48]     ; rdi as the call got it
+        call lx_fd
+        test rax, rax
+        jz .ag
+        sub rax, lx_ofiles
+        shr eax, 7
+        mov word [lx_fseen + rax * 2], 0
+.ag:    pop rax
+        jmp .chk
 
 ; lx_sigdo: on the way back from a system call, a signal waits for this thread. If
 ; it does not block it, a frame on the program's stack keeps where the call returns
@@ -1102,18 +1231,33 @@ lx_sigdo:
         mov rdx, [rcx + P_SIGM]
         not rdx
         and rdx, [rcx + P_SIGP]
-        jz .r                   ; blocked: it waits
+        jz lx_sigone.r          ; blocked: it waits
         bsf r8, rdx             ; r8 = the signal - 1
         btr [rcx + P_SIGP], r8
         imul r9, r8, 24
         lea r9, [rcx + P_SIGH + r9]     ; r9 = its handler
+
+; lx_sigone: the same for one signal: r8 = it - 1, r9 = its handler's slot, rcx = the
+; thread, r10 = the program's rax. lx_caught comes in here for a CPU fault.
+lx_sigone:
         mov rdx, [r9]
         cmp rdx, 1
         jbe .r                  ; set back to SIG_DFL or SIG_IGN since: dropped
         cmp rdx, [lx_utop]
         jae .bad                ; sysret to it would fault in ring 0
-        mov rsi, [rsp + 72]     ; the program's stack, past its red zone
-        sub rsi, 128 + 512      ; and room for the SSE registers
+        mov rsi, [rsp + 72]     ; the program's stack
+        bt dword [r9 + 8], 27   ; SA_ONSTACK: on the thread's own stack for handlers,
+        jnc .stk                ; when it has one and is not on it already
+        mov rdx, [rcx + P_SSZ]
+        test rdx, rdx
+        jz .stk
+        lea rax, [rsi - 1]
+        sub rax, [rcx + P_SS]
+        cmp rax, rdx
+        jb .stk
+        mov rsi, [rcx + P_SS]
+        lea rsi, [rsi + rdx + 128]      ; its top, with no red zone to keep
+.stk:   sub rsi, 128 + 512      ; past the red zone, and room for the SSE registers
         and rsi, -64
         mov r11, rsi            ; r11 = where they go
         sub rsi, SF_SIZE
@@ -1135,7 +1279,14 @@ lx_sigdo:
         fxsave64 [r11]
         mov rdx, [r9 + 16]
         mov [rsi], rdx          ; the restorer, which calls rt_sigreturn
-        mov byte [rsi + SF_UC + 24], 2  ; uc_stack.ss_flags: SS_DISABLE
+        mov rdx, [rcx + P_SS]   ; uc_stack: the handlers' stack
+        mov [rsi + SF_UC + 16], rdx
+        mov rdx, [rcx + P_SSZ]
+        mov [rsi + SF_UC + 32], rdx
+        test rdx, rdx
+        jnz .ss
+        mov byte [rsi + SF_UC + 24], 2  ; SS_DISABLE: none
+.ss:
         mov rdx, [rsp + 24]
         mov [rsi + SF_SC], rdx          ; r8
         mov rdx, [rsp + 16]
@@ -1206,6 +1357,46 @@ lx_sigold:
         mov rdx, [rcx + P_SIGO]
         btr rdx, 8
         mov qword [rcx + P_SIGO], 0
+.r:     ret
+
+; sigaltstack(new, old): the stack this thread's handlers run on when they ask for it
+; (SA_ONSTACK). Go gives each thread one and checks that its signals arrive there.
+lx_sigstack:
+        mov rcx, [lx_cur]
+        mov r8, [rsp + 72]      ; the program's stack pointer
+        mov r9, [rcx + P_SS]
+        mov r10, [rcx + P_SSZ]
+        xor r11d, r11d          ; SS_ONSTACK (1) while it runs on it
+        lea rax, [r8 - 1]
+        sub rax, r9
+        cmp rax, r10
+        setb r11b
+        test rsi, rsi
+        jz .new
+        mov [rsi], r9
+        mov eax, 2              ; SS_DISABLE when there is none
+        test r10, r10
+        cmovnz eax, r11d
+        mov [rsi + 8], rax
+        mov [rsi + 16], r10
+.new:   test rdi, rdi
+        jz lx_zero
+        mov rax, -1             ; EPERM: not while on it
+        test r11d, r11d
+        jnz .r
+        test dword [rdi + 8], 2 ; SS_DISABLE
+        jnz .off
+        mov rdx, [rdi + 16]
+        mov rax, -12            ; ENOMEM: smaller than MINSIGSTKSZ
+        cmp rdx, 2048
+        jb .r
+        mov rax, [rdi]
+        mov [rcx + P_SS], rax
+        mov [rcx + P_SSZ], rdx
+        xor eax, eax
+        ret
+.off:   mov qword [rcx + P_SSZ], 0
+        xor eax, eax
 .r:     ret
 
 ; rt_sigsuspend(set, size): wait with set as the mask until a signal comes that it
@@ -1428,7 +1619,8 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 121, lx_getpgid
         LXSYS 124, lx_getpgid  ; getsid
         LXSYS 130, lx_sigsusp, 1
-        LXSYS 131, lx_zero     ; sigaltstack
+        LXSYS 131, lx_sigstack, 3
+        LXSYS 141, lx_zero     ; setpriority: one priority for all
         LXSYS 137, lx_statfs, 3
         LXSYS 138, lx_statfs, 2 ; fstatfs
         LXSYS 157, lx_zero     ; prctl
@@ -1461,9 +1653,18 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 283, lx_timerfd
         LXSYS 286, lx_timerset, 12
         LXSYS 319, lx_memfd, 1    ; memfd_create
+        LXSYS 299, lx_recvmmsg, 2
         LXSYS 307, lx_sendmmsg, 2
         LXSYS 257, lx_openat, 2
+        LXSYS 258, lx_mkdirat, 2
+        LXSYS 260, lx_zero     ; fchownat
         LXSYS 262, lx_fstatat, 6
+        LXSYS 263, lx_unlinkat, 2
+        LXSYS 264, lx_renameat, 10
+        LXSYS 267, lx_readlinkat, 6
+        LXSYS 268, lx_zero     ; fchmodat
+        LXSYS 269, lx_faccessat, 2
+        LXSYS 316, lx_renameat2, 10
         LXSYS 302, lx_prlimit, 12
         LXSYS 271, lx_ppoll, 5
         dd -1
@@ -2107,6 +2308,7 @@ lx_newproc:
         mov qword [rdx + P_UT], 0
         mov qword [rdx + P_ST], 0
         mov qword [rdx + P_ALARM], 0    ; a child starts with no alarm
+        mov qword [rdx + P_SSZ], 0      ; and no stack for its handlers
         mov qword [rdx + P_AINT], 0
         mov dword [rdx + P_HELD], 0
         inc dword [lx_nextpid]
@@ -3385,6 +3587,7 @@ lx_load:
         lea rbx, [rsi + rax]    ; the ELF file
         lea rsi, [rsi + 24]     ; its path, kept whole for /proc/self/exe
         mov rdi, [lx_cur]       ; handlers pointed into the old program: SIG_DFL
+        mov qword [rdi + P_SSZ], 0      ; and so did their stack
         lea rdi, [rdi + P_SIGH] ; again, but SIG_IGN stays, as on Linux
         mov ecx, 31
 .sr:    cmp qword [rdi], 1
@@ -3985,7 +4188,11 @@ lx_fput:
         je .mem
         cmp eax, FT_DSP
         je sd_queue             ; what is left plays
+        cmp eax, FT_EPOLL
+        je .ep
 .r:     ret
+.ep:    mov byte [lx_epuse + rcx], 0    ; its set is free again
+        ret
 .file:  mov rax, rcx            ; a file deleted while open goes now
         jmp lx_gone
 .mem:   mov rax, rcx
@@ -4856,14 +5063,70 @@ lx_eisdir:
         mov rax, -21            ; EISDIR
         ret
 
-lx_openat:                      ; openat(folder, path, flags): from the working folder only
+; The *at calls name a path from a folder fd. Go's os package makes them all, and
+; glibc's open and stat are openat and newfstatat.
+
+; lx_atpath: edi = an *at call's folder fd, rsi = its path. rsi = the path to use: the
+; same when it starts with / or the folder is the working one (AT_FDCWD), else the
+; folder's path, a /, and it, in the 256 bytes at r11. CF and rax = -errno when edi is
+; no open folder or the whole is too long. Changes rax, rcx, rdi, r9.
+lx_atpath:
         cmp edi, -100           ; AT_FDCWD
-        je .ok
+        je .as
         cmp byte [rsi], '/'
-        jne lx_einval
-.ok:    mov rdi, rsi
+        je .as
+        call lx_fd
+        test rax, rax
+        jz .badf
+        cmp dword [rax + F_TYPE], FT_FILE
+        jne .notdir
+        mov rcx, [rax + F_A]
+        cmp dword [rcx + 16], DIR
+        jne .notdir
+        add rcx, 24             ; the folder's path
+        mov rdi, r11
+        lea r9, [r11 + 255]     ; the last byte, kept for the 0
+.f:     mov al, [rcx]
+        test al, al
+        jz .sl
+        cmp rdi, r9
+        jae .long
+        stosb
+        inc rcx
+        jmp .f
+.sl:    cmp rdi, r9
+        jae .long
+        mov al, '/'
+        stosb
+.p:     lodsb
+        test al, al
+        jz .end
+        cmp rdi, r9
+        jae .long
+        stosb
+        jmp .p
+.end:   stosb
+        mov rsi, r11
+.as:    clc
+        ret
+.badf:  mov rax, -9             ; EBADF
+        stc
+        ret
+.notdir: mov rax, -20           ; ENOTDIR
+        stc
+        ret
+.long:  mov rax, -36            ; ENAMETOOLONG
+        stc
+        ret
+
+lx_openat:                      ; openat(folder, path, flags)
+        lea r11, [lx_atb]
+        call lx_atpath
+        jc .r
+        mov rdi, rsi
         mov rsi, rdx
         jmp lx_open
+.r:     ret
 
 lx_fstatat:                     ; newfstatat(folder, path, buf, flags)
         test r10d, 0x1000       ; AT_EMPTY_PATH with no path: the folder's own file
@@ -4872,13 +5135,69 @@ lx_fstatat:                     ; newfstatat(folder, path, buf, flags)
         jne .path
         mov rsi, rdx
         jmp lx_fstat
-.path:  cmp edi, -100           ; AT_FDCWD
-        je .ok
-        cmp byte [rsi], '/'
-        jne lx_einval
-.ok:    mov rdi, rsi
+.path:  lea r11, [lx_atb]
+        call lx_atpath
+        jc .r
+        mov rdi, rsi
         mov rsi, rdx
         jmp lx_stat
+.r:     ret
+
+lx_mkdirat:                     ; mkdirat(folder, path, mode)
+        lea r11, [lx_atb]
+        call lx_atpath
+        jc .r
+        mov rdi, rsi
+        mov rsi, rdx
+        jmp lx_mkdir
+.r:     ret
+
+lx_unlinkat:                    ; unlinkat(folder, path, flags): AT_REMOVEDIR for a folder
+        lea r11, [lx_atb]
+        call lx_atpath
+        jc .r
+        mov rdi, rsi
+        test edx, 0x200
+        jnz lx_rmdir
+        jmp lx_unlink
+.r:     ret
+
+lx_renameat2:                   ; renameat2(folder, old, folder, new, flags): no flags
+        test r8d, r8d
+        jnz lx_einval
+lx_renameat:                    ; renameat(folder, old, folder, new)
+        push rdx
+        lea r11, [lx_atb]
+        call lx_atpath
+        pop rdi
+        jc .r
+        push rsi                ; the old path
+        mov rsi, r10
+        lea r11, [lx_atb2]
+        call lx_atpath
+        pop rdi
+        jc .r
+        jmp lx_rename
+.r:     ret
+
+lx_readlinkat:                  ; readlinkat(folder, path, buf, size)
+        lea r11, [lx_atb]
+        call lx_atpath
+        jc .r
+        mov rdi, rsi
+        mov rsi, rdx
+        mov rdx, r10
+        jmp lx_readlink
+.r:     ret
+
+lx_faccessat:                   ; faccessat(folder, path, mode)
+        lea r11, [lx_atb]
+        call lx_atpath
+        jc .r
+        mov rdi, rsi
+        mov rsi, rdx
+        jmp lx_access
+.r:     ret
 
 lx_prlimit:                     ; prlimit64(pid, what, new, old): no limits but these
         test r10, r10
@@ -5234,6 +5553,10 @@ lx_read:                        ; read(fd, buf, n)
 .from:  call lx_fd              ; recvfrom(fd, buf, n, flags, addr, len) comes in here
         test rax, rax
         jz lx_ebadf
+        mov rcx, rax            ; for EPOLLET, what is there after a read is news
+        sub rcx, lx_ofiles      ; (crossterm reads one key, then waits again)
+        shr ecx, 7
+        and byte [lx_fseen + rcx * 2], ~0x41 & 0xFF     ; POLLIN, POLLRDNORM
         mov ecx, [rax + F_TYPE]
         lea rdi, [lx_rtab]
         jmp [rdi + rcx * 8]
@@ -5454,6 +5777,48 @@ lx_sendmmsg:                    ; sendmmsg(fd, msgs, count, flags): sendmsg for 
         jz .out
 .done:  mov eax, r14d
 .out:   pop r14
+        pop r13
+        pop r12
+        pop rbx
+        ret
+
+lx_recvmmsg:                    ; recvmmsg(fd, msgs, count, flags, time): recvmsg for
+        push rbx                ; the first, then for each that waits already. QUIC
+        push r12                ; reads its datagrams so.
+        push r13
+        push r14
+        push r15
+        mov r12d, edi
+        mov rbx, rsi
+        mov r13d, edx
+        mov r15d, r10d
+        xor r14d, r14d          ; received
+.m:     cmp r14d, r13d
+        jae .done
+        test r14d, r14d
+        jz .get
+        mov edi, r12d           ; after the first: only one that is there now
+        call lx_fd
+        test rax, rax
+        jz .done
+        call lx_ready
+        test al, 1              ; POLLIN
+        jz .done
+.get:   mov edi, r12d
+        mov rsi, rbx
+        mov edx, r15d
+        call lx_recvmsg
+        test rax, rax
+        js .err
+        mov [rbx + 56], eax     ; msg_len
+        add rbx, 64
+        inc r14d
+        jmp .m
+.err:   test r14d, r14d
+        jz .out
+.done:  mov eax, r14d
+.out:   pop r15
+        pop r14
         pop r13
         pop r12
         pop rbx
@@ -6333,12 +6698,12 @@ lx_ppci:
         pop rbx
         ret
 
-; lx_hex: write the low ecx hex digits of eax at rdi. Changes rax rcx rdx.
-lx_hex: mov edx, eax
+; lx_hex: write the low ecx hex digits of rax at rdi. Changes rax rcx rdx.
+lx_hex: mov rdx, rax
         shl ecx, 2              ; in bits
 .d:     sub ecx, 4
-        mov eax, edx
-        shr eax, cl
+        mov rax, rdx
+        shr rax, cl
         and eax, 15
         add al, '0'
         cmp al, '9'
@@ -9963,10 +10328,34 @@ tcp_win:
 
 ; ---- Waiting on many files ----
 
+; An epoll set is EP_N entries in lx_epool. EPOLLET, which Go's netpoller asks for,
+; says each change once: an fd's ready bits that epoll_wait said are kept in
+; lx_fseen until the fd is seen not ready, or a call on it gives EAGAIN. Else a
+; socket with room to write would wake the poller at once, again and again.
+
 lx_epcreate:                    ; epoll_create1(flags): a list of fds to watch
-        mov esi, edi            ; EPOLL_CLOEXEC is O_CLOEXEC
+        xor ecx, ecx            ; a free set
+.f:     cmp byte [lx_epuse + rcx], 0
+        je .got
+        inc ecx
+        cmp ecx, EP_SETS
+        jb .f
+        mov rax, -12            ; ENOMEM
+        ret
+.got:   mov esi, edi            ; EPOLL_CLOEXEC is O_CLOEXEC
         mov eax, FT_EPOLL
-        call lx_fnew
+        call lx_fnew            ; it keeps rcx
+        test rax, rax
+        jz lx_install
+        mov [rax + F_A], rcx
+        mov byte [lx_epuse + rcx], 1
+        push rax
+        imul edi, ecx, EP_N * 16        ; its entries start free
+        add rdi, lx_epool
+        mov ecx, EP_N * 2
+        xor eax, eax
+        rep stosq
+        pop rax
         jmp lx_install
 
 lx_epctl:                       ; epoll_ctl(epfd, op, fd, event)
@@ -9975,8 +10364,16 @@ lx_epctl:                       ; epoll_ctl(epfd, op, fd, event)
         jz lx_ebadf
         cmp dword [rax + F_TYPE], FT_EPOLL
         jne lx_einval
+        mov r9, [rax + F_A]     ; r9 = its set
+        imul r9, r9, EP_N * 16
+        add r9, lx_epool
+        mov edi, edx            ; r11 = the file watched
+        call lx_fd
+        test rax, rax
+        jz lx_ebadf
+        mov r11, rax
         inc edx                 ; kept as fd + 1, so 0 is a free entry
-        lea r8, [rax + F_EP]
+        mov r8, r9
         mov ecx, EP_N
 .f:     cmp [r8], edx
         je .got
@@ -9985,7 +10382,7 @@ lx_epctl:                       ; epoll_ctl(epfd, op, fd, event)
         jnz .f
         cmp esi, 1              ; EPOLL_CTL_ADD: take a free entry
         jne lx_enoent
-        lea r8, [rax + F_EP]
+        mov r8, r9
         mov ecx, EP_N
 .free:  cmp dword [r8], 0
         je .set
@@ -10003,13 +10400,16 @@ lx_epctl:                       ; epoll_ctl(epfd, op, fd, event)
         mov [r8 + 4], ecx
         mov rcx, [r10 + 4]
         mov [r8 + 8], rcx
+        sub r11, lx_ofiles      ; its edges start anew
+        shr r11d, 7             ; / F_SIZE
+        mov word [lx_fseen + r11 * 2], 0
         jmp lx_zero
 .del:   mov dword [r8], 0
         jmp lx_zero
 .exist: mov rax, -17            ; EEXIST
         ret
 
-lx_epwait:                      ; epoll_wait(epfd, events, max, ms): a poll over the list
+lx_epwait:                      ; epoll_wait(epfd, events, max, ms): a poll over the set
         call lx_fd
         test rax, rax
         jz lx_ebadf
@@ -10019,12 +10419,14 @@ lx_epwait:                      ; epoll_wait(epfd, events, max, ms): a poll over
         push r12
         push r13
         push r14
-        mov rbx, rax
+        mov rbx, [rax + F_A]    ; rbx = its set
+        imul rbx, rbx, EP_N * 16
+        add rbx, lx_epool
         mov r12, rsi
         mov r13d, edx
         mov r14d, r10d
         sub rsp, EP_N * 8       ; a pollfd for each entry
-        lea r8, [rbx + F_EP]
+        mov r8, rbx
         mov r9, rsp
         mov r10d, EP_N
 .b:     mov edi, [r8]
@@ -10036,7 +10438,10 @@ lx_epwait:                      ; epoll_wait(epfd, events, max, ms): a poll over
         mov edi, -1
 .put:   mov [r9], edi
         mov eax, [r8 + 4]
-        mov [r9 + 4], ax
+        bt eax, 31              ; EPOLLET: lx_poll says only what is new (bit 15),
+        jnc .lt                 ; errors and hangups too
+        or eax, 0x8000 | 0x18
+.lt:    mov [r9 + 4], ax
         mov word [r9 + 6], 0
         add r8, 16
         add r9, 8
@@ -10049,24 +10454,35 @@ lx_epwait:                      ; epoll_wait(epfd, events, max, ms): a poll over
         test eax, eax
         jz .done
         js .done                ; EINTR
-        xor eax, eax            ; eax = events handed back
-        lea r8, [rbx + F_EP]
+        xor r11d, r11d          ; r11 = events handed back
+        mov r8, rbx
         mov r9, rsp
         mov r10d, EP_N
-.c:     cmp eax, r13d
-        jae .done
+.c:     cmp r11d, r13d
+        jae .all
         movzx ecx, word [r9 + 6]
         test ecx, ecx
         jz .cn
         mov [r12], ecx          ; struct epoll_event: events, data, packed
-        mov rcx, [r8 + 8]
-        mov [r12 + 4], rcx
+        mov rax, [r8 + 8]
+        mov [r12 + 4], rax
         add r12, 12
-        inc eax
+        inc r11d
+        test byte [r8 + 7], 0x80        ; EPOLLET: said once, until it is new again
+        jz .cn
+        mov edi, [r9]
+        call lx_fd              ; it changes rax and rcx
+        test rax, rax
+        jz .cn
+        movzx ecx, word [r9 + 6]
+        sub rax, lx_ofiles
+        shr eax, 7
+        or [lx_fseen + rax * 2], cx
 .cn:    add r8, 16
         add r9, 8
         dec r10d
         jnz .c
+.all:   mov eax, r11d
 .done:  add rsp, EP_N * 8
         pop r14
         pop r13
@@ -10130,9 +10546,24 @@ lx_poll:                        ; poll(fds, n, ms)
         cmp rcx, r15
         jae .rd
 .first: mov r15, rcx
-.rd:    call lx_ready
+.rd:    test byte [r10 + 5], 0x80       ; epoll's EPOLLET entry: only what is new
+        jnz .edge
+        call lx_ready
         movzx ecx, word [r10 + 4]
         or ecx, 0x38            ; errors and hangups count anyway
+        and ecx, eax
+        jmp .set
+.edge:  push rax
+        call lx_ready
+        pop rdx
+        movzx ecx, word [r10 + 4]
+        and ecx, 0x7FFF
+        and ecx, eax
+        sub rdx, lx_ofiles
+        shr edx, 7
+        and [lx_fseen + rdx * 2], ax    ; what is not ready now is new when it comes
+        movzx eax, word [lx_fseen + rdx * 2]
+        not eax
         and ecx, eax
 .set:   mov [r10 + 6], cx
         test ecx, ecx
@@ -10919,6 +11350,8 @@ dh_gway:        db ", gateway ", 0
 dh_names:       db ", name server ", 0
 dh_nsline:      db "nameserver ", 0
 lx_broke:       db " broke: CPU fault ", 0
+lx_fat:         db " at 0x", 0
+lx_fip:         db " ip 0x", 0
 lx_rdyes:       db "linux: random bytes come from the CPU (RDRAND)", 10
 lx_rdyes_n      equ $ - lx_rdyes
 lx_rdno:        db "linux: no RDRAND; random bytes come from the clock, which is weak", 10
@@ -11127,6 +11560,9 @@ lx_uname_f:
         LXF EXE, "/bin/poll", "build/poll"      ; a test of poll on a /proc file
         LXF EXE, "/bin/excl", "build/excl"      ; a test of open with O_EXCL
         LXF EXE, "/bin/alarm", "build/alarm"    ; a test of alarm and setitimer
+        LXF EXE, "/bin/atcalls", "build/atcalls"        ; a test of the *at calls
+        LXF EXE, "/bin/segv", "build/segv"      ; a test of a fault's signal
+        LXF EXE, "/bin/edge", "build/edge"      ; a test of epoll's EPOLLET
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"
@@ -11230,6 +11666,10 @@ lx_fpu0:        resb FX_SIZE    ; the SSE registers a new program starts with
 lx_xsave:       resb 1          ; 1: the CPU has XSAVE, and AVX is on if it has AVX
         alignb 8
 lx_ofiles:      resb LX_FILES * F_SIZE
+lx_fseen:       resw LX_FILES   ; each file's ready bits epoll's EPOLLET has said
+lx_epuse:       resb EP_SETS    ; 1 for each epoll set in use
+        alignb 8
+lx_epool:       resb EP_SETS * EP_N * 16        ; the sets' entries
 lx_ram_used:    resq 1
 lx_dname:       resb 16         ; a pid as a name, for getdents of /proc
 lx_nent:        resb RAM_HDR    ; a new entry, before it has a place
@@ -11346,6 +11786,8 @@ lx_notdir:      resb 1          ; and named a file, which it then did not find
 lx_hwrand:      resb 1          ; 1: the CPU has RDRAND
 lx_nbuf:        resb 112        ; a socket name
 lx_line:        resb 128        ; a message being put together
+lx_ftxt:        resb 64         ; a crash line's text
+lx_fcr2:        resq 1          ; what a page fault touched
         alignb 4096
 lx_ntx:         resb NET_BUFS * 2048    ; frames out, lent to the card with WIRE
 lx_pds:         resb LX_PROCS * 4096    ; each program's table of page directories
@@ -11356,5 +11798,7 @@ lx_kstack_top:
 lx_tstacks:     resb LX_PROCS * KST     ; a kernel stack for each slot
 lx_ursp:        resq 1          ; a program's stack pointer, between syscall and its push
 lx_ctab:        resq LX_NSYS    ; each system call's handler, or 0
+lx_atb:         resb 256        ; an *at call's path, put after its folder's
+lx_atb2:        resb 256        ; and renameat's second one
 lx_cmask:       resb LX_NSYS    ; and which of its arguments are addresses
 section .text

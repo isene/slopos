@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -378,6 +378,15 @@ type_line "dash -c 'timeout 1 sleep 9; echo TO\$?; timeout 5 false; echo TF\$?; 
 seen "TO124" && seen "TF1" && seen "TN127" \
     && ok "timeout stops a command that runs too long, and passes on the status of one that ends" \
     || bad "timeout stops a command that runs too long, and passes on the status of one that ends"
+type_line "atcalls"
+seen "atcalls: yyyyyyyyyy" && ok "the *at calls work from a folder's fd (mkdirat, openat, renameat, faccessat, newfstatat, unlinkat)" \
+    || bad "the *at calls work from a folder's fd (mkdirat, openat, renameat, faccessat, newfstatat, unlinkat)"
+type_line "segv"
+seen "segv: yyyyyy" && ok "a CPU fault reaches the program's own SIGSEGV handler, on its sigaltstack" \
+    || bad "a CPU fault reaches the program's own SIGSEGV handler, on its sigaltstack"
+type_line "edge"
+seen "edge: yyyyyyyy" && ok "epoll's EPOLLET says each change once, and a set takes more than five fds" \
+    || bad "epoll's EPOLLET says each change once, and a set takes more than five fds"
 type_line "excl"
 seen "EXCL 0 E L"; e=$?           # before the next line, whose keys the terminal would echo
                                 # into excl's line while excl starts

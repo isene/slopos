@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.0.105 (2026-12-07)
+
+- Syncthing, a Go program, runs: its web page answers from this
+  machine through QEMU. When idle, QEMU uses 2 % of one CPU with
+  it and 1.25 % without it. It took the rest of this list.
+- The `*at` calls (`mkdirat`, `unlinkat`, `renameat`, `faccessat`,
+  `readlinkat` and more) work from a folder's fd, not only from the
+  working folder.
+- `sigaltstack`: a thread's handlers may run on a stack of its own.
+- A CPU fault in a program reaches its handler as `SIGSEGV`, `SIGFPE`
+  or `SIGILL`, as on Linux. Go makes a nil pointer a panic so, and
+  `fmt` recovers from it; before, the program ended.
+- The crash line says where: "CPU fault 14 at 0x18 ip 0x242ea6c".
+- An `epoll` set takes 128 fds (it took 5), and `EPOLLET` says each
+  change once. Without it Go's network code would wake again and
+  again for a socket with room to write. A read makes what comes
+  next news again: crossterm, in scribe and pointer, reads one key
+  and then waits.
+- `recvmmsg`, for QUIC, and `setpriority`.
+- `/etc/ssl/certs/ca-certificates.crt` has Mozilla's roots, so TLS
+  programs can check a server. The build takes them from
+  `/usr/share/ca-certificates/mozilla`, never from the machine's own
+  bundle, which may hold roots added for one workplace.
+
 ## 0.0.104 (2026-12-07)
 
 - The linux brick asks the network for its address, gateway and

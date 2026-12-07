@@ -973,7 +973,9 @@ fault:  cmp qword [rsp], 14     ; a page fault: a brick may give the page and go
         cmp qword [pf_hook], 0
         je .go
         jmp [pf_hook]
-.go:    mov eax, [current]      ; stack: fault number, error code, address
+.go:    mov [fault_rax], rax    ; a program's rax and rcx, which the lines below change,
+        mov [fault_rcx], rcx    ; for its own handler (the linux brick's signals)
+        mov eax, [current]      ; stack: fault number, error code, address
         test eax, eax
         js .base
         mov rcx, [catchers + rax * 8]
@@ -1260,6 +1262,8 @@ mw_hint:        resd 1          ; what MWAIT is told: the deepest C-state
 mw_on:          resb 1          ; 1 when the CPU has MWAIT
 mw_line:        resb 48         ; what mw_say says
 tss:            resb 104
+fault_rax:      resq 1          ; rax and rcx when the last fault came
+fault_rcx:      resq 1
         alignb 4096
 pml4:           resq 512        ; our page tables
 pdpt_low:       resq 512
