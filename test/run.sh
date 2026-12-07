@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -19,7 +19,7 @@ boot() {
     rm -rf "$T/esp" "$T"/s.* "$T"/m.* "$T/serial"
     mkdir -p "$T/esp/EFI/BOOT"
     cp "$1" "$T/esp/EFI/BOOT/BOOTX64.EFI"
-    cp build/testfiles "$T/esp/files"
+    [ -n "${NOFILES:-}" ] || cp build/testfiles "$T/esp/files"
     cp $OVMF/OVMF_VARS_4M.fd "$T/vars.fd"
     mkfifo "$T/s.in" "$T/s.out" "$T/m.in" "$T/m.out"
     # An IDE disk made one boot in three stall in the firmware; virtio does not.
@@ -390,6 +390,15 @@ seen "segv: yyyyyy" && ok "a CPU fault reaches the program's own SIGSEGV handler
 type_line "modes"
 seen "modes: yyyyyyy" && ok "umask, open's mode, chmod and fchmod keep a private file private, and a child gets its parent's umask" \
     || bad "umask, open's mode, chmod and fchmod keep a private file private, and a child gets its parent's umask"
+type_line "chld"
+seen "chld: yyyy" && ok "a child's end runs its parent's SIGCHLD handler, let in by ppoll's mask, as sshd needs" \
+    || bad "a child's end runs its parent's SIGCHLD handler, let in by ppoll's mask, as sshd needs"
+type_line "ptyname"
+seen "ptyname: yyyyyyyy" && ok "openpty gets a terminal's slave side, ttyname finds its name, and /dev/tty follows setsid" \
+    || bad "openpty gets a terminal's slave side, ttyname finds its name, and /dev/tty follows setsid"
+type_line "creds"
+seen "creds: yyyyyyyyyyy" && ok "chroot shuts a program in a folder, and one that gave root up cannot take it back or signal root" \
+    || bad "chroot shuts a program in a folder, and one that gave root up cannot take it back or signal root"
 type_line "ssh-keygen -t ed25519 -N '' -f /tmp/sk -q; ls -l /tmp/sk; ssh -V"
 has "-rw------- 1 slop slop " && has "OpenSSH_" \
     && ok "ssh-keygen makes a key only its owner can read, and ssh starts" \
@@ -504,10 +513,11 @@ has "net: two UDP datagrams went out at once and came back" \
     || bad "UDP: two datagrams sent at once come back, with the address they came from"
 l=
 has "net: listening on port 7" \
-    && l=$(exec 5<>/dev/tcp/127.0.0.1/$HP && printf 'hi slop\n' >&5 && read -t 5 -r x <&5 && echo "$x")
-[ "$l" = "echo: hi slop" ] && has "net: a connection came in on port 7 and its line went back" \
-    && ok "a program waits on port 7, and a connection from outside gets its line back" \
-    || bad "a program waits on port 7, and a connection from outside gets its line back ($l)"
+    && l=$(exec 5<>/dev/tcp/127.0.0.1/$HP && read -t 5 -r g <&5 && printf 'hi slop\n' >&5 \
+        && read -t 5 -r x <&5 && echo "$g|$x")
+[ "$l" = "slop: hello|echo: hi slop" ] && has "net: a connection came in on port 7 and its line went back" \
+    && ok "a program waits on port 7, greets a connection from outside whole, and sends its line back" \
+    || bad "a program waits on port 7, greets a connection from outside whole, and sends its line back ($l)"
 type_line "tone"
 has "tone: 1 s of 440 Hz went to /dev/dsp" || bad "tone writes 1 s of sound to /dev/dsp"
 type_line "tone - | aplay -r 22050 -c 1"   # mono at 22050 Hz, as funkey's games send it
@@ -550,8 +560,9 @@ l=
 seen_re "brick net broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" \
     && type_line "net" && count "net: 256 KiB went to cat and came back in order" 2 \
     && count "net: two UDP datagrams went out at once and came back" 2 && count "net: listening on port 7" 2 \
-    && l=$(exec 5<>/dev/tcp/127.0.0.1/$HP && printf 'hi again\n' >&5 && read -t 5 -r x <&5 && echo "$x")
-[ "$l" = "echo: hi again" ] \
+    && l=$(exec 5<>/dev/tcp/127.0.0.1/$HP && read -t 5 -r g <&5 && printf 'hi again\n' >&5 \
+        && read -t 5 -r x <&5 && echo "$g|$x")
+[ "$l" = "slop: hello|echo: hi again" ] \
     && ok "a net brick that breaks is started again: TCP and UDP go out, and a connection comes in" \
     || bad "a net brick that breaks is started again: TCP and UDP go out, and a connection comes in ($l)"
 printf '\017\017\017\025' >&3    # broken four times: it stays out
@@ -682,6 +693,11 @@ case "$r" in 1.9*|2.0*) t=${r#*, }; t=${t% turns} ;; *) t=0 ;; esac
 [ "$t" -gt 1680 ] && [ "$t" -lt 1880 ] \
     && ok "the sound card plays 440 Hz, 1 s from tone and 1 s that aplay turned into 48 kHz stereo ($r)" \
     || bad "the sound card plays 440 Hz, 1 s from tone and 1 s that aplay turned into 48 kHz stereo ($r)"
+
+# no \files on the boot disk: SlopOS starts with its own files, and /bin/sh is bare
+NOFILES=1 boot "$T/bare.efi"
+has "slop@" && ok "SlopOS starts with no files on its boot disk" \
+    || bad "SlopOS starts with no files on its boot disk"
 
 # a USB stick and no virtio disk: the files go on the stick's second partition
 truncate -s 1101M "$T/stick.img"

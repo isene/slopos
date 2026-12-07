@@ -1,0 +1,99 @@
+; chld: a test of SIGCHLD as sshd uses it to learn that a command has ended. SIGCHLD
+; is blocked, with a handler set, and a child ends; ppoll lets SIGCHLD in with the mask
+; it is given. ppoll must end with EINTR, the handler must have run, SIGCHLD must be
+; blocked again after, and wait4 must give the child's exit code. It prints "chld: "
+; and one letter a check, y when right and n when not; the right answer is "chld: yyyy".
+; Build: nasm -f elf64 chld.asm -o chld.o && ld chld.o -o chld
+default rel
+section .text
+global _start
+_start:
+        lea r15, [msg + 6]              ; where the next letter goes
+        mov eax, 13                     ; rt_sigaction(SIGCHLD, act, 0, 8)
+        mov edi, 17
+        lea rsi, [act]
+        xor edx, edx
+        mov r10d, 8
+        syscall
+        mov eax, 14                     ; rt_sigprocmask(SIG_BLOCK, {SIGCHLD}, 0, 8)
+        xor edi, edi
+        lea rsi, [chld]
+        xor edx, edx
+        mov r10d, 8
+        syscall
+        mov eax, 57                     ; fork: the child ends at once, with 7
+        syscall
+        test eax, eax
+        jnz .parent
+        mov eax, 60
+        mov edi, 7
+        syscall
+.parent:
+        mov ebx, eax                    ; ebx = the child
+        mov eax, 271                    ; ppoll(0, 0, 2 s, {}): SIGCHLD comes in
+        xor edi, edi
+        xor esi, esi
+        lea rdx, [two]
+        lea r10, [none]
+        mov r8d, 8
+        syscall
+        cmp rax, -4
+        call put
+        cmp byte [ran], 1
+        call put
+        mov eax, 14                     ; rt_sigprocmask(SIG_BLOCK, 0, &old, 8): still
+        xor edi, edi                    ; blocked after
+        xor esi, esi
+        lea rdx, [old]
+        mov r10d, 8
+        syscall
+        mov eax, [old]
+        and eax, 1 << 16
+        cmp eax, 1 << 16
+        call put
+        mov eax, 61                     ; wait4(child, &status, 0, 0): it ended with 7
+        mov edi, ebx
+        lea rsi, [status]
+        xor edx, edx
+        xor r10d, r10d
+        syscall
+        cmp eax, ebx
+        jne .no
+        cmp dword [status], 0x700
+.no:    call put
+        mov byte [r15], 10
+        lea rdx, [r15 + 1]
+        lea rsi, [msg]
+        sub rdx, rsi
+        mov eax, 1
+        mov edi, 1
+        syscall
+        mov eax, 60
+        xor edi, edi
+        syscall
+
+handler:
+        mov byte [ran], 1
+        ret
+restorer:
+        mov eax, 15                     ; rt_sigreturn
+        syscall
+
+put:    mov cl, 'y'                     ; the next letter: y when ZF is set
+        je .p
+        mov cl, 'n'
+.p:     mov [r15], cl
+        inc r15
+        ret
+
+section .data
+msg:    db "chld: nnnn", 10
+act:    dq handler, 0x04000000, restorer, 0     ; SA_RESTORER, no signal blocked
+chld:   dq 1 << 16                      ; SIGCHLD
+none:   dq 0
+two:    dq 2, 0                         ; 2 s
+
+section .bss
+ran:    resb 1
+old:    resq 1
+status: resd 1

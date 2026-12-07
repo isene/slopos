@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.107-blue)
+![Version](https://img.shields.io/badge/version-0.0.108-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -22,7 +22,8 @@ Rust: scribe (the editor), pointer (the file manager), tock (the
 calendar), astro and the CHasm configurators. Debian's own shell, dash,
 runs too, with its shared C library, and so do WebKit's test browser,
 gaze, Syncthing (a Go program) and the ssh client, put on the boot disk
-through `files.list`.
+through `files.list`. OpenSSH's server runs too, when the boot disk brings
+it: a key login gets bare on a terminal of its own.
 
 It started as a question: can Claude Code write a working OS? The name is
 a joke on the "AI slop" fight. It does not try to save battery.
@@ -198,7 +199,9 @@ stick's second partition), while programs run on, so they are back at the next s
 and one that was deleted or renamed stays gone. Files
 under `/tmp` go at each start. A file made while SlopOS runs keeps its
 mode (`umask`, `chmod`), so ssh-keygen's private key is only its
-owner's; there is one user, `slop`, in `/etc/passwd`. Type `show README.md` and
+owner's; there is one user, `slop`, in `/etc/passwd`. A program can
+give root up (`setuid`) and shut itself in a folder (`chroot`), as sshd
+does before it reads from the network. Type `show README.md` and
 [show](https://github.com/isene/show), the CHasm pager, pages through this
 file; `q` brings bare back.
 

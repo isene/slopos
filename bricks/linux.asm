@@ -65,7 +65,14 @@ P_FILES  equ P_CLOEX + LX_FDS   ; dq: the slot whose P_FD and P_CLOEX it uses; t
 P_CWD    equ P_FILES + 8        ; 256 bytes: its folder
 P_NAME   equ P_CWD + 256        ; 16 bytes: its name, for messages
 P_EXE    equ P_NAME + 16        ; 64 bytes: the path of its program, for /proc/self/exe
-P_SIGH   equ P_EXE + 64         ; 31 x 24 bytes: each signal's handler, flags and
+P_ROOT   equ P_EXE + 64         ; 64 bytes: the folder chroot shut it in, its /; "" for none
+P_RLEN   equ P_ROOT + 64        ; dd: that folder's length
+P_UID    equ P_RLEN + 4         ; dd: its user id (real, effective and saved are one)
+P_GID    equ P_UID + 4          ; dd: its group id, the same way
+P_UMASK  equ P_GID + 4          ; dd: its umask, kept XOR 0o22 so that 0 means 022
+P_CTTY   equ P_UMASK + 4        ; dd: its terminal, for /dev/tty: N + 1 for /dev/pts/N,
+                                ; -1 none (setsid), 0 the old way: fd 0's, else the console
+P_SIGH   equ P_CTTY + 8         ; 31 x 24 bytes: each signal's handler, flags and
                                 ; restorer, as rt_sigaction set them for all its threads
 P_SIGM   equ P_SIGH + 31 * 24   ; dq: the signals it blocks
 P_FS     equ P_SIGM + 8         ; dq: its FS base, where musl keeps thread-local data
@@ -86,8 +93,7 @@ P_IMG    equ P_SIGO + 8         ; dq: where its program's own file (and ld.so) e
                                 ; memory; madvise keeps what is below it
 P_SS     equ P_IMG + 8          ; dq: the stack its handlers run on (sigaltstack)
 P_SSZ    equ P_SS + 8           ; dq: and its size, 0 for none
-P_UMASK  equ P_SSZ + 8          ; dd: its umask, kept XOR 0o22 so that 0 means 022
-P_SIZE   equ (P_UMASK + 8 + 63) / 64 * 64
+P_SIZE   equ (P_SSZ + 8 + 63) / 64 * 64
 ; A signal's frame on a program's stack, as Linux lays it out (rt_sigframe): the
 ; restorer's address, the ucontext (its registers at +40, its mask at +296), a siginfo
 SF_UC    equ 8
@@ -230,6 +236,7 @@ TS_SYN   equ 5                  ; asked to connect
 TS_EST   equ 6                  ; connected
 TF_FIN   equ 1                  ; our FIN has gone
 TF_APP   equ 2                  ; the program has closed it
+TF_SYN   equ 8                  ; our SYN, ACK is out and not acked: no bytes go yet
 TF_ACK   equ 4                  ; a segment found no free buffer: send again (net_kick)
 
 ; What this brick may hear and send, and the interrupt lines it may open (types.inc)
@@ -496,7 +503,7 @@ lx_start:
         je .fn                  ; gone already
         push rdx
         lea rdi, [rdx + 24]
-        call lx_find
+        call lx_findr
         pop rdx
         cmp rax, rdx
         je .fn
@@ -509,14 +516,7 @@ lx_start:
 .fdir:  mov byte [rdx + 24], 0
 .fn:    add rdx, [rdx]
         jmp .fd
-.nof:   lea rdi, [lx_dashp]     ; /bin/sh is dash when the boot disk brings it, so
-        call lx_find            ; scripts written for Linux run; else it is bare
-        test rax, rax
-        jz .sh
-        lea rcx, [lx_sh]
-        sub rax, rcx
-        mov [lx_sh + 8], rax
-.sh:    lea rsi, [lx_tio0]      ; the console starts in line mode, as Linux's does
+.nof:   lea rsi, [lx_tio0]      ; the console starts in line mode, as Linux's does
         lea rdi, [lx_termios]
         mov ecx, 36
         rep movsb
@@ -591,7 +591,14 @@ lx_start:
         add rax, [img_phys]
         or rax, 3
         mov [pdpt_high + 511 * 8], rax
-        push rbx
+        lea rdi, [lx_dashp]     ; /bin/sh is dash when the boot disk brings it, so
+        call lx_findr           ; scripts written for Linux run; else it is bare. Not
+        test rax, rax           ; before here: a path not found ends in lx_ram
+        jz .sh
+        lea rcx, [lx_sh]
+        sub rax, rcx
+        mov [lx_sh + 8], rax
+.sh:    push rbx
         mov eax, 1
         cpuid
         pop rbx
@@ -1594,8 +1601,8 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 59, lx_execve, 7
         LXSYS 60, lx_exit
         LXSYS 61, lx_wait4, 10
-        LXSYS 62, lx_kill
-        LXSYS 200, lx_kill     ; tkill(tid, signal)
+        LXSYS 62, lx_skill
+        LXSYS 200, lx_skill    ; tkill(tid, signal)
         LXSYS 234, lx_tgkill
         LXSYS 72, lx_fcntl
         LXSYS 79, lx_getcwd, 1
@@ -1618,10 +1625,21 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 96, lx_gettimeofday, 3
         LXSYS 98, lx_rusage, 2
         LXSYS 99, lx_sysinfo, 1
-        LXSYS 102, lx_zero     ; getuid
-        LXSYS 104, lx_zero     ; getgid
-        LXSYS 107, lx_zero     ; geteuid
-        LXSYS 108, lx_zero     ; getegid
+        LXSYS 102, lx_getuid
+        LXSYS 104, lx_getgid
+        LXSYS 105, lx_setuid
+        LXSYS 106, lx_setgid
+        LXSYS 107, lx_getuid   ; geteuid
+        LXSYS 108, lx_getgid   ; getegid
+        LXSYS 113, lx_setreuid
+        LXSYS 114, lx_setregid
+        LXSYS 115, lx_zero     ; getgroups: no groups but its own
+        LXSYS 116, lx_setgroups
+        LXSYS 117, lx_setresuid
+        LXSYS 118, lx_getresuid, 7
+        LXSYS 119, lx_setresgid
+        LXSYS 120, lx_getresgid, 7
+        LXSYS 161, lx_chroot, 1
         LXSYS 109, lx_setpgid
         LXSYS 110, lx_getppid
         LXSYS 111, lx_getpgid  ; getpgrp
@@ -1633,7 +1651,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 141, lx_zero     ; setpriority: one priority for all
         LXSYS 137, lx_statfs, 3
         LXSYS 138, lx_statfs, 2 ; fstatfs
-        LXSYS 157, lx_zero     ; prctl
+        LXSYS 157, lx_prctl
         LXSYS 158, lx_archprctl, 2
         LXSYS 201, lx_time, 1
         LXSYS 186, lx_gettid
@@ -1676,7 +1694,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 269, lx_faccessat, 2
         LXSYS 316, lx_renameat2, 10
         LXSYS 302, lx_prlimit, 12
-        LXSYS 271, lx_ppoll, 5
+        LXSYS 271, lx_ppoll, 13
         dd -1
 
 lx_zero:
@@ -1686,6 +1704,9 @@ lx_efault:
         mov rax, -14
         ret
 lx_utop: dq LX_TOP              ; the end of a program's room, for UPTR
+lx_eperm:
+        mov rax, -1
+        ret
 lx_enoent:
         mov rax, -2
         ret
@@ -1706,6 +1727,9 @@ lx_einval:
         ret
 lx_enfile:
         mov rax, -23
+        ret
+lx_enxio:
+        mov rax, -6
         ret
 
 ; ---- Memory ----
@@ -2319,7 +2343,6 @@ lx_newproc:
         mov qword [rdx + P_ST], 0
         mov qword [rdx + P_ALARM], 0    ; a child starts with no alarm
         mov qword [rdx + P_SSZ], 0      ; and no stack for its handlers
-        mov dword [rdx + P_UMASK], 0    ; and umask 022
         mov qword [rdx + P_AINT], 0
         mov dword [rdx + P_HELD], 0
         inc dword [lx_nextpid]
@@ -2428,7 +2451,10 @@ lx_end: push rbx
         test dword [rax + P_FLAGS], 1
         jnz .gone               ; it ignores SIGCHLD: nobody asks
         or dword [rax + P_FLAGS], 2
-        mov [rbx + P_STATUS], r12d
+        cmp qword [rax + P_SIGH + 16 * 24], 1   ; its handler for SIGCHLD runs (sshd
+        jbe .sc                                 ; learns so that a command ended)
+        bts qword [rax + P_SIGP], 16
+.sc:    mov [rbx + P_STATUS], r12d
         mov dword [rbx + P_STATE], ENDED
         jmp .gone
 .top:
@@ -2492,8 +2518,9 @@ lx_setpgid:                     ; setpgid(program, group): 0 names the caller, a
         ret
 .srch:  mov rax, -3             ; ESRCH
         ret
-lx_setsid:                      ; setsid: the caller leads a group of its own
-        mov rax, [lx_cur]
+lx_setsid:                      ; setsid: the caller leads a group of its own, with
+        mov rax, [lx_cur]       ; no terminal
+        mov dword [rax + P_CTTY], -1
         mov ecx, [rax + P_TGID]
         mov [rax + P_PGID], ecx
         mov eax, ecx
@@ -2506,6 +2533,129 @@ lx_umask:                       ; umask(mask): the old one
         xor edi, 0o22
         mov [rcx + P_UMASK], edi
         ret
+
+; User ids: one a program for real, effective and saved alike, and a group id the same
+; way. Root (0) may take any id; another id may only keep its own.
+lx_getuid:
+        mov rax, [lx_cur]
+        mov eax, [rax + P_UID]
+        ret
+lx_getgid:
+        mov rax, [lx_cur]
+        mov eax, [rax + P_GID]
+        ret
+lx_setreuid:                    ; setreuid(r, e)
+        mov edx, -1
+lx_setresuid:                   ; setresuid(r, e, s): -1 keeps one, the rest must agree
+        call lx_oneid
+        jc lx_einval
+        mov edi, eax
+        cmp edi, -1
+        je lx_zero
+lx_setuid:                      ; setuid(id)
+        mov ecx, P_UID
+lx_setid:                       ; edi = the id, ecx = its field in the slot
+        mov rax, [lx_cur]
+        cmp dword [rax + P_UID], 0
+        je .set
+        cmp edi, [rax + rcx]
+        jne lx_eperm
+.set:   mov [rax + rcx], edi
+        jmp lx_zero
+lx_setregid:                    ; setregid(r, e)
+        mov edx, -1
+lx_setresgid:                   ; setresgid(r, e, s)
+        call lx_oneid
+        jc lx_einval
+        mov edi, eax
+        cmp edi, -1
+        je lx_zero
+lx_setgid:                      ; setgid(id)
+        mov ecx, P_GID
+        jmp lx_setid
+lx_getresuid:                   ; getresuid(&r, &e, &s)
+        mov ecx, P_UID
+lx_getres:
+        mov rax, [lx_cur]
+        mov eax, [rax + rcx]
+        mov [rdi], eax
+        mov [rsi], eax
+        mov [rdx], eax
+        jmp lx_zero
+lx_getresgid:                   ; getresgid(&r, &e, &s)
+        mov ecx, P_GID
+        jmp lx_getres
+lx_setgroups:                   ; setgroups(n, list): root only, and a program keeps no
+        mov rax, [lx_cur]       ; groups besides its own
+        cmp dword [rax + P_UID], 0
+        jne lx_eperm
+        jmp lx_zero
+
+; lx_oneid: edi, esi, edx = ids, -1 to keep one. eax = the one id they give (-1 for
+; none); CF when two of them differ.
+lx_oneid:
+        mov eax, edi
+        cmp eax, -1
+        jne .s
+        mov eax, esi
+.s:     cmp esi, -1
+        je .d
+        cmp esi, eax
+        jne .bad
+.d:     cmp edx, -1
+        je .ok
+        cmp eax, -1
+        jne .c
+        mov eax, edx
+.c:     cmp edx, eax
+        jne .bad
+.ok:    clc
+        ret
+.bad:   stc
+        ret
+
+; chroot(path): root only. Its paths starting with / start in that folder, .. stops
+; there, and its own folder moves there, so no path leads out.
+lx_chroot:
+        mov rax, [lx_cur]
+        cmp dword [rax + P_UID], 0
+        jne lx_eperm
+        call lx_find            ; in the folder it may be shut in already
+        test rax, rax
+        jz lx_enoent
+        cmp dword [rax + 16], DIR
+        jne lx_enotdir
+        lea rsi, [lx_pbuf]
+        xor ecx, ecx
+.n:     cmp byte [rsi + rcx], 0
+        je .len
+        inc ecx
+        jmp .n
+.len:   cmp ecx, 64
+        jae .long
+        mov rdx, [lx_cur]
+        cmp ecx, 1
+        jne .cp
+        mov byte [rdx + P_ROOT], 0      ; "/": no folder
+        mov dword [rdx + P_RLEN], 0
+        jmp lx_zero
+.cp:    mov [rdx + P_RLEN], ecx
+        inc ecx
+        lea rdi, [rdx + P_ROOT]
+        push rcx
+        rep movsb
+        pop rcx
+        lea rsi, [lx_pbuf]
+        lea rdi, [rdx + P_CWD]
+        rep movsb
+        jmp lx_zero
+.long:  mov rax, -36            ; ENAMETOOLONG
+        ret
+
+lx_prctl:                       ; prctl(option, ...): PR_SET_SECCOMP says no, so a
+        cmp edi, 22             ; program knows its system calls are not filtered
+        je lx_einval
+        jmp lx_zero
 
 lx_archprctl:                   ; arch_prctl(code, addr): ARCH_SET_FS only
         cmp edi, 0x1002
@@ -2737,6 +2887,9 @@ lx_uts: db "Linux", 0, "slopos", 0, "6.1.0", 0, "#1 SlopOS", 0, "x86_64", 0, "(n
 ; lx_reboot: reboot(magic, magic2, what): save the files that changed, wait until the
 ; disk has them, then start the machine again or switch it off.
 lx_reboot:
+        mov rax, [lx_cur]       ; root only
+        cmp dword [rax + P_UID], 0
+        jne lx_eperm
         cmp edi, 0xfee1dead
         jne lx_einval
         cmp esi, 672274793      ; the second magic: one of four dates
@@ -3099,8 +3252,6 @@ lx_copy:
         mov [rbx + P_BRK], rax
         mov rax, [rcx + P_IMG]
         mov [rbx + P_IMG], rax
-        mov eax, [r12 + P_UMASK]        ; and its umask
-        mov [rbx + P_UMASK], eax
         mov eax, [r12 + P_FLAGS]
         and eax, 1
         mov [rbx + P_FLAGS], eax
@@ -3285,6 +3436,22 @@ lx_killgrp:
         pop rbx
         jne lx_zero
         jmp lx_kill             ; the caller is in it too
+
+lx_skill:                       ; kill(pid, signal) from a program: one that gave root
+        mov rax, [lx_cur]       ; up may signal only programs with its own id, and no
+        mov ecx, [rax + P_UID]  ; group
+        test ecx, ecx
+        jz lx_kill
+        test edi, edi
+        jle lx_eperm
+        push rcx
+        call lx_proc
+        pop rcx
+        test rax, rax
+        jz lx_kill              ; none: lx_kill says so
+        cmp [rax + P_UID], ecx
+        jne lx_eperm
+        jmp lx_kill
 
 lx_kill:                        ; kill(pid, signal): the handler the program set runs at
         test esi, esi           ; its next system call; with none, the four below are
@@ -4444,13 +4611,23 @@ lx_fcntl:                       ; fcntl(fd, cmd, arg)
 
 ; lx_find: rdi = a path. rax = its entry in lx_files, or 0. The whole path, from the
 ; folder the program is in and with . and .. taken out, is left in lx_pbuf.
+lx_findr:                       ; the same for a whole path lx_find made: no chroot
+        lea rdx, [lx_nul]
+        xor eax, eax
+        jmp lx_find.in
 lx_find:
-        push rbx
+        mov rax, [lx_cur]       ; a program chroot shut in a folder starts a path
+        lea rdx, [rax + P_ROOT] ; with / there, and .. stops there
+        mov eax, [rax + P_RLEN]
+.in:    push rbx
         mov word [lx_slash], 0  ; and lx_notdir
         mov rsi, rdi
         lea rbx, [lx_pbuf]      ; rbx: where the path built so far ends
+        add rax, rbx
+        mov [lx_floor], rax
+        mov rdi, rdx
         cmp byte [rsi], '/'
-        je .part
+        je .cwd
         mov rdi, [lx_cur]       ; a path not starting with / starts from the folder
         add rdi, P_CWD
         cmp word [rdi], "/"
@@ -4486,9 +4663,9 @@ lx_find:
         jne .add
         cmp word [rsi], ".."
         jne .add
-        lea rax, [lx_pbuf]
+        mov rax, [lx_floor]
 .up:    cmp rbx, rax
-        je .skip
+        jbe .skip
         dec rbx
         cmp byte [rbx], '/'
         jne .up
@@ -4619,9 +4796,16 @@ lx_open:                        ; open(path, flags, mode)
         jmp lx_dup
 .dev2:  cmp eax, FT_PTM
         je lx_ptmx
-        cmp eax, FT_TTY         ; /dev/tty: the terminal on fd 0, when ptmx made it
+        cmp eax, FT_TTY         ; /dev/tty: the program's terminal
         jne .mk
-        xor edi, edi
+        mov rcx, [lx_cur]
+        mov ecx, [rcx + P_CTTY]
+        test ecx, ecx
+        js lx_enxio             ; none since setsid
+        jz .fd0
+        dec ecx
+        jmp lx_ptsopen
+.fd0:   xor edi, edi            ; the old way: the terminal on fd 0, when ptmx made it
         call lx_fd
         test rax, rax
         jz .con
@@ -4865,7 +5049,7 @@ lx_mkent:
         je .top                 ; in /
         mov byte [rdx], 0
         push rdx
-        call lx_find            ; its folder
+        call lx_findr           ; its folder
         pop rdx
         mov byte [rdx], '/'
         test rax, rax
@@ -5284,9 +5468,28 @@ lx_stat:                        ; stat(path, buf)
         call lx_find
         pop rsi
         test rax, rax
-        jz lx_enoent
+        jz .pts
         mov rdx, rax
         jmp lx_fill
+.pts:   cmp dword [lx_pbuf], "/dev"     ; /dev/pts/N while that terminal is open, as
+        jne lx_enoent                   ; fstat on it says: ttyname compares the two
+        cmp dword [lx_pbuf + 4], "/pts" ; (sshd's openpty asks it)
+        jne lx_enoent
+        cmp byte [lx_pbuf + 8], '/'
+        jne lx_enoent
+        movzx ecx, byte [lx_pbuf + 9]
+        sub ecx, '0'
+        cmp ecx, LX_PTYS
+        jae lx_enoent
+        cmp byte [lx_pbuf + 10], 0
+        jne lx_enoent
+        imul eax, ecx, PT_SIZE
+        lea rdx, [lx_ptys + rax]
+        cmp byte [rdx + PT_USED], 0
+        je lx_enoent
+        xor edx, edx
+        or ecx, 0x8800
+        jmp lx_fstat.rdpt
 lx_fstat:                       ; fstat(fd, buf)
         call lx_fd
         test rax, rax
@@ -5322,12 +5525,14 @@ lx_fstat:                       ; fstat(fd, buf)
         mov eax, 0x21B6         ; the rest: devices
         jmp lx_fill
 .pts:   mov ecx, [rax + F_A]
-        or ecx, 0x8800          ; /dev/pts/N: device 136, N
-        jmp .rdev
+        or ecx, 0x8800          ; /dev/pts/N: device 136, N, its owner's alone
+.rdpt:  push rcx                ; (sshd makes it so, unless it is so)
+        mov eax, 0x2180
+        jmp .rdf
 .tty:   mov ecx, 0x500          ; /dev/tty: device 5, 0
 .rdev:  push rcx
         mov eax, 0x21B6
-        call lx_fill
+.rdf:   call lx_fill
         pop qword [rsi + 40]    ; st_rdev: which terminal, for tty
         ret
 lx_fill:                        ; rdx = the entry (0: eax = the mode), rsi = struct stat
@@ -5559,8 +5764,19 @@ lx_readlink:                    ; readlink(path, buf, size): the links are
         test rax, rax
         jz lx_enoent
         cmp dword [rax + F_TYPE], FT_FILE
-        jne lx_einval           ; a pipe or a terminal has no name here
-        mov rsi, [rax + F_A]
+        je .file
+        cmp dword [rax + F_TYPE], FT_PTS        ; a terminal's slave side: /dev/pts/N,
+        jne lx_einval                           ; for ttyname; a pipe has no name here
+        mov ecx, [rax + F_A]
+        add ecx, '0'
+        mov rsi, "/dev/pts"
+        mov [lx_ptn], rsi
+        mov byte [lx_ptn + 8], '/'
+        mov [lx_ptn + 9], cl
+        mov byte [lx_ptn + 10], 0
+        lea rsi, [lx_ptn]
+        jmp .len
+.file:  mov rsi, [rax + F_A]
         add rsi, 24
         jmp .len
 .exe:   mov rsi, [lx_cur]
@@ -5579,10 +5795,14 @@ lx_readlink:                    ; readlink(path, buf, size): the links are
         rep movsb
         ret
 
-lx_getcwd:                      ; getcwd(buf, size)
+lx_getcwd:                      ; getcwd(buf, size): past the chroot folder, if any
         mov r8, [lx_cur]
-        add r8, P_CWD
-        xor ecx, ecx
+        mov eax, [r8 + P_RLEN]
+        lea r8, [r8 + rax + P_CWD]
+        cmp byte [r8], 0
+        jne .h
+        lea r8, [lx_root]       ; that folder itself: /
+.h:     xor ecx, ecx
 .n:     inc ecx
         cmp byte [r8 + rcx - 1], 0
         jne .n                  ; ecx = the length, with the 0
@@ -6611,6 +6831,8 @@ lx_pmodes:                      ; /sys/class/drm/card0-eDP-1/modes: the screen's
         stosb
         ret
 lx_dashp: db "/bin/dash", 0
+lx_root: db "/"                 ; and lx_nul, a path with nothing in it
+lx_nul:  db 0
 
 lx_pmem:                        ; /proc/meminfo, in kB (a piece is 2048 kB); no swap
         call lx_freepcs
@@ -7489,12 +7711,19 @@ lx_ptmx:
         mov rax, -23
         ret
 
-lx_ptsopen:                     ; ecx = the terminal
+lx_ptsopen:                     ; ecx = the terminal, esi = open's flags
         imul eax, ecx, PT_SIZE
         lea rdx, [lx_ptys + rax]
         cmp byte [rdx + PT_USED], 0
         je lx_enoent
-        cmp byte [rdx + PT_OPEN], 0
+        mov rax, [lx_cur]       ; a program setsid left with no terminal takes this
+        cmp dword [rax + P_CTTY], -1    ; one, unless O_NOCTTY
+        jne .own
+        test esi, 0x100
+        jnz .own
+        lea r8d, [rcx + 1]
+        mov [rax + P_CTTY], r8d
+.own:   cmp byte [rdx + PT_OPEN], 0
         jne .more
         mov byte [rdx + PT_OPEN], 1     ; the first slave takes the place kept for it
         jmp .new
@@ -8231,7 +8460,14 @@ lx_getsockopt:                  ; getsockopt(fd, level, name, val, len): zeros, 
         jz lx_zero
         test r10, r10
         jz lx_zero
-        cmp esi, 1              ; SOL_SOCKET
+        cmp edx, 4              ; IP_OPTIONS: none came (sshd ends a connection that
+        jne .so                 ; has any, as they can route a reply elsewhere)
+        test esi, esi
+        jnz .so
+        mov dword [r8], 0
+        xor eax, eax
+        ret
+.so:    cmp esi, 1              ; SOL_SOCKET
         jne .zero
         cmp edx, 4              ; SO_ERROR
         jne .zero
@@ -9560,6 +9796,8 @@ net_tcpin:
         cmp ecx, edx
         ja .wnd                 ; past what we sent
         mov [rbx + TC_UNA], eax
+        btr dword [rbx + TC_FLAGS], 3   ; TF_SYN: our SYN takes a number, but no byte
+        sbb ecx, 0
         mov eax, [rbx + TC_TX]
         shl eax, 4
         mov edx, [lx_chans + rax + CH_TAIL]
@@ -9694,10 +9932,8 @@ tcp_passive:
         xchg al, ah
         mov [rbx + TC_WND], eax
         mov dword [rbx + TC_STATE], TS_EST
-        mov r8d, 0x12           ; SYN, ACK
-        xor r9d, r9d
-        xor r10d, r10d
-        call tcp_send
+        or dword [rbx + TC_FLAGS], TF_SYN
+        call tcp_synack
         call lx_wake            ; accept may wait
         jmp .out
 .undo2: mov eax, [rbx + TC_TX]
@@ -9942,11 +10178,21 @@ tcp_syn:
         call tcp_send
         jmp tcp_arm
 
+; tcp_synack: answer the SYN that made connection rbx, again if need be.
+tcp_synack:
+        mov r8d, 0x12           ; SYN, ACK
+        xor r9d, r9d
+        xor r10d, r10d
+        call tcp_send
+        jmp tcp_arm
+
 ; tcp_out: send what connection rbx may send now: bytes waiting in its channel out,
 ; as far as the other end has room, then a FIN once the program has closed it.
 tcp_out:
         cmp dword [rbx + TC_STATE], TS_EST
         jne .r
+        test dword [rbx + TC_FLAGS], TF_SYN     ; nothing before our SYN is acked
+        jnz .r
         push r12
 .more:  test dword [rbx + TC_FLAGS], TF_FIN
         jnz .arm                ; nothing can follow the FIN
@@ -10049,6 +10295,8 @@ tcp_again:
         je tcp_syn
         cmp dword [rbx + TC_STATE], TS_EST
         jne .r
+        test dword [rbx + TC_FLAGS], TF_SYN
+        jnz tcp_synack
         mov eax, [rbx + TC_TX]
         shl eax, 4
         mov r9d, [lx_chans + rax + CH_TAIL]
@@ -10682,7 +10930,25 @@ lx_epwait:                      ; epoll_wait(epfd, events, max, ms): a poll over
         ret
 
 lx_ppoll:                       ; ppoll(fds, n, time, mask): poll, with the time in ms
-        test rdx, rdx
+        test r10, r10           ; and the mask given while it waits: sshd lets SIGCHLD
+        jz .nm                  ; in only here, and so learns a command has ended
+        mov rcx, [lx_cur]
+        mov rax, [r10]
+        btr rax, 8              ; SIGKILL and SIGSTOP are never blocked
+        btr rax, 18
+        mov r8, [rcx + P_SIGM]
+        bts r8, 8               ; the mask to go back to, as in rt_sigsuspend
+        mov [rcx + P_SIGO], r8
+        mov [rcx + P_SIGM], rax
+        call .nm
+        cmp rax, -4             ; EINTR: the handler's return puts the old mask back
+        je .r
+        mov rcx, [lx_cur]
+        mov rdx, [rcx + P_SIGM]
+        call lx_sigold
+        mov [rcx + P_SIGM], rdx
+.r:     ret
+.nm:    test rdx, rdx
         jz .ever                ; no time given: wait until something is ready
         mov rcx, rdx
         imul rdx, [rcx], 1000   ; the seconds
@@ -10972,6 +11238,11 @@ lx_ttyctl:                      ; the console: a terminal that says yes
         jbe .set
         cmp esi, 0x5413         ; TIOCGWINSZ
         je .size
+        xor ecx, ecx
+        cmp esi, 0x540E         ; TIOCSCTTY: the console is its terminal
+        je lx_ctty
+        cmp esi, 0x5422         ; TIOCNOTTY: none
+        je lx_notty
         cmp esi, 0x540F         ; TIOCGPGRP
         jne lx_zero
         mov rax, [lx_cur]
@@ -11019,6 +11290,12 @@ lx_ptyctl:                      ; a terminal from /dev/ptmx
         je .ssize
         cmp esi, 0x80045430     ; TIOCGPTN
         je .ptn
+        cmp esi, 0x5441         ; TIOCGPTPEER: a new fd for the slave side
+        je .peer
+        cmp esi, 0x540E         ; TIOCSCTTY: this terminal is the program's
+        je .ctty
+        cmp esi, 0x5422         ; TIOCNOTTY
+        je lx_notty
         cmp esi, 0x540F         ; TIOCGPGRP
         je .pgrp
         cmp esi, 0x541B         ; FIONREAD
@@ -11060,9 +11337,24 @@ lx_ptyctl:                      ; a terminal from /dev/ptmx
         jmp lx_zero
 .ptn:   mov [rdx], ecx
         jmp lx_zero
+.peer:  cmp dword [rax + F_TYPE], FT_PTM
+        jne .notty
+        mov esi, edx            ; its flags, as open's
+        jmp lx_ptsopen
+.notty: mov rax, -25            ; ENOTTY
+        ret
+.ctty:  inc ecx
+        jmp lx_ctty
 .pgrp:  mov rax, [lx_cur]
         mov eax, [rax + P_PGID]
         mov [rdx], eax
+        jmp lx_zero
+
+lx_notty:                       ; TIOCNOTTY: the program has no terminal now
+        mov ecx, -1
+lx_ctty:                        ; ecx = the program's terminal, as P_CTTY keeps it
+        mov rax, [lx_cur]
+        mov [rax + P_CTTY], ecx
         jmp lx_zero
 
 ; /dev/input/event0: says it is a keyboard with keys 1 to 127.
@@ -11755,6 +12047,9 @@ lx_uname_f:
         LXF EXE, "/bin/segv", "build/segv"      ; a test of a fault's signal
         LXF EXE, "/bin/edge", "build/edge"      ; a test of epoll's EPOLLET
         LXF EXE, "/bin/modes", "build/modes"    ; a test of umask, chmod and open's mode
+        LXF EXE, "/bin/creds", "build/creds"    ; a test of user ids and chroot
+        LXF EXE, "/bin/chld", "build/chld"      ; a test of SIGCHLD's handler and ppoll's mask
+        LXF EXE, "/bin/ptyname", "build/ptyname"        ; a test of openpty and ttyname
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"
@@ -11868,6 +12163,8 @@ lx_ofiles:      resb LX_FILES * F_SIZE
 nt_tcb: resb TC_SIZE            ; net_test's connection and TCP header
 nt_tcp: resb 20
 %endif
+lx_ptn:         resb 16         ; readlink: /dev/pts/N
+lx_floor:       resq 1          ; lx_find: .. goes no lower in lx_pbuf than this
 lx_omode:       resd 1          ; open's mode, for a file it makes
 lx_fseen:       resw LX_FILES   ; each file's ready bits epoll's EPOLLET has said
 lx_epuse:       resb EP_SETS    ; 1 for each epoll set in use

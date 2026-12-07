@@ -213,6 +213,14 @@ _start:
         jne fail
         cmp dword [peer + 4], 0x0202000A        ; 10.0.2.2: QEMU, for the test
         jne fail
+        mov r15b, 'G'                   ; a line first, before the other end has acked
+        mov eax, 1                      ; our SYN, as an ssh server sends its version
+        mov edi, [pfd]
+        lea rsi, [hello]
+        mov edx, hello_len
+        syscall
+        cmp rax, hello_len
+        jne fail
         mov r15b, 'R'
         lea r12, [in + 6]               ; after "echo: "
 .line:  mov word [pfd + 4], 1
@@ -329,6 +337,8 @@ srv:    dw 2, 0x0700                    ; port 7, from any address
         dd 0
         dq 0
 epre:   db "echo: "
+hello:  db "slop: hello", 10
+hello_len equ $ - hello
 lok:    db "net: listening on port 7", 10
 lok_len equ $ - lok
 sok:    db "net: a connection came in on port 7 and its line went back", 10

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.0.108 (2026-12-07)
+
+- OpenSSH's server, sshd, runs in SlopOS when the boot disk brings it.
+  A key login runs a command and gets its exit code back, and `ssh -t`
+  gets bare on a terminal of its own.
+- TCP: a server that speaks first lost its first byte (sshd sends its
+  version at once). A connection that came in now sends nothing until
+  the other end acks its SYN, ACK, and that answer goes again if lost.
+- Each program has a user id and a group id. Root (0) may take any; a
+  program that gave root up cannot take it back, may signal only
+  programs with its own id, and may not restart the machine.
+- `chroot` shuts a program in a folder: paths that start with `/`
+  start there, and `..` stops there. sshd's pre-login part lives so.
+- `ppoll` blocks the signals it is given only while it waits, and a
+  child's end runs its parent's SIGCHLD handler. sshd learns this way
+  that the command has ended.
+- glibc's `openpty` gets the terminal's slave side (`TIOCGPTPEER`);
+  before, it got fd 0, the console, and `ttyname` failed.
+- Each program has a controlling terminal: `setsid` leaves it none,
+  `TIOCSCTTY` sets it, and `/dev/tty` opens it. A program inside an
+  ssh login that asks for a password asks there, not on the screen.
+- SlopOS starts with no `\files` on its boot disk, or one without
+  dash. Before, the linux brick broke at start.
+
 ## 0.0.107 (2026-12-07)
 
 - The ssh client is on the boot disk, with `ssh-keygen`. In QEMU it
