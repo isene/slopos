@@ -409,9 +409,9 @@ seen "secc: yyyyyyyyyyyyyyy" \
     && ok "a seccomp filter refuses calls, two filters stack, children and execve keep them, a bad one is refused" \
     || bad "a seccomp filter refuses calls, two filters stack, children and execve keep them, a bad one is refused"
 type_line "lo"
-seen "lo: yyyyyyy" \
-    && ok "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing" \
-    || bad "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing"
+seen "lo: yyyyyyyy" \
+    && ok "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing, ports are random" \
+    || bad "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing, ports are random"
 type_line "unix"
 seen "unix: yyyy" && ok "a Unix socket name is a path from the program's folder, and a program in a chroot jail reaches only names inside it" \
     || bad "a Unix socket name is a path from the program's folder, and a program in a chroot jail reaches only names inside it"

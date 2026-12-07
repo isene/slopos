@@ -4,9 +4,10 @@
 ; connect to a port where nothing listens is refused at once; a UDP datagram goes to
 ; a socket on 127.0.0.1 and comes with that address; recvfrom and recvmsg with
 ; MSG_DONTWAIT on that empty socket say EAGAIN at once and leave it without
-; O_NONBLOCK. It needs no network card. It prints "lo: " and one letter a check, y
-; when right and n when not. The right answer is "lo: yyyyyyy". An alarm ends it
-; after 10 s, should a connection or a read hang.
+; O_NONBLOCK; 8 UDP sockets bound to port 0 get ports from 32768 up, not one after
+; another, so nobody can guess the next. It needs no network card. It prints "lo: "
+; and one letter a check, y when right and n when not. The right answer is
+; "lo: yyyyyyyy". An alarm ends it after 10 s, should a connection or a read hang.
 ; Build: nasm -f elf64 lo.asm -o lo.o && ld lo.o -o lo
 SIZE    equ 256 << 10
 PORT    equ 40009                       ; and the next one, where nothing listens
@@ -217,6 +218,52 @@ _start:
         syscall
         test eax, 0x800
 .n7:    call yes_if_z
+        xor ebx, ebx                    ; 8: 8 UDP sockets on port 0: random ports
+.p8:    mov eax, 41                     ; socket(AF_INET, SOCK_DGRAM, 0)
+        mov edi, 2
+        mov esi, 2
+        xor edx, edx
+        syscall
+        test eax, eax
+        js .n8
+        mov r12d, eax
+        mov edi, eax
+        mov eax, 49                     ; bind(fd, 127.0.0.1:0)
+        lea rsi, [lo0]
+        mov edx, 16
+        syscall
+        test eax, eax
+        jnz .n8
+        mov dword [len], 16
+        mov eax, 51                     ; getsockname: the port it got
+        mov edi, r12d
+        lea rsi, [peer]
+        lea rdx, [len]
+        syscall
+        test eax, eax
+        jnz .n8
+        movzx eax, word [peer + 2]
+        xchg al, ah
+        cmp eax, 32768
+        jb .n8                          ; ZF is clear: below 32768
+        mov [ports + rbx * 4], eax
+        inc ebx
+        cmp ebx, 8
+        jb .p8
+        xor ecx, ecx                    ; ecx = the steps of 1 from one to the next
+        mov ebx, 1
+.s8:    mov eax, [ports + rbx * 4]
+        sub eax, [ports + rbx * 4 - 4]
+        cmp eax, 1
+        jne .o8
+        inc ecx
+.o8:    inc ebx
+        cmp ebx, 8
+        jb .s8
+        cmp ecx, 7                      ; all 7: in order
+        setne al
+        cmp al, 1
+.n8:    call yes_if_z
 .print: mov eax, 1
         mov edi, 1
         lea rsi, [msg]
@@ -236,12 +283,15 @@ yes_if_z:
         ret
 
 section .data
-msg:    db "lo: nnnnnnn", 10
+msg:    db "lo: nnnnnnnn", 10
 msglen  equ $ - msg
 lo9:    dw 2, (PORT >> 8) | ((PORT & 255) << 8)
         db 127, 0, 0, 1
         dq 0
 lo10:   dw 2, ((PORT + 1) >> 8) | (((PORT + 1) & 255) << 8)
+        db 127, 0, 0, 1
+        dq 0
+lo0:    dw 2, 0                         ; 127.0.0.1, port 0: any
         db 127, 0, 0, 1
         dq 0
 dg:     db "dgram!"
@@ -256,5 +306,6 @@ kid:    resd 1
 len:    resd 1
 status: resd 1
 peer:   resb 16
+ports:  resd 8
 out:    resb SIZE
 in:     resb 65536

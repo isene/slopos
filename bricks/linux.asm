@@ -11598,16 +11598,30 @@ tcp_connect:
         pop rbx
         ret
 
-; net_port: connection rbx gets a port of our own, from 49152 up, unless it has one.
+; net_port: connection rbx gets a port of our own, unless it has one: a random one
+; from 49152 up that no other connection has. Ports in order let someone off the
+; network guess the next one; a forged DNS answer then needs only the query's 16-bit
+; number right.
 net_port:
         cmp word [rbx + TC_LPORT], 0
         jne .r
-        mov ax, [lx_nport]
-        inc eax
+        push rcx
+        push rdx
+.try:   call lx_rdrand
         or eax, 0xC000
-        mov [lx_nport], ax
-        xchg al, ah
+        xchg al, ah             ; as the wire has it
+        lea rcx, [lx_tcbs]
+.c:     cmp dword [rcx + TC_STATE], 0
+        je .n
+        cmp [rcx + TC_LPORT], ax
+        je .try                 ; taken: another
+.n:     add rcx, TC_SIZE
+        lea rdx, [lx_tcbs + LX_TCBS * TC_SIZE]
+        cmp rcx, rdx
+        jb .c
         mov [rbx + TC_LPORT], ax
+        pop rdx
+        pop rcx
 .r:     ret
 
 ; net_bind: bind on a TCP or UDP socket: ecx = its connection + 1, rsi = a
@@ -13369,7 +13383,6 @@ lx_fp:          resd 1          ; the next piece it looks at
                 alignb 512      ; so a USB transfer of it stays inside 64 KiB
 lx_dsec:        resb 512        ; the first sector of the files' place
 lx_txfree:      resd 1          ; buffers out not lent to the card
-lx_nport:       resw 1          ; the last port of our own given out
 lx_ntxw:        resb 1          ; the next buffer out to fill
 lx_neton:       resb 1          ; there is a network card: its SENT came
 lx_mac:         resb 6          ; our MAC address

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.121 (2026-12-07)
+
+- A socket's own port is random (49152 to 65535) and never one in
+  use, so nobody can guess the port a DNS query goes out from.
+
 ## 0.0.120 (2026-12-07)
 
 - Netlink lists the network links and their addresses, so Go's
