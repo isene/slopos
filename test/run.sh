@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/lo build/many build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/lo build/many build/flood build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -726,10 +726,17 @@ case "$r" in 1.9*|2.0*) t=${r#*, }; t=${t% turns} ;; *) t=0 ;; esac
     && ok "the sound card plays 440 Hz, 1 s from tone and 1 s that aplay turned into 48 kHz stereo ($r)" \
     || bad "the sound card plays 440 Hz, 1 s from tone and 1 s that aplay turned into 48 kHz stereo ($r)"
 
-# no \files on the boot disk: SlopOS starts with its own files, and /bin/sh is bare
-NOFILES=1 boot "$T/bare.efi"
+# no \files on the boot disk: SlopOS starts with its own files, and /bin/sh is bare. The
+# other end of its network card is test/flood.py: it answers DHCP, then sends 20 SYNs to
+# port 9 from addresses that never answer.
+NOFILES=1 NET="-netdev dgram,id=n0,local.type=inet,local.host=127.0.0.1,local.port=$((HP + 3)),remote.type=inet,remote.host=127.0.0.1,remote.port=$((HP + 2)) -device virtio-net-pci,netdev=n0,mac=52:54:00:12:34:56" boot "$T/bare.efi"
 has "slop@" && ok "SlopOS starts with no files on its boot disk" \
     || bad "SlopOS starts with no files on its boot disk"
+type_line "flood"
+seen "flood: listening" && python3 test/flood.py $((HP + 2)) $((HP + 3)) | grep -qx "flood: sent 20" \
+    && type_line "go" && seen "flood: y" \
+    && ok "20 SYNs from forged addresses fill no queue: a real connection still gets in, and accept hands out only it" \
+    || bad "20 SYNs from forged addresses fill no queue: a real connection still gets in, and accept hands out only it"
 
 # a USB stick and no virtio disk: the files go on the stick's second partition
 truncate -s 1101M "$T/stick.img"

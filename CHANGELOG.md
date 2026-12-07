@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.116 (2026-12-07)
+
+- A SYN keeps nothing until its ACK comes back (SYN cookies). Before,
+  SYNs from made-up addresses on the same network filled the accept
+  queue and the connection table, so real clients could not get in.
+
 ## 0.0.115 (2026-12-07)
 
 - 128 pipes, terminals and sockets can be open at once instead of 32,

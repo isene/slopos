@@ -248,7 +248,6 @@ TS_SYN   equ 5                  ; asked to connect
 TS_EST   equ 6                  ; connected
 TF_FIN   equ 1                  ; our FIN has gone
 TF_APP   equ 2                  ; the program has closed it
-TF_SYN   equ 8                  ; our SYN, ACK is out and not acked: no bytes go yet
 TF_ACK   equ 4                  ; a segment found no free buffer: send again (net_kick)
 TF_LOCAL equ 16                 ; bound to 127.x.x.x: nothing from the network reaches it
 
@@ -10442,10 +10441,15 @@ net_tcpin:
         movzx eax, byte [r13 + 13]
         and eax, 0x16           ; SYN, RST, ACK
         cmp eax, 2              ; a SYN alone: a socket may listen on that port
+        je .syn
+        cmp eax, 0x10           ; an ACK alone: it may answer our SYN, ACK
         jne .rst
-        call tcp_passive
-        jmp .out
+        call tcp_accept
+        test rbx, rbx
+        jnz .got                ; a new connection: this segment is its first
 .rst:   call tcp_rst            ; no connection of ours
+        jmp .out
+.syn:   call tcp_passive
         jmp .out
 .got:   movzx eax, byte [r13 + 13]
         test al, 4              ; RST: it is gone, if it is from the other end
@@ -10496,8 +10500,6 @@ net_tcpin:
         cmp ecx, edx
         ja .wnd                 ; past what we sent
         mov [rbx + TC_UNA], eax
-        btr dword [rbx + TC_FLAGS], 3   ; TF_SYN: our SYN takes a number, but no byte
-        sbb ecx, 0
         mov eax, [rbx + TC_TX]
         shl eax, 4
         mov edx, [lx_chans + rax + CH_TAIL]
@@ -10557,12 +10559,9 @@ net_tcpin:
         pop rbx
         ret
 
-; tcp_passive: a SYN that found no connection (r12, r13, r14 as in net_tcpin). If a
-; socket listens on its port, a new connection answers SYN, ACK and waits for accept,
-; connected already: the ACK that comes back is an ordinary one. Else a reset.
-tcp_passive:
-        push rbx
-        push r15
+; tcp_lsn: rbx = the socket that listens on the port of the segment at r13, or 0. One
+; bound to 127.0.0.1 hears only this machine. Changes rcx, rdx.
+tcp_lsn:
         mov dx, [r13 + 2]       ; our port
         lea rbx, [lx_tcbs]
 .f:     cmp dword [rbx + TC_STATE], TS_LSN
@@ -10570,26 +10569,120 @@ tcp_passive:
         cmp dx, [rbx + TC_LPORT]
         jne .n
         test byte [rbx + TC_FLAGS], TF_LOCAL
-        jz .lsn                 ; not one bound to 127.0.0.1,
+        jz .r                   ; not one bound to 127.0.0.1,
         cmp byte [lx_inlo], 0
-        jne .lsn                ; or it is, and this came from this machine
+        jne .r                  ; or it is, and this came from this machine
 .n:     add rbx, TC_SIZE
         lea rcx, [lx_tcbs + LX_TCBS * TC_SIZE]
         cmp rbx, rcx
         jb .f
-        jmp .rst
-.lsn:   imul r15d, [rbx + TC_RX], LS_SIZE
+        xor ebx, ebx
+.r:     ret
+
+; tcp_passive: a SYN that found no connection (r12, r13, r14 as in net_tcpin). If a
+; socket listens on its port with room in its queue, a SYN, ACK answers it, else a
+; reset. Nothing is kept: the SYN, ACK's number is a cookie (tcp_cookie), and the ACK
+; that comes back makes the connection (tcp_accept). So SYNs from forged addresses,
+; which never come back, fill no table (SYN cookies, RFC 4987).
+tcp_passive:
+        push rbx
+        call tcp_lsn
+        test rbx, rbx
+        jz .rst
+        imul eax, [rbx + TC_RX], LS_SIZE
+        cmp dword [lx_lsn + rax + LS_N], 8
+        jae .rst                ; 8 wait already
+        lea rbx, [lx_tcbrst]    ; the answer, made in the spare connection
+        mov eax, [r12 + 12]
+        mov [rbx + TC_RIP], eax
+        mov eax, [r13]          ; their port, then ours
+        mov [rbx + TC_RPORT], eax
+        mov dword [rbx + TC_RX], 0
+        mov dword [rbx + TC_TX], 0
+        mov edi, [r13 + 4]
+        bswap edi               ; their first number
+        lea eax, [rdi + 1]      ; its SYN takes a number
+        mov [rbx + TC_RCV], eax
+        mov dword [rbx + TC_MSS], 536
+        call tcp_mss
+        mov eax, [rbx + TC_MSS] ; the MSS index: the biggest in tcp_msss it may take
+        xor edx, edx
+.m:     cmp edx, 3
+        je .c
+        cmp ax, [tcp_msss + rdx * 2 + 2]
+        jb .c
+        inc edx
+        jmp .m
+.c:     mov rsi, [lx_now]
+        shr rsi, 16             ; the time slot, 65.5 s
+        call tcp_cookie
+        mov [rbx + TC_UNA], eax
+        mov r8d, 0x12           ; SYN, ACK
+        xor r9d, r9d
+        xor r10d, r10d
+        call tcp_send
+        jmp .out
+.rst:   call tcp_rst
+.out:   pop rbx
+        ret
+
+; tcp_accept: an ACK alone that found no connection (r12, r13, r14 as in net_tcpin).
+; If its number less one is a cookie from this time slot or the last one, and a socket
+; listens on its port with room in its queue, it makes a new connection, connected,
+; that waits for accept. rbx = the connection, or 0.
+tcp_accept:
+        push r15
+        call tcp_lsn
+        test rbx, rbx
+        jz .out
+        imul r15d, [rbx + TC_RX], LS_SIZE
         add r15, lx_lsn
         cmp dword [r15 + LS_N], 8
-        jae .rst                ; 8 wait already
-        call tcp_new
+        jae .no                 ; 8 wait already
+        mov edi, [r13 + 4]
+        bswap edi
+        dec edi                 ; their first number
+        mov eax, [r13 + 8]
+        bswap eax
+        dec eax                 ; the cookie, if it is one
+        mov edx, eax
+        shr edx, 28
+        and edx, 3              ; its MSS index
+        mov rsi, [lx_now]
+        shr rsi, 16             ; this time slot,
+        mov ecx, esi
+        shl ecx, 30
+        xor ecx, eax
+        shr ecx, 30
+        jz .slot
+        dec esi                 ; or the last one
+        mov ecx, esi
+        shl ecx, 30
+        xor ecx, eax
+        shr ecx, 30
+        jnz .no
+.slot:  push rax
+        call tcp_cookie
+        pop rcx
+        cmp eax, ecx
+        jne .no
+        lea esi, [rcx + 1]      ; our SYN took a number
+        call tcp_new            ; keeps rsi, rdx and rdi
         test rax, rax
-        jz .rst
+        jz .no
         mov rbx, rax
         mov eax, [r12 + 12]
         mov [rbx + TC_RIP], eax
         mov eax, [r13]          ; their port, then ours
         mov [rbx + TC_RPORT], eax
+        mov [rbx + TC_UNA], esi
+        mov [rbx + TC_NXT], esi
+        inc edi                 ; their SYN took a number
+        mov [rbx + TC_RCV], edi
+        add edi, 0xFFFF         ; the room our SYN, ACK told of
+        mov [rbx + TC_EDGE], edi
+        movzx eax, word [tcp_msss + rdx * 2]
+        mov [rbx + TC_MSS], eax
         call chan_new           ; in
         test eax, eax
         js .free
@@ -10622,22 +10715,7 @@ tcp_passive:
         mov ecx, [r15 + LS_N]
         mov [r15 + LS_Q + rcx * 8], rax
         inc dword [r15 + LS_N]
-        rdtsc                   ; our first number: hard to guess
-        mov [rbx + TC_UNA], eax
-        inc eax
-        mov [rbx + TC_NXT], eax
-        mov eax, [r13 + 4]
-        bswap eax
-        inc eax                 ; its SYN takes a number
-        mov [rbx + TC_RCV], eax
-        mov dword [rbx + TC_MSS], 536
-        call tcp_mss
-        movzx eax, word [r13 + 14]
-        xchg al, ah
-        mov [rbx + TC_WND], eax
         mov dword [rbx + TC_STATE], TS_EST
-        or dword [rbx + TC_FLAGS], TF_SYN
-        call tcp_synack
         call lx_wake            ; accept may wait
         jmp .out
 .undo2: mov eax, [rbx + TC_TX]
@@ -10647,12 +10725,92 @@ tcp_passive:
         shl eax, 4
         mov qword [lx_chans + rax + CH_R], 0
 .free:  mov dword [rbx + TC_STATE], 0
-.rst:   call tcp_rst
+.no:    xor ebx, ebx
 .out:   pop r15
-        pop rbx
         ret
 
-; tcp_mss: take the most bytes per segment from the options of the SYN at r13.
+tcp_msss:       dw 536, 1300, 1440, 1460        ; the MSS a cookie can say, as Linux's
+
+; tcp_cookie: eax = our first number for a connection from the address at [r12 + 12],
+; the ports at [r13], their first number edi, time slot esi and MSS index edx (0-3).
+; It is the slot's low 2 bits, the index, then 28 bits of SipHash-2-4 of all of them,
+; keyed by a secret made at the first use: someone who never sees our SYN, ACK guesses
+; it 1 time in 2^28. Changes rcx.
+tcp_cookie:
+        push rdx
+        push r8
+        push r9
+        push r10
+        push r11
+        mov rax, [lx_ckey]
+        or rax, [lx_ckey + 8]
+        jnz .k
+        call lx_rdrand
+        mov [lx_ckey], rax
+        call lx_rdrand
+        mov [lx_ckey + 8], rax
+        mov rdx, [rsp + 32]     ; lx_rdrand changed it
+.k:     mov r8, 0x736f6d6570736575      ; SipHash's four words, from the secret
+        xor r8, [lx_ckey]
+        mov r9, 0x646f72616e646f6d
+        xor r9, [lx_ckey + 8]
+        mov r10, 0x6c7967656e657261
+        xor r10, [lx_ckey]
+        mov r11, 0x7465646279746573
+        xor r11, [lx_ckey + 8]
+        mov eax, [r13]          ; the ports, then the address
+        shl rax, 32
+        mov ecx, [r12 + 12]
+        or rax, rcx
+        call .eat
+        lea eax, [rsi * 4 + rdx]        ; the slot and the index, then their number
+        shl rax, 32
+        mov ecx, edi
+        or rax, rcx
+        call .eat
+        mov rax, 16 << 56       ; the length, 16 bytes
+        call .eat
+        xor r10, 0xFF
+        call .round
+        call .round
+        call .round
+        call .round
+        xor r8, r9
+        xor r8, r10
+        xor r8, r11
+        mov eax, esi
+        shl eax, 2
+        or eax, edx
+        shl eax, 28
+        and r8d, 0x0FFFFFFF
+        or eax, r8d
+        pop r11
+        pop r10
+        pop r9
+        pop r8
+        pop rdx
+        ret
+.eat:   xor r11, rax            ; one 8-byte word
+        call .round
+        call .round
+        xor r8, rax
+        ret
+.round: add r8, r9
+        rol r9, 13
+        xor r9, r8
+        rol r8, 32
+        add r10, r11
+        rol r11, 16
+        xor r11, r10
+        add r8, r11
+        rol r11, 21
+        xor r11, r8
+        add r10, r9
+        rol r9, 17
+        xor r9, r10
+        rol r10, 32
+        ret
+
 ; tcp_rstok: may the RST in the TCP header at r13 end the connection at rbx? ZF when
 ; it may: its number is the next one we wait for, or, while we wait for the answer to
 ; our SYN, it answers it (ACK of our number). Anyone who can guess the ports and
@@ -10673,6 +10831,7 @@ tcp_rstok:
         cmp eax, [rbx + TC_NXT]
         ret
 
+; tcp_mss: take the most bytes per segment from the options of the SYN at r13.
 tcp_mss:
         movzx ecx, byte [r13 + 12]
         and ecx, 0xF0
@@ -10833,6 +10992,10 @@ tcp_send:
 
 ; tcp_window: eax = the window to offer connection rbx: the room in its channel in.
 tcp_window:
+        mov eax, 0xFFFF         ; a SYN, ACK by cookie (or a reset) has no channel yet:
+        lea rcx, [lx_tcbrst]    ; it offers what a new connection's channel has
+        cmp rbx, rcx
+        je .w
         mov ecx, [rbx + TC_RX]
         shl ecx, 4
         mov eax, [lx_chans + rcx + CH_HEAD]
@@ -10891,21 +11054,11 @@ tcp_syn:
         call tcp_send
         jmp tcp_arm
 
-; tcp_synack: answer the SYN that made connection rbx, again if need be.
-tcp_synack:
-        mov r8d, 0x12           ; SYN, ACK
-        xor r9d, r9d
-        xor r10d, r10d
-        call tcp_send
-        jmp tcp_arm
-
 ; tcp_out: send what connection rbx may send now: bytes waiting in its channel out,
 ; as far as the other end has room, then a FIN once the program has closed it.
 tcp_out:
         cmp dword [rbx + TC_STATE], TS_EST
         jne .r
-        test dword [rbx + TC_FLAGS], TF_SYN     ; nothing before our SYN is acked
-        jnz .r
         push r12
 .more:  test dword [rbx + TC_FLAGS], TF_FIN
         jnz .arm                ; nothing can follow the FIN
@@ -11008,8 +11161,6 @@ tcp_again:
         je tcp_syn
         cmp dword [rbx + TC_STATE], TS_EST
         jne .r
-        test dword [rbx + TC_FLAGS], TF_SYN
-        jnz tcp_synack
         mov eax, [rbx + TC_TX]
         shl eax, 4
         mov r9d, [lx_chans + rax + CH_TAIL]
@@ -12788,6 +12939,7 @@ lx_uname_f:
         LXF EXE, "/bin/secc", "build/secc"      ; a test of seccomp filters
         LXF EXE, "/bin/lo", "build/lo"          ; a test of connections by 127.0.0.1
         LXF EXE, "/bin/many", "build/many"      ; a test of many pipes and connections
+        LXF EXE, "/bin/flood", "build/flood"    ; a test of forged SYNs
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"
@@ -12999,7 +13151,8 @@ lx_lolen:       resd LX_LOS     ; each one's bytes
 lx_chtcb:       resb LX_CHANS   ; a channel's TCP connection + 1, or 0
                 alignb 64
 lx_tcbs:        resb LX_TCBS * TC_SIZE
-lx_tcbrst:      resb TC_SIZE    ; for answering a stray segment with a reset
+lx_tcbrst:      resb TC_SIZE    ; for a reset to a stray segment, or a SYN, ACK by cookie
+lx_ckey:        resq 2          ; the SYN cookies' secret, made at the first use
 lx_nextpid:     resd 1
 lx_pppid:       resq 1          ; the N of the last /proc/N/... found
 lx_ptxt:        resb 8192       ; a /proc file as it is read (/proc/ps: 128 lines)
