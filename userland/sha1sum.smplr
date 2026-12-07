@@ -4,6 +4,8 @@
 // accident; use sha256sum against someone who changes it on purpose.
 reads args, "/", "./", "/dev/stdin"
 uses "opts"
+example "", "da39a3ee5e6b4b0d3255bfef95601890afd80709  -"
+example "abc", "a9993e364706816aba3e25717850c26c9cd0d89d  -"
 
 mask() : Int {
   4294967295
@@ -17,7 +19,7 @@ example rotl(2147483648, 1) == 1
 
 // Byte i of the message with its padding: the bytes, then 128, then zeros, then the
 // length in bits in the last 8 bytes, highest byte first, to whole 64-byte blocks.
-padded(data : List[Int], total : Int, i : Int) : Int {
+padded(data : Bytes, total : Int, i : Int) : Int {
   n = data.length
   if i < n {
     return data.at(i)
@@ -41,19 +43,22 @@ hex_be(n : Int) : Str {
   out
 }
 
-sha1(data : List[Int]) : Str {
+sha1(data : Bytes) : Str {
   m = mask()
   hs = [1732584193, 4023233417, 2562383102, 271733878, 3285377520]
   total = ((data.length + 8) / 64 + 1) * 64
   at = 0
+  w : List[Int] = []
+  for t in 0..80 {
+    w.push(0)
+  }
   while at < total {
-    w : List[Int] = []
     for t in 0..16 {
       p = at + t * 4
-      w.push(padded(data, total, p).shl(24).bitOr(padded(data, total, p + 1).shl(16)).bitOr(padded(data, total, p + 2).shl(8)).bitOr(padded(data, total, p + 3)))
+      w.set(t, padded(data, total, p).shl(24).bitOr(padded(data, total, p + 1).shl(16)).bitOr(padded(data, total, p + 2).shl(8)).bitOr(padded(data, total, p + 3)))
     }
     for t in 16..80 {
-      w.push(rotl(w.at(t - 3).bitXor(w.at(t - 8)).bitXor(w.at(t - 14)).bitXor(w.at(t - 16)), 1))
+      w.set(t, rotl(w.at(t - 3).bitXor(w.at(t - 8)).bitXor(w.at(t - 14)).bitXor(w.at(t - 16)), 1))
     }
     a = hs.at(0)
     b = hs.at(1)
@@ -93,8 +98,6 @@ sha1(data : List[Int]) : Str {
   hex_be(hs.at(0)) + hex_be(hs.at(1)) + hex_be(hs.at(2)) + hex_be(hs.at(3)) + hex_be(hs.at(4))
 }
 
-example sha1("".bytes) == "da39a3ee5e6b4b0d3255bfef95601890afd80709"
-example sha1("abc".bytes) == "a9993e364706816aba3e25717850c26c9cd0d89d"
 
 // The SHA-1 of a file, "-" being what comes in.
 sum_of(files : Files, f : Str) : Str !IO {
@@ -104,12 +107,7 @@ sum_of(files : Files, f : Str) : Str !IO {
   } else if !files.exists(f) {
     fail("sha1sum: no such file: " + f)
   }
-  b = files.readBytes(path)
-  data : List[Int] = []
-  for i in 0..b.length {
-    data.push(b.at(i))
-  }
-  sha1(data)
+  sha1(files.readBytes(path))
 }
 
 main(sys) {

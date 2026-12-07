@@ -1,6 +1,10 @@
-// sha256sum: the SHA-256 of each file named, as 64 hex digits, two spaces and the
-// name, the same as Linux's sha256sum. Use it to check that a file came through whole.
-reads args
+// sha256sum: the SHA-256 of each file named (or of what comes in, with no name or -), as
+// 64 hex digits, two spaces and the name, the same as Linux's sha256sum. Use it to check
+// that a file came through whole.
+reads args, "/dev/stdin"
+example "", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  -"
+example "abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -"
+example "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1  -"
 
 // The 64 round numbers: the first 32 bits of the cube roots of the first 64 primes.
 rounds() : List[Int] {
@@ -31,7 +35,7 @@ example rotr(1, 1) == 2147483648
 
 // Byte i of the message with its padding: the bytes, then 128, then zeros, then the
 // length in bits in the last 8 bytes, to a whole number of 64-byte blocks.
-padded(data : List[Int], total : Int, i : Int) : Int {
+padded(data : Bytes, total : Int, i : Int) : Int {
   n = data.length
   if i < n {
     return data.at(i)
@@ -55,24 +59,27 @@ hex8(n : Int) : Str {
   out
 }
 
-sha(data : List[Int]) : Str {
+sha(data : Bytes) : Str {
   k = rounds()
   hs = start()
   m = mask()
   total = ((data.length + 8) / 64 + 1) * 64
   at = 0
+  w : List[Int] = []
+  for t in 0..64 {
+    w.push(0)
+  }
   while at < total {
-    w : List[Int] = []
     for t in 0..16 {
       p = at + t * 4
-      w.push(padded(data, total, p).shl(24).bitOr(padded(data, total, p + 1).shl(16)).bitOr(padded(data, total, p + 2).shl(8)).bitOr(padded(data, total, p + 3)))
+      w.set(t, padded(data, total, p).shl(24).bitOr(padded(data, total, p + 1).shl(16)).bitOr(padded(data, total, p + 2).shl(8)).bitOr(padded(data, total, p + 3)))
     }
     for t in 16..64 {
       x = w.at(t - 15)
       y = w.at(t - 2)
       s0 = rotr(x, 7).bitXor(rotr(x, 18)).bitXor(x.shr(3))
       s1 = rotr(y, 17).bitXor(rotr(y, 19)).bitXor(y.shr(10))
-      w.push((w.at(t - 16) + s0 + w.at(t - 7) + s1).bitAnd(m))
+      w.set(t, (w.at(t - 16) + s0 + w.at(t - 7) + s1).bitAnd(m))
     }
     va = hs.at(0)
     vb = hs.at(1)
@@ -115,22 +122,18 @@ sha(data : List[Int]) : Str {
   out
 }
 
-example sha("".bytes) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-example sha("abc".bytes) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-
 main(sys) {
-  if sys.args.length == 0 {
-    fail("usage: sha256sum file ...")
+  names = sys.args
+  if names.length == 0 {
+    names = ["-"]
   }
-  for f in sys.args {
-    if !sys.files.exists(f) {
+  for f in names {
+    path = f
+    if f == "-" {
+      path = "/dev/stdin"
+    } else if !sys.files.exists(f) {
       fail("sha256sum: no such file: " + f)
     }
-    b = sys.files.readBytes(f)
-    data : List[Int] = []
-    for i in 0..b.length {
-      data.push(b.at(i))
-    }
-    sys.screen.print(sha(data) + "  " + f)
+    sys.screen.print(sha(sys.files.readBytes(path)) + "  " + f)
   }
 }

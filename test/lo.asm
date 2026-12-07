@@ -7,9 +7,11 @@
 ; O_NONBLOCK; 8 UDP sockets bound to port 0 get ports from 32768 up, not one after
 ; another, so nobody can guess the next. 9: a connection its program closed while its
 ; bytes wait for room keeps its channels until it goes, so a new connection gets
-; none of them; one once did, and read an end of file when the old one went. It needs
+; none of them; one once did, and read an end of file when the old one went.
+; 10: shutdown(SHUT_WR) ends one way only: the other end reads to its end, then
+; answers, and the answer comes. It needs
 ; no network card. It prints "lo: " and one letter a check, y when right and n when
-; not. The right answer is "lo: yyyyyyyyy". An alarm ends it after 10 s, should a
+; not. The right answer is "lo: yyyyyyyyyy". An alarm ends it after 10 s, should a
 ; connection or a read hang.
 ; Build: nasm -f elf64 lo.asm -o lo.o && ld lo.o -o lo
 SIZE    equ 256 << 10
@@ -328,6 +330,46 @@ _start:
         syscall
         cmp rax, -11
 .n9:    call yes_if_z
+        lea rdi, [cfd]                  ; 10: shutdown(SHUT_WR) ends one way only
+        lea rsi, [sfd]
+        call pair9
+        jnz .n10
+        mov eax, 1                      ; "ab", then the end
+        mov edi, [cfd]
+        lea rsi, [abc]
+        mov edx, 2
+        syscall
+        cmp eax, 2
+        jne .n10
+        mov eax, 48                     ; shutdown(cfd, SHUT_WR)
+        mov edi, [cfd]
+        mov esi, 1
+        syscall
+        test eax, eax
+        jnz .n10
+        mov edi, [sfd]                  ; the server end reads "ab",
+        call rd10
+        cmp eax, 2
+        jne .n10
+        cmp word [in], 'ab'
+        jne .n10
+        mov edi, [sfd]                  ; then its end
+        call rd10
+        test rax, rax
+        jnz .n10
+        mov eax, 1                      ; and answers "c"
+        mov edi, [sfd]
+        lea rsi, [abc + 2]
+        mov edx, 1
+        syscall
+        cmp eax, 1
+        jne .n10
+        mov edi, [cfd]                  ; which comes
+        call rd10
+        cmp eax, 1
+        jne .n10
+        cmp byte [in], 'c'
+.n10:   call yes_if_z
 .print: mov eax, 1
         mov edi, 1
         lea rsi, [msg]
@@ -373,6 +415,27 @@ pair9:
         pop rbx
         ret
 
+; rd10: edi = an fd: wait up to 1 s for something to read, and read it. rax = what read
+; said, or EAGAIN when nothing came.
+rd10:
+        mov [pfd], edi
+        mov dword [pfd + 4], 1          ; POLLIN
+        mov eax, 7
+        lea rdi, [pfd]
+        mov esi, 1
+        mov edx, 1000
+        syscall
+        test eax, eax
+        jle .no
+        xor eax, eax
+        mov edi, [pfd]
+        lea rsi, [in]
+        mov edx, 64
+        syscall
+        ret
+.no:    mov rax, -11
+        ret
+
 ; fill9: write to sfd until it is full.
 fill9:
         mov eax, 1
@@ -394,7 +457,7 @@ yes_if_z:
         ret
 
 section .data
-msg:    db "lo: nnnnnnnnn", 10
+msg:    db "lo: nnnnnnnnnn", 10
 msglen  equ $ - msg
 lo9:    dw 2, (PORT >> 8) | ((PORT & 255) << 8)
         db 127, 0, 0, 1
@@ -412,6 +475,7 @@ dg:     db "dgram!"
 iov:    dq in, 64
 mh:     dq peer, 16, iov, 1, 0, 0, 0    ; recvmsg's msghdr
 ms100:  dq 0, 100000000
+abc:    db "abc"
 ms1500: dq 1, 500000000
 
 section .bss
@@ -426,6 +490,7 @@ cfd:    resd 1
 sfd:    resd 1
 bfd:    resd 1
 b2fd:   resd 1
+pfd:    resq 1
 peer:   resb 16
 ports:  resd 8
 out:    resb SIZE

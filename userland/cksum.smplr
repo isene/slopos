@@ -2,9 +2,10 @@
 // what comes in, as Linux's cksum prints them.
 reads "/dev/stdin", args
 example "hello\n", "3015617425 6"
+example "", "4294967295 0"
 
 // crc runs the POSIX CRC over the bytes, then over the size, low byte first
-crc(bs : List[Int]) : Int {
+crc(bs : Bytes) : Int {
   table : List[Int] = []
   for n in 0..256 {
     c = n.shl(24)
@@ -18,8 +19,8 @@ crc(bs : List[Int]) : Int {
     table.push(c)
   }
   c = 0
-  for b in bs {
-    c = c.shl(8).bitAnd(4294967295).bitXor(table.at(c.shr(24).bitXor(b)))
+  for i in 0..bs.length {
+    c = c.shl(8).bitAnd(4294967295).bitXor(table.at(c.shr(24).bitXor(bs.at(i))))
   }
   n = bs.length
   while n > 0 {
@@ -28,8 +29,6 @@ crc(bs : List[Int]) : Int {
   }
   c.bitXor(4294967295)
 }
-
-example crc([]) == 4294967295
 
 main(sys) {
   files = sys.args
@@ -48,11 +47,7 @@ main(sys) {
       continue
     }
     b = sys.files.readBytes(name)
-    bs : List[Int] = []
-    for i in 0..b.length {
-      bs.push(b.at(i))
-    }
-    out = crc(bs).toStr + " " + bs.length.toStr
+    out = crc(b).toStr + " " + b.length.toStr
     if f != "-" {
       out = out + " " + f
     }

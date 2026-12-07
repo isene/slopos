@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.127 (2026-12-07)
+
+- `shutdown(fd, SHUT_WR)` on a TCP connection sends its end after the
+  bytes before it; the other end can still answer. It did nothing, so
+  a program waiting for the answer to its end waited for good.
+- `sha256sum`, `sha1sum`, `md5sum` and `cksum` read a file where it
+  lies instead of copying it into a list 8 times its size: a 34 MB
+  file took 35 MB instead of 584 MB, and 0.55 s instead of 1.9 s.
+  Before, a big file used half the memory and was ended.
+- `sha256sum` with no file reads what comes in, as Linux's does.
+
+
 ## 0.0.126 (2026-12-07)
 
 - A new connection never gets the buffer of one that is still closing.

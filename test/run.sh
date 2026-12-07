@@ -409,9 +409,16 @@ seen "secc: yyyyyyyyyyyyyyy" \
     && ok "a seccomp filter refuses calls, two filters stack, children and execve keep them, a bad one is refused" \
     || bad "a seccomp filter refuses calls, two filters stack, children and execve keep them, a bad one is refused"
 type_line "lo"
-seen "lo: yyyyyyyyy" \
-    && ok "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing, ports are random, a new connection never gets a closing one's buffer" \
-    || bad "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing, ports are random, a new connection never gets a closing one's buffer"
+seen "lo: yyyyyyyyyy" \
+    && ok "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing, ports are random, a new connection never gets a closing one's buffer, shutdown ends one way only" \
+    || bad "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing, ports are random, a new connection never gets a closing one's buffer, shutdown ends one way only"
+# GTK 4's library, 12 MB: sha256sum once needed 17 times a file's size, more than half
+# of this machine's 256 MB, and was ended
+G4=/usr/lib/x86_64-linux-gnu/libgtk-4.so.1
+type_line "sha256sum $G4"
+seen "$(sha256sum < $G4 | cut -c1-64)  $G4" \
+    && ok "sha256sum gives a 12 MB file's right sum on a 256 MB machine: it reads the file where it lies" \
+    || bad "sha256sum gives a 12 MB file's right sum on a 256 MB machine: it reads the file where it lies"
 type_line "unix"
 seen "unix: yyyy" && ok "a Unix socket name is a path from the program's folder, and a program in a chroot jail reaches only names inside it" \
     || bad "a Unix socket name is a path from the program's folder, and a program in a chroot jail reaches only names inside it"

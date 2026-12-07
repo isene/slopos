@@ -1663,7 +1663,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 45, lx_dwrecvfrom, 50
         LXSYS 46, lx_dwsendmsg, 2
         LXSYS 47, lx_dwrecvmsg, 2
-        LXSYS 48, lx_zero      ; shutdown
+        LXSYS 48, lx_shutdown
         LXSYS 49, lx_bind, 2
         LXSYS 50, lx_listen
         LXSYS 51, lx_sockname, 6
@@ -8226,7 +8226,12 @@ lx_sockwrite:
         mov rcx, [rax + F_B]
         test rcx, rcx
         js lx_sockread.nc
-        jmp lx_cwrite
+        mov r8d, ecx
+        shl r8d, 4
+        cmp dword [lx_chans + r8 + CH_W], 0
+        jne lx_cwrite
+        mov rax, -32            ; EPIPE: shutdown ended this way
+        ret
 .pkt:   push rdx                ; one buffer, as one packet
         push rsi
         mov rsi, rsp
@@ -8879,6 +8884,45 @@ lx_listener:
         dec ecx
         jnz .l
         xor eax, eax
+        ret
+
+; lx_shutdown: shutdown(fd, how). SHUT_WR or SHUT_RDWR on a TCP connection: no more
+; writes, and a FIN once the bytes before it are sent; the other end reads to its end
+; and can still answer. SHUT_RD, and a Unix socket, change nothing.
+lx_shutdown:
+        call lx_fd
+        test rax, rax
+        jz .badf
+        cmp dword [rax + F_TYPE], FT_SOCK
+        jne .nsock
+        cmp esi, 2
+        ja .inval
+        mov ecx, [rax + F_TCB]
+        test ecx, ecx
+        jz .ok                  ; a Unix socket
+        test esi, esi
+        jz .ok                  ; SHUT_RD
+        push rbx
+        dec ecx
+        shl ecx, 6
+        lea rbx, [lx_tcbs + rcx]
+        mov rax, -107           ; ENOTCONN
+        cmp dword [rbx + TC_STATE], TS_EST
+        jne .r
+        mov eax, [rbx + TC_TX]
+        shl eax, 4
+        mov dword [lx_chans + rax + CH_W], 0    ; tcp_out sends the FIN after the bytes
+        call tcp_out
+        xor eax, eax
+.r:     pop rbx
+        ret
+.ok:    xor eax, eax
+        ret
+.badf:  mov rax, -9
+        ret
+.nsock: mov rax, -88            ; ENOTSOCK
+        ret
+.inval: mov rax, -22
         ret
 
 lx_bind:                        ; bind(fd, addr, len): listen on a name

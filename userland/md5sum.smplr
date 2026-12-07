@@ -4,6 +4,8 @@
 // accident; use sha256sum against someone who changes it on purpose.
 reads args, "/", "./", "/dev/stdin"
 uses "opts"
+example "", "d41d8cd98f00b204e9800998ecf8427e  -"
+example "abc", "900150983cd24fb0d6963f7d28e17f72  -"
 
 // The 64 round numbers: the first 32 bits of |sin(i + 1)|.
 rounds() : List[Int] {
@@ -34,7 +36,7 @@ example rotl(2147483648, 1) == 1
 
 // Byte i of the message with its padding: the bytes, then 128, then zeros, then the
 // length in bits in the last 8 bytes, lowest byte first, to whole 64-byte blocks.
-padded(data : List[Int], total : Int, i : Int) : Int {
+padded(data : Bytes, total : Int, i : Int) : Int {
   n = data.length
   if i < n {
     return data.at(i)
@@ -59,18 +61,21 @@ hex_le(n : Int) : Str {
   out
 }
 
-md5(data : List[Int]) : Str {
+md5(data : Bytes) : Str {
   k = rounds()
   s = turns()
   m = mask()
   hs = [1732584193, 4023233417, 2562383102, 271733878]
   total = ((data.length + 8) / 64 + 1) * 64
   at = 0
+  w : List[Int] = []
+  for t in 0..16 {
+    w.push(0)
+  }
   while at < total {
-    w : List[Int] = []
     for t in 0..16 {
       p = at + t * 4
-      w.push(padded(data, total, p).bitOr(padded(data, total, p + 1).shl(8)).bitOr(padded(data, total, p + 2).shl(16)).bitOr(padded(data, total, p + 3).shl(24)))
+      w.set(t, padded(data, total, p).bitOr(padded(data, total, p + 1).shl(8)).bitOr(padded(data, total, p + 2).shl(16)).bitOr(padded(data, total, p + 3).shl(24)))
     }
     a = hs.at(0)
     b = hs.at(1)
@@ -107,8 +112,6 @@ md5(data : List[Int]) : Str {
   hex_le(hs.at(0)) + hex_le(hs.at(1)) + hex_le(hs.at(2)) + hex_le(hs.at(3))
 }
 
-example md5("".bytes) == "d41d8cd98f00b204e9800998ecf8427e"
-example md5("abc".bytes) == "900150983cd24fb0d6963f7d28e17f72"
 
 // The MD5 of a file, "-" being what comes in.
 sum_of(files : Files, f : Str) : Str !IO {
@@ -118,12 +121,7 @@ sum_of(files : Files, f : Str) : Str !IO {
   } else if !files.exists(f) {
     fail("md5sum: no such file: " + f)
   }
-  b = files.readBytes(path)
-  data : List[Int] = []
-  for i in 0..b.length {
-    data.push(b.at(i))
-  }
-  md5(data)
+  md5(files.readBytes(path))
 }
 
 main(sys) {
