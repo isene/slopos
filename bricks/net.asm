@@ -108,6 +108,8 @@ nt_back:
 ; nt_wire: a WIRE message: the frame goes to the card, behind the shared header. If the
 ; card now has every frame, ask for an interrupt once it has sent some.
 nt_wire:
+        cmp dword [nt_io], 0
+        je .r                   ; no card here: the frame is the wifi brick's
         movzx eax, word [nt_txn]
         mov ecx, eax
         and ecx, NET_TXBUFS - 1

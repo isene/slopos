@@ -1,5 +1,5 @@
 #!/bin/bash
-# mkhome [--claude] [--sshd DIR] [--crypt] [--pass]: your own settings, for a SlopOS stick only you use.
+# mkhome [--claude] [--sshd DIR] [--crypt] [--pass] [--wifi]: your own settings, for a SlopOS stick only you use.
 # Copies them from this Linux into build/home, with your home folder renamed /home/slop
 # (SlopOS's home), and writes build/home.list for mkfiles. Run it as yourself: make
 # homefiles [CLAUDE=1] [SSHD=DIR]. tile keeps SlopOS's start lines; tile, frame and glass
@@ -15,6 +15,9 @@
 # files' place (tools/mkstick --crypt). Without --crypt no ssh key of yours comes along.
 # --pass asks for a login password of your own, in place of "slop": its salted hash
 # becomes /etc/greet-pass, in the ciphered place with --crypt.
+# --wifi (with --crypt only) adds the firmware for Intel's BE201 wifi card from this
+# Linux, in the clear, and /etc/wifi in the ciphered place: the name and password of
+# each wifi network NetworkManager has saved here. SlopOS joins the best one in reach.
 set -eu
 umask 077
 cd "$(dirname "$0")/.."
@@ -67,14 +70,15 @@ merge() {   # merge MINE THEIRS: my lines, then the settings in THEIRS I have no
     return 0
 }
 
-claude= sshd= crypt= pass=
+claude= sshd= crypt= pass= wifi=
 while (( $# )); do
     case $1 in
         --claude) claude=1 ;;
         --crypt) crypt=1 ;;
+        --wifi) wifi=1 ;;
         --pass) pass=1 ;;
         --sshd) sshd=${2:?mkhome: --sshd needs a folder}; shift ;;
-        *) echo "usage: mkhome [--claude] [--sshd DIR] [--crypt] [--pass]"; exit 1 ;;
+        *) echo "usage: mkhome [--claude] [--sshd DIR] [--crypt] [--pass] [--wifi]"; exit 1 ;;
     esac
     shift
 done
@@ -166,6 +170,30 @@ EOF
     [[ -s $t ]] || echo "mkhome: no key in ~/.ssh/authorized_keys or ~/.ssh/id_ed25519.pub: sshd lets nobody in"
     put "$t" .ssh/authorized_keys
     s=$(command -v syncthing) && echo "$s => /usr/bin/syncthing" >> "$L"
+fi
+if [[ $wifi ]]; then            # the wifi card's firmware, and the networks saved here
+    [[ $crypt ]] || { echo "mkhome: --wifi needs --crypt: wifi passwords never go in the clear"; exit 1; }
+    fw=iwlwifi-bz-b0-fm-c0-c101.ucode
+    mkdir -p "$o/lib/firmware" "$o/etc"
+    if [[ -f /lib/firmware/$fw ]]; then cp "/lib/firmware/$fw" "$o/lib/firmware/$fw"
+    elif [[ -f /lib/firmware/$fw.zst ]]; then zstd -dqf "/lib/firmware/$fw.zst" -o "$o/lib/firmware/$fw"
+    else echo "mkhome: no /lib/firmware/$fw here (package linux-firmware)"; exit 1; fi
+    echo "$o/lib/firmware/$fw => /lib/firmware/$fw" >> "$L"
+    : > "$o/etc/wifi"
+    n=0
+    while IFS=: read -r id kind; do
+        [[ $kind == 802-11-wireless ]] || continue
+        name=$(nmcli -g 802-11-wireless.ssid connection show "$id") || continue
+        [[ -n $name && ${#name} -le 32 && $name != *$'\n'* ]] || continue
+        pw=$(nmcli -s -g 802-11-wireless-security.psk connection show "$id" 2> /dev/null) || pw=
+        printf 'name=%s\n' "$name" >> "$o/etc/wifi"
+        [[ ${#pw} -ge 8 && ${#pw} -le 63 ]] && printf 'password=%s\n' "$pw" >> "$o/etc/wifi"
+        n=$((n + 1))
+    done < <(nmcli -g UUID,TYPE connection show)
+    pw=
+    (( $(stat -c %s "$o/etc/wifi") <= 4096 )) || echo "mkhome: /etc/wifi is over 4096 bytes: SlopOS reads the first 4096"
+    echo "$o/etc/wifi => /etc/wifi" >> "$S"
+    echo "mkhome: $n wifi networks in /etc/wifi, for the ciphered place"
 fi
 if [[ $pass ]]; then            # a login password of your own, in place of "slop"
     read -r -s -p "New login password for the stick: " p1; echo

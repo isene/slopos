@@ -78,7 +78,7 @@ build/testfiles: files.list test/files.list test/hosts tools/mkfiles build/ca-ce
 # SSHD=DIR an OpenSSH server from an unpacked openssh-server .deb, CRYPT=1 keeps your
 # login and ssh key for a ciphered stick (tools/mkstick --crypt)
 homefiles: files.list tools/mkfiles tools/mkhome build/ca-certificates.crt
-	tools/mkhome $(if $(CLAUDE),--claude) $(if $(SSHD),--sshd $(SSHD)) $(if $(CRYPT),--crypt) $(if $(PASS),--pass)
+	tools/mkhome $(if $(CLAUDE),--claude) $(if $(SSHD),--sshd $(SSHD)) $(if $(CRYPT),--crypt) $(if $(PASS),--pass) $(if $(WIFI),--wifi)
 	cat files.list build/home.list > build/homeall.list
 	tools/mkfiles build/homeall.list build/homefiles.asm
 	umask 077; nasm -f bin build/homefiles.asm -o build/homefiles

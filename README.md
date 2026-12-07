@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.142-blue)
+![Version](https://img.shields.io/badge/version-0.0.143-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -87,7 +87,7 @@ as a map to click through, with the plan to split the linux brick.
 | usb      | Drives the USB chip (xHCI): turns what USB keyboards and mice report into the same `SCAN`, `KEY` and `MOUSE`; answers `DISK` for one USB stick, writing in the background; finds them behind USB 2 hubs too, and when they are plugged in later |
 | timer    | Ticks 100 times a second, by the PIT or by the HPET when the PIT stands still, and sends `TICK` (comes with the linux brick) |
 | quiet    | At start, puts the cards no brick drives to sleep (D3hot): a laptop's second GPU, a wifi card the wifi brick does not drive, an NVMe disk. The card that shows the screen stays awake; on Meteor Lake and Arrow Lake its GPU gets RC6, so it rests when idle. On one laptop, whose firmware it checks byte for byte, it cuts the NVIDIA card's power (D3cold) (comes with the linux brick) |
-| wifi     | Drives Intel's BE201 wifi card: starts its firmware (`/lib/firmware/iwlwifi-bz-b0-fm-c0-c101.ucode` from linux-firmware, on the boot disk), gives it the radio's settings, sets it up, prints the card's address, scans every channel once and names each network it hears, with its channel and signal. If `/etc/wifi` on the boot disk names a network (a line `name=...`), it joins the best one by that name (2.4 GHz first, then the strongest). With a line `password=...` as well it does WPA2's four key messages (SHA-1, PBKDF2 and AES key unwrap in `bricks/wpa.asm`) and gives the card the keys; only the PMK made from the password stays in memory. Then the card sleeps (D3hot) until frames can go through it, and so it does after an error or 20 s without the end (comes with the linux brick) |
+| wifi     | Drives Intel's BE201 wifi card. It sleeps (D3hot) until the linux brick has read the files and sends `NETS`. Then it starts the card's firmware (`/lib/firmware/iwlwifi-bz-b0-fm-c0-c101.ucode` from linux-firmware, among the files), sets it up, prints the card's address, scans every channel once and names each network it hears, with its channel and signal. `/etc/wifi` names the networks to join, a line `name=...` each, with a line `password=...` after it for one with WPA2; it joins the best one in reach (2.4 GHz first, then the strongest). It does WPA2's four key messages (SHA-1, PBKDF2 and AES key unwrap in `bricks/wpa.asm`) and gives the card the keys; of the passwords only that network's PMK stays in memory. Then it is a network card to the linux brick, as the net brick is: `SENT` with its address, `FRAME` for each frame in, and it sends what `WIRE` lends it. The card ciphers (CCMP); the brick checks the packet numbers of frames in and drops one played back. Frames go out at 24 Mbps. After an error, or when the network sends it away, the card sleeps until the next boot (comes with the linux brick) |
 | disk     | Drives QEMU's virtio disks: says each one is there with `DRIVE`, reads or writes on `DISK`, answers `DONE` (comes with the linux brick) |
 | sound    | Drives QEMU's AC97 card: plays the samples `SOUND` lends it, and gives them back with `ROOM` once played (comes with the linux brick) |
 | crypt    | Opens a ciphered files' place (AES-256-XTS) with the passphrase typed on the console or at the login screen, then ciphers what the linux brick saves and deciphers what it reads, between `VAULT` and `DISK` (comes with the linux brick) |
@@ -122,6 +122,7 @@ as a map to click through, with the plan to split the linux brick.
 | `POINTER` | Draw the mouse pointer on the picture: `n` is its bytes per row, the data words where it is (0 for none), where it goes, and its size |
 | `VAULT` | The linux brick asks the crypt brick, for a ciphered files' place: `n` is the disk times 4, plus 0 to read, 1 to write or 2 to open it; the data words are as `DISK`'s |
 | `VDONE` | The crypt brick did what `VAULT` asked: `n` is 0 if it went well, the first data word the disk |
+| `NETS` | The linux brick has read the files: `n` is the bytes of `/etc/wifi` (0 if there is none), the first data word where they are. The wifi brick starts its card then |
 
 New types go in `types.inc`.
 
@@ -460,6 +461,12 @@ The programs and settings in the first partition stay
 in the clear. Needs `python3-cryptography` and a CPU with AES steps (any
 from the last ten years).
 
+`make homefiles CRYPT=1 WIFI=1` brings wifi for a laptop with Intel's BE201 card: its
+firmware from your Linux, in the clear, and `/etc/wifi` in the ciphered part, with the
+name and password of each network NetworkManager has saved. SlopOS joins the best
+one in reach once you have logged in. On your own, write `/etc/wifi` by hand: a line
+`name=...` for each network, and a line `password=...` after it if it has one.
+
 `make homefiles PASS=1` asks for a login password of your own, in place of
 `slop`. The stick gets its salted hash, in the ciphered part with `CRYPT=1`.
 
@@ -489,8 +496,9 @@ hardware interrupts to vectors 32 to 47, and sends `START`.
 USB only for keyboards, mice and one stick, straight into the computer or through
 USB 2 hubs (a USB 3 hub's USB 3 half is skipped). The files stay on the disk or stick
 found at boot: one plugged in later is not used for them. No disk but QEMU's own (virtio) or that stick, and
-no sound card but QEMU's AC97. Wifi only starts the firmware of Intel's BE201 card:
-it cannot scan or join a network yet. Ctrl-C in a
+no sound card but QEMU's AC97. Wifi is Intel's BE201 card only, on open and WPA2
+networks, at one fixed speed; it does not join again when a network drops it, and
+it does not take a new key for frames to all when a network changes it. Ctrl-C in a
 terminal stops nothing: it reaches the program as a key. Power saving is the CPU's
 deep sleep between interrupts and the quiet brick's sleeping cards; neither is
 measured on a laptop yet.

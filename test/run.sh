@@ -46,6 +46,12 @@ nasm -f elf64 -I. test/wifikeys.asm -o "$T/wk.o" && ld "$T/wk.o" -o "$T/wk" \
     && python3 test/wifikeys.py "$T/wk" | grep -qx "60 of 60 runs right" \
     && ok "the wifi brick does WPA2's four key messages with a network Python plays" \
     || bad "the wifi brick does WPA2's four key messages with a network Python plays"
+# frames out and in, and /etc/wifi: test/wififrames.py lends the brick frames, plays the card
+# and checks each frame it puts on the ring or passes on, the names it knows and the PMK
+nasm -f elf64 -I. test/wififrames.asm -o "$T/wf.o" && ld "$T/wf.o" -o "$T/wf" \
+    && python3 test/wififrames.py "$T/wf" 2> /dev/null | grep -qx "frames right" \
+    && ok "the wifi brick turns frames from a cable's shape to the air's and back, and reads /etc/wifi" \
+    || bad "the wifi brick turns frames from a cable's shape to the air's and back, and reads /etc/wifi"
 # seen TEXT: wait up to 20 s for a whole serial line that reads TEXT
 seen() {
     for _ in $(seq 200); do

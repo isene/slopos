@@ -73,7 +73,7 @@ _start:
         syscall
 ; take: copy ring entry edx's frame and the state to rbx
 take:   mov eax, edx
-        shl eax, 9
+        shl eax, 11
         lea rsi, [wf_txb + rax]
         movzx ecx, word [rsi + 4]
         cmp edx, [wf_txw]
@@ -87,6 +87,8 @@ take:   mov eax, edx
         mov al, [wf_state]
         stosb
         mov rbx, rdi
+        ret
+send:   xor eax, eax
         ret
 pci:    mov eax, -1
         ret

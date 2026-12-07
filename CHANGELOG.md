@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.0.143 (2026-12-07)
+
+- Wifi carries the network. Once the card has the WPA2 keys, the wifi
+  brick is a network card to the linux brick, as the net brick is in
+  QEMU: it says so with `SENT`, passes each frame in as `FRAME` and
+  sends what `WIRE` lends it. The linux brick then asks for an address
+  (DHCP) as on a cable. Open networks work the same way, in the clear.
+- The card ciphers each frame (CCMP) and numbers the frames out. Of
+  the frames in, the brick takes only those the card deciphered
+  whole, with a packet number above the last: a frame played back is
+  dropped.
+- `/etc/wifi` may name many networks: a line `name=...` each, and a
+  line `password=...` after it. The brick joins the best one in reach.
+  Its copy of the file is wiped when the scan ends; only the PMK of
+  the network picked stays.
+- The card now sleeps until the linux brick has read the files, and
+  hands over `/etc/wifi` with the new message `NETS`. So the file can
+  be in the ciphered part of a stick, read after the login.
+- `make homefiles CRYPT=1 WIFI=1` brings the card's firmware and the
+  wifi networks NetworkManager has saved, the passwords in the
+  ciphered part only.
+- New check: test/wififrames.py lends the brick frames and plays the
+  card, for frames out and in, the names in `/etc/wifi` and the PMK.
+- Not done yet: joining again after a network drops the card, a new
+  key for frames to all, and more than one speed (24 Mbps now).
+- The wifi parts are not tried on the air yet: this build is the first
+  to try them.
+
 ## 0.0.142 (2026-12-07)
 
 - slop-greet, a login screen of SlopOS's own, takes the place of

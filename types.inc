@@ -1,4 +1,4 @@
-%define VERSION "0.0.142"      ; SlopOS's version: the shell says it, and uname -v
+%define VERSION "0.0.143"      ; SlopOS's version: the shell says it, and uname -v
 
 ; The message types. Each brick hears the types its manifest names (at the end of this file).
 ; A message is 32 bytes: dd type, dd n, then three data words a, b, c.
@@ -48,6 +48,8 @@ VAULT   equ 21  ; the linux brick asks the crypt brick, for a ciphered files' pl
                 ; disk * 4, plus 0 to read, 1 to write (a, b, c as DISK's), or 2 to open it
                 ; (a = the place's first sector, c = the brick whose disk it is)
 VDONE   equ 22  ; the crypt brick did what VAULT asked: n = 0 if it went well, a = which disk
+NETS    equ 23  ; the linux brick has read the files: n = the bytes of /etc/wifi (0: there is
+                ; none), a = where they are (physical). The wifi brick starts its card then
 
 ; A brick's manifest says which message types it hears and sends, and which interrupt
 ; lines it may open, a bit for each: bit(KEY) | bit(TEXT). The base hands a brick only

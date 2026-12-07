@@ -259,7 +259,7 @@ linux_hears equ bit(START) | bit(KEY) | bit(FAULT) | bit(RESUME) | bit(SIZE) | b
         | bit(SCAN) | bit(MOUSE) | bit(DONE) | bit(DRIVE) | bit(ROOM) | bit(FRAME) | bit(SENT) \
         | bit(VDONE)
 linux_sends equ bit(TEXT) | bit(RESUME) | bit(DRIVE) | bit(DISK) | bit(SOUND) | bit(WIRE) | bit(PICTURE) | bit(POINTER) \
-        | bit(VAULT)
+        | bit(VAULT) | bit(NETS)
 linux_lines equ 0
 linux:  mov eax, [rdi]
         cmp eax, VDONE
@@ -715,6 +715,7 @@ lx_go:  call lx_batfind
 
 ; lx_rcgo: /etc/rc, when the files bring one: /bin/sh runs it beside the first program.
 lx_rcgo:
+        call lx_nets
         lea rdi, [lx_rcp]
         call lx_findr
         test rax, rax
@@ -725,6 +726,38 @@ lx_rcgo:
         call lx_spawn
         mov byte [lx_side], 0
 .r:     ret
+
+; lx_nets: the files are read: tell the wifi brick what /etc/wifi holds, with NETS. It
+; gets a copy (at most 4096 bytes), since a file's bytes need not lie in one block.
+lx_nets:
+        lea rdi, [lx_wifip]
+        call lx_findr
+        xor esi, esi
+        xor edx, edx
+        test rax, rax
+        jz .send
+        mov ecx, [rax + 16]
+        and ecx, 0xF000
+        cmp ecx, 0x8000         ; a plain file
+        jne .send
+        mov rcx, [rax + 8]
+        mov edx, 4096
+        cmp rcx, rdx
+        cmova rcx, rdx
+        mov edx, [rax + 20]
+        lea rsi, [rax + rdx]
+        lea rdi, [lx_wifib]
+        mov edx, ecx
+        cld
+        rep movsb
+        mov esi, edx
+        lea rax, [lx_wifib]
+        call phys
+        mov rdx, rax
+.send:  mov edi, NETS
+        xor ecx, ecx
+        xor r8d, r8d
+        jmp send
 
 ; lx_rtc: lx_epoch = seconds since 1970, from the clock chip.
 lx_rtc: mov al, 0x0A
@@ -13986,6 +14019,7 @@ lx_boot_len     equ $ - lx_boot
 lx_rcboot:      dd 2, LX_ENVC   ; and /etc/rc, if there is one
                 db "/bin/sh", 0
 lx_rcp:         db "/etc/rc", 0
+lx_wifip:       db "/etc/wifi", 0
                 db LX_ENV
 lx_rcboot_len   equ $ - lx_rcboot
 
@@ -14395,6 +14429,7 @@ lx_txfree:      resd 1          ; buffers out not lent to the card
 lx_ntxw:        resb 1          ; the next buffer out to fill
 lx_neton:       resb 1          ; there is a network card: its SENT came
 lx_mac:         resb 6          ; our MAC address
+lx_wifib:       resb 4096       ; /etc/wifi's bytes, as lx_nets hands them to the wifi brick
 lx_gwmac:       resb 6          ; the gateway's, all ones until it answers
 lx_me:          resd 1          ; our address, as the wire has it; 0 until DHCP gives one
 lx_gw:          resd 1          ; the gateway's
