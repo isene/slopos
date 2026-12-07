@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.118 (2026-12-07)
+
+- MSG_DONTWAIT works: a send or receive with it gives EAGAIN instead
+  of waiting, as on Linux.
+
 ## 0.0.117 (2026-12-07)
 
 - A TCP segment or UDP datagram with a wrong checksum is dropped, so

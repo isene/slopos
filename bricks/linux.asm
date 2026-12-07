@@ -1635,10 +1635,10 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 41, lx_socket
         LXSYS 42, lx_connect, 2
         LXSYS 43, lx_accept, 6
-        LXSYS 44, lx_write.from, 18        ; sendto
-        LXSYS 45, lx_read.from, 50 ; recvfrom
-        LXSYS 46, lx_sendmsg, 2
-        LXSYS 47, lx_recvmsg, 2
+        LXSYS 44, lx_dwsendto, 18
+        LXSYS 45, lx_dwrecvfrom, 50
+        LXSYS 46, lx_dwsendmsg, 2
+        LXSYS 47, lx_dwrecvmsg, 2
         LXSYS 48, lx_zero      ; shutdown
         LXSYS 49, lx_bind, 2
         LXSYS 50, lx_listen
@@ -1734,8 +1734,8 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 283, lx_timerfd
         LXSYS 286, lx_timerset, 12
         LXSYS 319, lx_memfd, 1    ; memfd_create
-        LXSYS 299, lx_recvmmsg, 2
-        LXSYS 307, lx_sendmmsg, 2
+        LXSYS 299, lx_dwrecvmmsg, 2
+        LXSYS 307, lx_dwsendmmsg, 2
         LXSYS 257, lx_openat, 2
         LXSYS 258, lx_mkdirat, 2
         LXSYS 260, lx_zero     ; fchownat
@@ -6432,6 +6432,48 @@ lx_readv:                       ; readv(fd, iov, count): into the first buffer t
 .go:    mov rdx, [rsi + 8]
         mov rsi, [rsi]
         jmp lx_read.from
+
+; MSG_DONTWAIT (0x40) in the flags of sendto, recvfrom, sendmsg, recvmsg, sendmmsg or
+; recvmmsg: that one call acts as if its file had O_NONBLOCK. The file is as before
+; after it.
+lx_dwsendto:
+        lea rax, [lx_write.from]
+        jmp lx_dw10
+lx_dwrecvfrom:
+        lea rax, [lx_read.from]
+        jmp lx_dw10
+lx_dwsendmmsg:
+        lea rax, [lx_sendmmsg]
+        jmp lx_dw10
+lx_dwrecvmmsg:
+        lea rax, [lx_recvmmsg]
+        jmp lx_dw10
+lx_dwsendmsg:
+        lea rax, [lx_sendmsg]
+        jmp lx_dwdx
+lx_dwrecvmsg:
+        lea rax, [lx_recvmsg]
+lx_dwdx:                        ; sendmsg and recvmsg have the flags in edx
+        test edx, 0x40
+        jnz lx_dw
+        jmp rax
+lx_dw10:                        ; the others in r10
+        test r10d, 0x40
+        jnz lx_dw
+        jmp rax
+lx_dw:  push rax                ; rax = the call, edi = its fd
+        call lx_fd
+        pop rcx
+        test rax, rax
+        jz .go                  ; no such fd: the call says EBADF
+        bts dword [rax + F_FLAGS], 11   ; O_NONBLOCK
+        jc .go                  ; it has it already
+        push rax
+        call rcx
+        pop rcx
+        btr dword [rcx + F_FLAGS], 11
+        ret
+.go:    jmp rcx
 
 lx_sendmsg:                     ; sendmsg(fd, msg, flags): its buffers, and the fds it
         push rbx                ; passes (SCM_RIGHTS), which travel with its first byte

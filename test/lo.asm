@@ -2,9 +2,11 @@
 ; tools reach its web page and ssh -L passes a tunnel on. A child connects to a TCP
 ; listener on 127.0.0.1 and sends 256 KiB, which the parent checks byte by byte; a
 ; connect to a port where nothing listens is refused at once; a UDP datagram goes to
-; a socket on 127.0.0.1 and comes with that address. It needs no network card. It
-; prints "lo: " and one letter a check, y when right and n when not. The right answer
-; is "lo: yyyyyy". An alarm ends it after 10 s, should a connection hang.
+; a socket on 127.0.0.1 and comes with that address; recvfrom and recvmsg with
+; MSG_DONTWAIT on that empty socket say EAGAIN at once and leave it without
+; O_NONBLOCK. It needs no network card. It prints "lo: " and one letter a check, y
+; when right and n when not. The right answer is "lo: yyyyyyy". An alarm ends it
+; after 10 s, should a connection or a read hang.
 ; Build: nasm -f elf64 lo.asm -o lo.o && ld lo.o -o lo
 SIZE    equ 256 << 10
 PORT    equ 40009                       ; and the next one, where nothing listens
@@ -192,6 +194,29 @@ _start:
         jne .n6
         cmp dword [peer + 4], 0x0100007F
 .n6:    call yes_if_z
+        mov eax, 45                     ; 7: recvfrom(ufd, MSG_DONTWAIT): EAGAIN
+        mov edi, [ufd]
+        lea rsi, [in]
+        mov edx, 64
+        mov r10d, 0x40
+        xor r8d, r8d
+        xor r9d, r9d
+        syscall
+        cmp rax, -11
+        jne .n7
+        mov eax, 47                     ; recvmsg(ufd, mh, MSG_DONTWAIT): EAGAIN
+        mov edi, [ufd]
+        lea rsi, [mh]
+        mov edx, 0x40
+        syscall
+        cmp rax, -11
+        jne .n7
+        mov eax, 72                     ; fcntl(ufd, F_GETFL): still no O_NONBLOCK
+        mov edi, [ufd]
+        mov esi, 3
+        syscall
+        test eax, 0x800
+.n7:    call yes_if_z
 .print: mov eax, 1
         mov edi, 1
         lea rsi, [msg]
@@ -211,7 +236,7 @@ yes_if_z:
         ret
 
 section .data
-msg:    db "lo: nnnnnn", 10
+msg:    db "lo: nnnnnnn", 10
 msglen  equ $ - msg
 lo9:    dw 2, (PORT >> 8) | ((PORT & 255) << 8)
         db 127, 0, 0, 1
@@ -220,6 +245,8 @@ lo10:   dw 2, ((PORT + 1) >> 8) | (((PORT + 1) & 255) << 8)
         db 127, 0, 0, 1
         dq 0
 dg:     db "dgram!"
+iov:    dq in, 64
+mh:     dq peer, 16, iov, 1, 0, 0, 0    ; recvmsg's msghdr
 
 section .bss
 lfd:    resd 1

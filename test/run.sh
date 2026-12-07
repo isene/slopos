@@ -409,9 +409,9 @@ seen "secc: yyyyyyyyyyyyyyy" \
     && ok "a seccomp filter refuses calls, two filters stack, children and execve keep them, a bad one is refused" \
     || bad "a seccomp filter refuses calls, two filters stack, children and execve keep them, a bad one is refused"
 type_line "lo"
-seen "lo: yyyyyy" \
-    && ok "with no network card, TCP and UDP work inside the machine by 127.0.0.1, and a port with no listener refuses" \
-    || bad "with no network card, TCP and UDP work inside the machine by 127.0.0.1, and a port with no listener refuses"
+seen "lo: yyyyyyy" \
+    && ok "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing" \
+    || bad "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing"
 type_line "many"
 seen "many: yy" && ok "50 pipes and 12 TCP connections stay open at once, and each carries its own bytes" \
     || bad "50 pipes and 12 TCP connections stay open at once, and each carries its own bytes"
