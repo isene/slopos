@@ -81,20 +81,20 @@ homefiles: files.list tools/mkfiles tools/mkhome build/ca-certificates.crt
 	tools/mkfiles build/homeall.list build/homefiles.asm
 	umask 077; nasm -f bin build/homefiles.asm -o build/homefiles
 
-build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge: build/%: test/%.asm
+build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes: build/%: test/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $(LDTEST) $@.o -o $@
 
 build/bigmem: LDTEST = -Ttext-segment=0x200000
 
 # the tools in /bin written in asm, where Simpler has no call for the job
-ASMTOOLS = build/aplay build/mkdir build/kill build/sync build/reboot build/poweroff build/uname build/env build/clear build/yes build/xargs build/df build/dd build/timeout build/mktemp build/realpath build/nohup build/stat build/truncate build/shuf build/stty build/tty
+ASMTOOLS = build/aplay build/mkdir build/kill build/sync build/reboot build/poweroff build/uname build/env build/clear build/yes build/xargs build/df build/dd build/timeout build/mktemp build/realpath build/nohup build/stat build/truncate build/shuf build/stty build/tty build/chmod
 
 $(ASMTOOLS) build/greet-session build/greet-auth: build/%: userland/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $@.o -o $@
 
-slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge $(ASMTOOLS)
+slopos-bare.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes $(ASMTOOLS)
 	nasm -f bin -dBARE slopos.asm -o $@
 	@$(FITS)
 

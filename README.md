@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.106-blue)
+![Version](https://img.shields.io/badge/version-0.0.107-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -21,8 +21,8 @@ window manager) and glass (the terminal), and Fe2O3 programs written in
 Rust: scribe (the editor), pointer (the file manager), tock (the
 calendar), astro and the CHasm configurators. Debian's own shell, dash,
 runs too, with its shared C library, and so do WebKit's test browser,
-gaze and Syncthing, a Go program, put on the boot disk through
-`files.list`.
+gaze, Syncthing (a Go program) and the ssh client, put on the boot disk
+through `files.list`.
 
 It started as a question: can Claude Code write a working OS? The name is
 a joke on the "AI slop" fight. It does not try to save battery.
@@ -196,7 +196,9 @@ still start, and a deleted file gives its memory back. About a
 second after a change they are on the disk `disk.img` (on a real PC, the
 stick's second partition), while programs run on, so they are back at the next start. A built-in file that was changed stays changed,
 and one that was deleted or renamed stays gone. Files
-under `/tmp` go at each start. Type `show README.md` and
+under `/tmp` go at each start. A file made while SlopOS runs keeps its
+mode (`umask`, `chmod`), so ssh-keygen's private key is only its
+owner's; there is one user, `slop`, in `/etc/passwd`. Type `show README.md` and
 [show](https://github.com/isene/show), the CHasm pager, pages through this
 file; `q` brings bare back.
 
@@ -206,13 +208,13 @@ The everyday tools are there too: `ls`, `cat`, `echo`, `head`, `tail`,
 `dmesg`, `free`, `uptime`, `date`, `sleep`, `diff`, `cmp`, `du`, `nl`, `rev`,
 `tac`, `xxd`, `sha256sum`, `md5sum`, `pgrep`, `pkill`, `sed`, `awk`, `tar`, `base64`, `paste`, `fold`, `comm`,
 `expand`, `cal`, `nproc`, `whoami`, `id`,
-`printenv`, `factor`, `strings`, `chmod`, `split`, `lspci`, `expr`, `od`, `cksum`,
+`printenv`, `factor`, `strings`, `split`, `lspci`, `expr`, `od`, `cksum`,
 `sha1sum`, `true` and `false`. They are written in
 [Simpler](https://github.com/isene/simpler) (`userland/`) and use the
 glibc that `\files` brings along; `make userland` builds them again.
 `mkdir`, `kill`, `env`, `uname` (and `hostname`), `xargs`, `yes`, `dd`, `timeout`, `mktemp`, `realpath`
 (and `readlink`), `nohup` (and `nice`), `stat`,
-`truncate`, `shuf`, `stty`, `tty`,
+`truncate`, `shuf`, `stty`, `tty`, `chmod`,
 `clear`, `df`, `sync`, `reboot` and `poweroff` are small asm programs, since
 Simpler has no call for their jobs. `ps` reads `/proc/ps`, a line per
 program with the memory and the CPU time it uses; `top` reads it twice,

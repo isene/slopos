@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -365,10 +365,10 @@ type_line "dash -c 'id -u | sed s/^/ID/; PE=OK printenv PE | sed s/^/PE/; factor
 seen "ID0" && seen "PEOK" && seen "FA360: 2 2 2 3 3 5" && seen "S1f572d396fae9206628714fb2ce00f72e94f2258f  -" \
     && ok "id says user 0, printenv gives a variable, factor splits a number, sha1sum sums" \
     || bad "id says user 0, printenv gives a variable, factor splits a number, sha1sum sums"
-type_line "dash -c 'printf \"ab\\000hello\\000xy\" > /tmp/sg; strings /tmp/sg | sed s/^/SG/; chmod +x /tmp/sg && echo CH\"\"OK; chmod 755 /nope || echo CN\"\"O'"
-seen "SGhello" && seen "CHOK" && seen "CNO" \
-    && ok "strings finds the text in a file, chmod says yes for a file and no for none" \
-    || bad "strings finds the text in a file, chmod says yes for a file and no for none"
+type_line "dash -c 'printf \"ab\\000hello\\000xy\" > /tmp/sg; strings /tmp/sg | sed s/^/SG/; chmod +x /tmp/sg && echo CH\"\"OK; chmod 755 /nope || echo CN\"\"O; chmod go=,u-x /tmp/sg; ls -l /tmp/sg | sed s/^/LS/'"
+seen "SGhello" && seen "CHOK" && seen "CNO" && has "LS-rw------- " \
+    && ok "strings finds the text in a file, chmod sets a file's mode and says no for none" \
+    || bad "strings finds the text in a file, chmod sets a file's mode and says no for none"
 type_line "dash -c 'echo hello > /tmp/d1; dd if=/tmp/d1 of=/tmp/d2 bs=2 skip=1 count=2; sed s/^/DD/ /tmp/d2; printf \"abc\\n\" | dd bs=1 skip=1 status=none | sed s/^/DS/'"
 seen "2+0 records in" && seen "4 bytes copied" && seen "DDllo" && seen "DSbc" \
     && ok "dd copies blocks from a file and from a pipe, skipping some first" \
@@ -387,6 +387,13 @@ seen "atcalls: yyyyyyyyyy" && ok "the *at calls work from a folder's fd (mkdirat
 type_line "segv"
 seen "segv: yyyyyy" && ok "a CPU fault reaches the program's own SIGSEGV handler, on its sigaltstack" \
     || bad "a CPU fault reaches the program's own SIGSEGV handler, on its sigaltstack"
+type_line "modes"
+seen "modes: yyyyyyy" && ok "umask, open's mode, chmod and fchmod keep a private file private, and a child gets its parent's umask" \
+    || bad "umask, open's mode, chmod and fchmod keep a private file private, and a child gets its parent's umask"
+type_line "ssh-keygen -t ed25519 -N '' -f /tmp/sk -q; ls -l /tmp/sk; ssh -V"
+has "-rw------- 1 slop slop " && has "OpenSSH_" \
+    && ok "ssh-keygen makes a key only its owner can read, and ssh starts" \
+    || bad "ssh-keygen makes a key only its owner can read, and ssh starts"
 type_line "edge"
 seen "edge: yyyyyyyy" && ok "epoll's EPOLLET says each change once, and a set takes more than five fds" \
     || bad "epoll's EPOLLET says each change once, and a set takes more than five fds"

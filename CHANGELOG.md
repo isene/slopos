@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.107 (2026-12-07)
+
+- The ssh client is on the boot disk, with `ssh-keygen`. In QEMU it
+  reaches GitHub, checks GitHub's host key, and is told "Permission
+  denied (publickey)", as it should be with no key there.
+- A file made while SlopOS runs keeps its mode: `umask` is kept for
+  each program and passed to its children, `open` and `creat` use the
+  mode they are given, and `chmod`, `fchmod` and `fchmodat` change it.
+  Before, every file was `-rw-r--r--`, and ssh refuses a private key
+  that others can read.
+- `chmod` is an asm tool now, with digits (`600`) and letters
+  (`go-rw,u+x`); the Simpler one only said yes.
+- `/etc/passwd` and `/etc/group` name the one user, `slop`, so ssh
+  and other programs find a name and a home for uid 0.
+- The files a stick brings from your home keep their privacy: a file
+  only you could read stays that way in SlopOS.
+
 ## 0.0.106 (2026-12-07)
 
 - A UDP packet whose IPv4 header said it was longer than the packet

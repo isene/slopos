@@ -51,6 +51,10 @@ EOF
         cp -L "$p" "$h"
         m=TXT
         [[ -x $p ]] && m=EXE
+        if [[ $(stat -Lc %a "$p") == *00 ]]; then    # private stays private (ssh keys)
+            m=0x8180
+            [[ -x $p ]] && m=0x81C0
+        fi
         echo "        LXF $m, \"$n\", \"$h\""
     done < <(printf '%s\n' "${!files[@]}" | sort)
     echo "        dq 0, 0, 0, 0           ; the end: the brick points it at the files made later"

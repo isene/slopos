@@ -5,5 +5,7 @@
 /usr/bin/xmessage
 /usr/bin/xev
 /usr/bin/zenity
+/usr/bin/ssh             logs in to another machine: ssh user@host
+/usr/bin/ssh-keygen      makes a key pair for ssh
 /etc/fonts/fonts.conf
 build/ca-certificates.crt => /etc/ssl/certs/ca-certificates.crt   the roots TLS trusts: Mozilla's alone

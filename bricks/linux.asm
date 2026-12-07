@@ -86,7 +86,8 @@ P_IMG    equ P_SIGO + 8         ; dq: where its program's own file (and ld.so) e
                                 ; memory; madvise keeps what is below it
 P_SS     equ P_IMG + 8          ; dq: the stack its handlers run on (sigaltstack)
 P_SSZ    equ P_SS + 8           ; dq: and its size, 0 for none
-P_SIZE   equ (P_SSZ + 8 + 63) / 64 * 64
+P_UMASK  equ P_SSZ + 8          ; dd: its umask, kept XOR 0o22 so that 0 means 022
+P_SIZE   equ (P_UMASK + 8 + 63) / 64 * 64
 ; A signal's frame on a program's stack, as Linux lays it out (rt_sigframe): the
 ; restorer's address, the ucontext (its registers at +40, its mask at +296), a siginfo
 SF_UC    equ 8
@@ -1611,8 +1612,8 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 85, lx_creat, 1
         LXSYS 87, lx_unlink, 1
         LXSYS 89, lx_readlink, 3
-        LXSYS 90, lx_zero      ; chmod
-        LXSYS 91, lx_zero      ; fchmod
+        LXSYS 90, lx_chmod, 1
+        LXSYS 91, lx_fchmod
         LXSYS 95, lx_umask
         LXSYS 96, lx_gettimeofday, 3
         LXSYS 98, lx_rusage, 2
@@ -1671,7 +1672,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 263, lx_unlinkat, 2
         LXSYS 264, lx_renameat, 10
         LXSYS 267, lx_readlinkat, 6
-        LXSYS 268, lx_zero     ; fchmodat
+        LXSYS 268, lx_fchmodat, 2
         LXSYS 269, lx_faccessat, 2
         LXSYS 316, lx_renameat2, 10
         LXSYS 302, lx_prlimit, 12
@@ -2318,6 +2319,7 @@ lx_newproc:
         mov qword [rdx + P_ST], 0
         mov qword [rdx + P_ALARM], 0    ; a child starts with no alarm
         mov qword [rdx + P_SSZ], 0      ; and no stack for its handlers
+        mov dword [rdx + P_UMASK], 0    ; and umask 022
         mov qword [rdx + P_AINT], 0
         mov dword [rdx + P_HELD], 0
         inc dword [lx_nextpid]
@@ -2496,8 +2498,13 @@ lx_setsid:                      ; setsid: the caller leads a group of its own
         mov [rax + P_PGID], ecx
         mov eax, ecx
         ret
-lx_umask:
-        mov eax, 0o22
+lx_umask:                       ; umask(mask): the old one
+        mov rcx, [lx_cur]
+        mov eax, [rcx + P_UMASK]
+        xor eax, 0o22
+        and edi, 0o777
+        xor edi, 0o22
+        mov [rcx + P_UMASK], edi
         ret
 
 lx_archprctl:                   ; arch_prctl(code, addr): ARCH_SET_FS only
@@ -3092,6 +3099,8 @@ lx_copy:
         mov [rbx + P_BRK], rax
         mov rax, [rcx + P_IMG]
         mov [rbx + P_IMG], rax
+        mov eax, [r12 + P_UMASK]        ; and its umask
+        mov [rbx + P_UMASK], eax
         mov eax, [r12 + P_FLAGS]
         and eax, 1
         mov [rbx + P_FLAGS], eax
@@ -4537,7 +4546,8 @@ lx_find:
         pop rbx
         ret
 
-lx_open:                        ; open(path, flags)
+lx_open:                        ; open(path, flags, mode)
+        mov [lx_omode], edx
         push rsi
         call lx_find
         pop rsi
@@ -4556,7 +4566,8 @@ lx_open:                        ; open(path, flags)
         test esi, 0x200         ; O_TRUNC: drop the old file, make a new one
         jz .file
         mov byte [rax + 24], 0
-        jmp .make
+        mov eax, [rax + 16]     ; with the old one's mode
+        jmp .mkm
 .rd:    test esi, 0x10000       ; O_DIRECTORY
         jz .file
         cmp dword [rax + 16], DIR
@@ -4570,8 +4581,14 @@ lx_open:                        ; open(path, flags)
         jmp lx_install
 .none:  test esi, 0x40          ; O_CREAT
         jz .pts
-.make:  push rsi
-        mov eax, TXT
+.make:  mov rcx, [lx_cur]       ; a file, with the mode asked for less the umask
+        mov eax, [rcx + P_UMASK]
+        xor eax, 0o22
+        not eax
+        and eax, [lx_omode]
+        and eax, 0o777
+        or eax, 0x8000
+.mkm:   push rsi
         call lx_mkent
         pop rsi
         test rax, rax
@@ -4634,7 +4651,43 @@ lx_open:                        ; open(path, flags)
         mov [rax + F_B], rdx
         jmp lx_install
 
+; chmod(path, mode): the mode bits of a file made while SlopOS runs. A folder, a
+; device, and the built-in files and those from the boot disk keep theirs.
+lx_chmod:
+        push rsi
+        call lx_find
+        pop rsi
+        test rax, rax
+        jz lx_enoent
+.set:   cmp rax, lx_ram         ; made while it runs: in the top GiB
+        jb lx_zero
+        test byte [rax + 17], 0x80      ; a file (0x8000); folders and devices keep the
+        jz lx_zero                      ; modes the code compares with
+        and esi, 0o777
+        or esi, 0x8000
+        mov [rax + 16], esi
+        jmp lx_zero
+
+lx_fchmod:                      ; fchmod(fd, mode)
+        call lx_fd
+        test rax, rax
+        jz lx_ebadf
+        cmp dword [rax + F_TYPE], FT_FILE
+        jne lx_zero
+        mov rax, [rax + F_A]
+        jmp lx_chmod.set
+
+lx_fchmodat:                    ; fchmodat(folder, path, mode)
+        lea r11, [lx_atb]
+        call lx_atpath
+        jc .r
+        mov rdi, rsi
+        mov rsi, rdx
+        jmp lx_chmod
+.r:     ret
+
 lx_creat:                       ; creat(path, mode)
+        mov edx, esi
         mov esi, 0x241          ; O_CREAT, O_TRUNC, O_WRONLY
         jmp lx_open
 
@@ -5128,12 +5181,13 @@ lx_atpath:
         stc
         ret
 
-lx_openat:                      ; openat(folder, path, flags)
+lx_openat:                      ; openat(folder, path, flags, mode)
         lea r11, [lx_atb]
         call lx_atpath
         jc .r
         mov rdi, rsi
         mov rsi, rdx
+        mov edx, r10d
         jmp lx_open
 .r:     ret
 
@@ -11677,7 +11731,7 @@ lx_uname_f:
         LXF EXE, "/bin/printenv", "programs/printenv"
         LXF EXE, "/bin/factor", "programs/factor"
         LXF EXE, "/bin/strings", "programs/strings"
-        LXF EXE, "/bin/chmod", "programs/chmod"
+        LXF EXE, "/bin/chmod", "build/chmod"    ; Simpler cannot set a mode (userland/chmod.asm)
         LXF EXE, "/bin/sha1sum", "programs/sha1sum"
         LXF EXE, "/bin/whoami", "programs/whoami"
         LXF EXE, "/bin/lspci", "programs/lspci"
@@ -11700,6 +11754,7 @@ lx_uname_f:
         LXF EXE, "/bin/atcalls", "build/atcalls"        ; a test of the *at calls
         LXF EXE, "/bin/segv", "build/segv"      ; a test of a fault's signal
         LXF EXE, "/bin/edge", "build/edge"      ; a test of epoll's EPOLLET
+        LXF EXE, "/bin/modes", "build/modes"    ; a test of umask, chmod and open's mode
 %endif
 %ifdef DESK
         LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"
@@ -11753,6 +11808,12 @@ lx_uname_f:
         LXTXT "/sys/class/drm/card0-eDP-1/status", {"connected", 10}
         LXDEV FT_PROC + 9 * 256, "/sys/class/drm/card0-eDP-1/modes"
         LXTXT "/etc/hostname", {"slopos", 10}     ; as uname says; bare's prompt reads it
+%ifdef DESK                             ; the one user, as HOME and USER say (ssh needs it)
+        LXTXT "/etc/passwd", {"slop:x:0:0:slop:/home/slop:/bin/bare", 10}
+%else
+        LXTXT "/etc/passwd", {"slop:x:0:0:slop:/:/bin/bare", 10}
+%endif
+        LXTXT "/etc/group", {"slop:x:0:", 10}
         LXTXT "/etc/hosts", {"127.0.0.1 localhost", 10, "::1 localhost", 10}
         LXTXT "/etc/nsswitch.conf", {"hosts: files dns", 10}
         LXDEV FT_PROC + 13 * 256, "/etc/resolv.conf"
@@ -11807,6 +11868,7 @@ lx_ofiles:      resb LX_FILES * F_SIZE
 nt_tcb: resb TC_SIZE            ; net_test's connection and TCP header
 nt_tcp: resb 20
 %endif
+lx_omode:       resd 1          ; open's mode, for a file it makes
 lx_fseen:       resw LX_FILES   ; each file's ready bits epoll's EPOLLET has said
 lx_epuse:       resb EP_SETS    ; 1 for each epoll set in use
         alignb 8
