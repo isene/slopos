@@ -5,6 +5,8 @@
 ; datagrams at once (sendmmsg, as glibc asks for names) to 10.0.2.2 port 47123, where
 ; the test echoes them, and checks what comes back and from where. Last it listens on
 ; port 7, which the test reaches through QEMU, and sends back the line that comes in.
+; A TCP listener and a UDP socket on 127.0.0.1 port 8 must get nothing meanwhile,
+; though the test sends to port 8 through QEMU too.
 ; Build: nasm -f elf64 net.asm -o net.o && ld net.o -o net
 SIZE    equ 256 << 10
 ECHO    equ 47123
@@ -166,6 +168,43 @@ _start:
         lea rsi, [uok]
         mov edx, uok_len
         call put
+        mov r15b, 'l'                   ; a listener and a UDP socket on 127.0.0.1 port 8
+        mov eax, 41
+        mov edi, 2
+        mov esi, 1
+        xor edx, edx
+        syscall
+        test rax, rax
+        js fail
+        mov [lfd], eax
+        mov edi, eax
+        mov eax, 49                     ; bind
+        lea rsi, [lo8]
+        mov edx, 16
+        syscall
+        test rax, rax
+        jnz fail
+        mov eax, 50                     ; listen
+        mov edi, [lfd]
+        mov esi, 4
+        syscall
+        test rax, rax
+        jnz fail
+        mov eax, 41                     ; socket(AF_INET, SOCK_DGRAM, 0)
+        mov edi, 2
+        mov esi, 2
+        xor edx, edx
+        syscall
+        test rax, rax
+        js fail
+        mov [lfd + 8], eax
+        mov edi, eax
+        mov eax, 49
+        lea rsi, [lo8]
+        mov edx, 16
+        syscall
+        test rax, rax
+        jnz fail
         mov r15b, 'S'
         mov eax, 41                     ; socket(AF_INET, SOCK_STREAM, 0)
         mov edi, 2
@@ -257,6 +296,17 @@ _start:
         syscall
         lea rsi, [sok]
         mov edx, sok_len
+        call put
+        mov r15b, 'P'                   ; port 8 on 127.0.0.1 got nothing
+        mov eax, 7                      ; poll, without waiting
+        lea rdi, [lfd]
+        mov esi, 2
+        xor edx, edx
+        syscall
+        test rax, rax
+        jnz fail
+        lea rsi, [look]
+        mov edx, look_len
         xor ebx, ebx
         jmp say
 
@@ -343,6 +393,15 @@ lok:    db "net: listening on port 7", 10
 lok_len equ $ - lok
 sok:    db "net: a connection came in on port 7 and its line went back", 10
 sok_len equ $ - sok
+look:   db "net: nothing from the network reached 127.0.0.1 port 8", 10
+look_len equ $ - look
+lo8:    dw 2, 0x0800                    ; port 8 on 127.0.0.1
+        db 127, 0, 0, 1
+        dq 0
+lfd:    dd 0                            ; two pollfd: the listener, the UDP socket
+        dw 1, 0
+        dd 0
+        dw 1, 0
 no:     db "net: failed at ?", 10
 no_len  equ $ - no
 

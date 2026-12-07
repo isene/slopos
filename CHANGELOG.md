@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.113 (2026-12-07)
+
+- A program that listens on 127.0.0.1 is reachable from this machine
+  only. Before, bind dropped the address, so Syncthing's web page
+  (127.0.0.1:8384, no password) was open to anyone on the same wifi.
+
 ## 0.0.112 (2026-12-07)
 
 - seccomp filters work: `prctl(PR_SET_SECCOMP)` and `seccomp(2)` take a

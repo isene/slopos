@@ -248,6 +248,7 @@ TF_FIN   equ 1                  ; our FIN has gone
 TF_APP   equ 2                  ; the program has closed it
 TF_SYN   equ 8                  ; our SYN, ACK is out and not acked: no bytes go yet
 TF_ACK   equ 4                  ; a segment found no free buffer: send again (net_kick)
+TF_LOCAL equ 16                 ; bound to 127.x.x.x: nothing from the network reaches it
 
 ; What this brick may hear and send, and the interrupt lines it may open (types.inc)
 linux_hears equ bit(START) | bit(KEY) | bit(FAULT) | bit(RESUME) | bit(SIZE) | bit(TICK) \
@@ -9722,7 +9723,9 @@ net_udpin:
 .f:     cmp dword [rcx + TC_STATE], TS_UDP
         jne .n
         cmp ax, [rcx + TC_LPORT]
-        je .got
+        jne .n
+        test byte [rcx + TC_FLAGS], TF_LOCAL
+        jz .got                 ; not one bound to 127.0.0.1
 .n:     add rcx, TC_SIZE
         cmp rcx, r10
         jb .f
@@ -10472,7 +10475,9 @@ tcp_passive:
 .f:     cmp dword [rbx + TC_STATE], TS_LSN
         jne .n
         cmp dx, [rbx + TC_LPORT]
-        je .lsn
+        jne .n
+        test byte [rbx + TC_FLAGS], TF_LOCAL
+        jz .lsn                 ; not one bound to 127.0.0.1
 .n:     add rbx, TC_SIZE
         lea rcx, [lx_tcbs + LX_TCBS * TC_SIZE]
         cmp rbx, rcx
@@ -11101,7 +11106,9 @@ net_port:
 .r:     ret
 
 ; net_bind: bind on a TCP or UDP socket: ecx = its connection + 1, rsi = a
-; sockaddr_in. It takes that port, or one of our own for port 0.
+; sockaddr_in. It takes that port, or one of our own for port 0. An address of
+; 127.x.x.x is this machine only: nothing from the network reaches the socket then
+; (Syncthing's web page waits there, and the whole wifi could reach it once).
 net_bind:
         push rbx
         shl ecx, 6
@@ -11111,7 +11118,10 @@ net_bind:
         jne .out
         mov ax, [rsi + 2]
         mov [rbx + TC_LPORT], ax
-        call net_port
+        cmp byte [rsi + 4], 127
+        jne .any
+        or dword [rbx + TC_FLAGS], TF_LOCAL
+.any:   call net_port
         xor eax, eax
 .out:   pop rbx
         ret

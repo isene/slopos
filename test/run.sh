@@ -200,10 +200,11 @@ truncate -s 1M "$T/nv.img"
 nap=; has "idle: the CPU sleeps by HLT, a light one" && nap=1   # QEMU hides MWAIT
 [ -z "${PM:-}" ] && [ -w /dev/kvm ] && PM="-overcommit cpu-pm=on"  # unless KVM passes it on
 HP=$((20000 + RANDOM % 20000))        # this machine's port for port 7 in SlopOS
+HP8=$((HP + 1))                         # and for port 8, where 127.0.0.1 must not answer
 # a sound card whose sound QEMU writes to tone.wav, and cards no brick drives
 CARDS="-device e1000e -device bochs-display -drive if=none,id=nv,format=raw,file=$T/nv.img -device nvme,serial=slop,drive=nv" \
 SND="-audiodev wav,id=snd,path=$T/tone.wav -device AC97,audiodev=snd" \
-NET="-nic user,model=virtio-net-pci,guestfwd=tcp:10.0.2.100:80-cmd:cat,hostfwd=tcp:127.0.0.1:$HP-:7" DISK="$T/disk.img" boot "$T/bare.efi"
+NET="-nic user,model=virtio-net-pci,guestfwd=tcp:10.0.2.100:80-cmd:cat,hostfwd=tcp:127.0.0.1:$HP-:7,hostfwd=tcp:127.0.0.1:$HP8-:8,hostfwd=udp:127.0.0.1:$HP8-:8" DISK="$T/disk.img" boot "$T/bare.efi"
 has "slop@" && ok "bare, the CHasm shell, starts unchanged" || bad "bare, the CHasm shell, starts unchanged"
 has "quiet: 00:02.0 1234:1111 shows the screen: awake" && has " 1234:1111 has no power switch" \
     && has " 8086:10d3 asleep (D3hot)" && has " 1b36:0010 asleep (D3hot)" \
@@ -522,6 +523,10 @@ has "net: 256 KiB went to cat and came back in order" \
 has "net: two UDP datagrams went out at once and came back" \
     && ok "UDP: two datagrams sent at once come back, with the address they came from" \
     || bad "UDP: two datagrams sent at once come back, with the address they came from"
+has "net: listening on port 7" && {    # to port 8, where only 127.0.0.1 listens
+    printf x > /dev/udp/127.0.0.1/$HP8
+    (exec 5<>/dev/tcp/127.0.0.1/$HP8 && read -t 2 -r g <&5) 2>/dev/null
+}
 l=
 has "net: listening on port 7" \
     && l=$(exec 5<>/dev/tcp/127.0.0.1/$HP && read -t 5 -r g <&5 && printf 'hi slop\n' >&5 \
@@ -529,6 +534,9 @@ has "net: listening on port 7" \
 [ "$l" = "slop: hello|echo: hi slop" ] && has "net: a connection came in on port 7 and its line went back" \
     && ok "a program waits on port 7, greets a connection from outside whole, and sends its line back" \
     || bad "a program waits on port 7, greets a connection from outside whole, and sends its line back ($l)"
+has "net: nothing from the network reached 127.0.0.1 port 8" \
+    && ok "a socket bound to 127.0.0.1 gets nothing from the network, by TCP or by UDP" \
+    || bad "a socket bound to 127.0.0.1 gets nothing from the network, by TCP or by UDP"
 type_line "cat /proc/net/arp"   # QEMU answers ARP for 10.0.2.N with 52:55 and that address
 has "10.0.2.100       0x1         0x2         52:55:0a:00:02:64     *        eth0" \
     && has "10.0.2.2         0x1         0x2         52:55:0a:00:02:02     *        eth0" \
