@@ -940,6 +940,14 @@ tools/mkcrypt --iter 2000 --pass-file "$T/cpw" "$T/cstick.img" "$T/clist" > /dev
     && type_line "cat /home/slop/.secret" && seen "FAKE-SECRET-0123456789" \
     && ok "a ciphered USB stick on a controller with no interrupt line asks for its passphrase and opens" \
     || bad "a ciphered USB stick on a controller with no interrupt line asks for its passphrase and opens"
+# the passphrase is the login: the desk starts with no greeter, and a log out brings one
+USB="${STICK/stick.img/cstick.img} -device usb-kbd -device usb-mouse" boot "$T/desk.efi" 2048
+has "crypt: passphrase: " && type_line "test pass 1" && has "crypt: the saved files are open" \
+    && has "frame: first PAGE_FLIP rc=0" && count "tile: fork-exec: " 3 \
+    && ! lines | grep -qF "bolt-greet: starting" && sleep 3 && keys meta_l-shift-e \
+    && has "bolt-greet: menu up" \
+    && ok "the passphrase that opens a ciphered stick is the login, and a log out brings the greeter" \
+    || bad "the passphrase that opens a ciphered stick is the login, and a log out brings the greeter"
 rm -f "$T/cstick.img"
 USB="-device qemu-xhci -device usb-kbd -device usb-mouse" boot "$T/desk.efi" 2048
 # login KEYS...: choose the desk on bolt-greet's menu and type a password

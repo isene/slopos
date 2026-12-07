@@ -711,7 +711,17 @@ lx_go:  lea rdi, [lx_rcp]        ; /etc/rc, when the boot disk brings one: /bin/
         mov edx, lx_rcboot_len
         call lx_spawn
         mov byte [lx_side], 0
-.boot:  lea rsi, [lx_boot]
+.boot:
+%ifdef DESK
+        cmp byte [lx_dcr], 0    ; the passphrase opened the ciphered files: that was
+        je .gr                  ; the login, so the desk starts with no greeter. Log
+        lea rsi, [lx_boot1]     ; out, and the greeter asks as it always does
+        mov edx, lx_boot1_len
+        call lx_spawn
+        jmp lx_kick
+.gr:
+%endif
+        lea rsi, [lx_boot]
         mov edx, lx_boot_len
         call lx_spawn
         jmp lx_kick
@@ -13606,6 +13616,10 @@ lx_boot:                        ; what starts at boot, as lx_args keeps it
                 db "/bin/bolt-greet", 0, "--tz", 0, "+0000", 0  ; greet-session starts
                 db LX_ENV       ; frame and tile. The clock is in UTC, as the bar's.
 lx_boot_len     equ $ - lx_boot
+lx_boot1:       dd 2, LX_ENVC   ; the desk with no greeter, as the greeter starts it
+                db "/usr/local/bin/greet-session", 0, "1", 0
+                db LX_ENV
+lx_boot1_len    equ $ - lx_boot1
 %else
                 dd 1, LX_ENVC
                 db "/bin/bare", 0

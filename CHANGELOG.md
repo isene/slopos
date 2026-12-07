@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.140 (2026-12-07)
+
+- One password at start. When your passphrase opens the ciphered
+  files, the desk starts with no login screen. Log out, and the login
+  screen asks for a password as before. With no ciphered files, or an
+  empty passphrase, the login screen comes first as it did.
+
 ## 0.0.139 (2026-12-07)
 
 - The USB brick looks for a stick for about two seconds at start. A
