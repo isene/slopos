@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.135 (2026-12-07)
+
+- When the base breaks, it says so on the screen, with the fault and
+  where. Before, the line went to the serial port alone, so a laptop
+  only froze.
+- When a brick breaks or hangs while the desktop shows, its line is
+  drawn over the desktop. Before, it was hidden until the desktop
+  ended.
+
 ## 0.0.134 (2026-12-07)
 
 - `make homefiles` without `CRYPT=1` stopped with an error after

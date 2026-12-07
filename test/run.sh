@@ -904,6 +904,13 @@ type_line "show /after.txt"
 has "usb: disk gone" && has "/after.txt  L1-2/2" && ok "a stick pulled out stops the saves, and programs go on" \
     || bad "a stick pulled out stops the saves, and programs go on"
 printf q >&3
+sleep 1
+before=$(ink "$T/bb.ppm")
+printf '\031' >&3            # the test image's base breaks on Ctrl-Y: the last thing this boot does
+seen_re "SlopOS: the base broke: CPU fault 0x06 at 0xffffffff8[0-9a-f]+\. Hold the power key to switch off\." \
+    && after=$(ink "$T/bb.ppm") && [ "$after" -gt "$before" ] \
+    && ok "a base that breaks says so on the screen too, with the fault and where ($before, then $after text pixels)" \
+    || bad "a base that breaks says so on the screen too, with the fault and where"
 
 exec 3>&- 4>&-
 USB="-device qemu-xhci -device usb-kbd -device usb-mouse" boot "$T/desk.efi" 2048

@@ -366,6 +366,14 @@ bus_loop:
         lea rdi, [msg]
         mov ecx, 4
         rep movsq
+%ifdef TEST
+        cmp dword [msg], KEY    ; test/run.sh breaks the base itself with Ctrl-Y
+        jne .real
+        cmp dword [msg + 4], 0x19
+        jne .real
+        ud2
+.real:
+%endif
         mov eax, [q_head]
         inc eax
         and eax, Q_LEN - 1
@@ -682,6 +690,7 @@ refuse_say:
 ; again" if r8d is not 0. The base says it, so it is said even when the brick that
 ; runs the console is the one that broke.
 fault_say:
+        call screen_wake
         cld
         lea rdi, [fs_line]
         mov byte [rdi], 10
@@ -695,6 +704,20 @@ fault_say:
         mov rdx, rdi
         sub rdx, rsi
         jmp print
+
+; screen_wake: the screen brick draws text again, over the picture a program shows:
+; for a line the user must see. Without it a broken brick under the desktop looks like
+; a machine that froze. The next picture a program shows takes the screen back.
+screen_wake:
+        push rax
+        push rcx
+        lea rax, [sc_off]
+        call phys
+        mov rcx, PHYS
+        mov byte [rax + rcx], 0
+        pop rcx
+        pop rax
+        ret
 
 ; brick_why: write brick ecx's name at rdi and, if the base unplugged it, why: " broke: CPU
 ; fault 6 at 0x..." or " hung at 0x...", then ", started again" if r8d is not 0. rdi =
@@ -1031,16 +1054,73 @@ fault:  cmp qword [rsp], 14     ; a page fault: a brick may give the page and go
 .on:    sti                             ; the message it broke on goes on to the bricks
         jmp bus_loop.skip               ; after it: ebx is still the brick that broke
 
-.base:  lea rsi, [base_broke]
+.base:  cli
+        cmp byte [base_down], 0 ; broke again while it said so: stop at once
+        jne .stop
+        mov byte [base_down], 1
+        mov r12d, [rsp]         ; the fault, and where
+        mov r13, [rsp + 16]
+        lea rsp, [stack_top]
+        cld
+        lea rsi, [base_broke]   ; the line, in memory the base may write
+        lea rdi, [base_line]
+        mov ecx, base_broke_len + 1
+        rep movsb
+        lea rdi, [base_line + base_at - base_broke]     ; "NN at 0x................"
+        mov rdx, r12
+        shl rdx, 56
+        mov ecx, 2
+        call .hex
+        add rdi, 6
+        mov rdx, r13
+        mov ecx, 16
+        call .hex
+        lea rsi, [base_line]
         mov edx, 0x3F8
 .say:   lodsb
         test al, al
-        jz .stop
+        jz .show
         out dx, al
         jmp .say
+.show:  cmp qword [fb_base], 0  ; on the screen too: a laptop has no serial port. The
+        je .stop                ; screen brick draws it, called from here
+        call screen_wake
+        mov ebx, screen_id
+        mov [current], ebx
+        call wall
+        lea r12, [base_line]
+        mov r13d, base_broke_len
+.chunk: mov ecx, 24
+        cmp r13d, ecx
+        cmovb ecx, r13d
+        mov dword [msg], TEXT
+        mov [msg + 4], ecx
+        mov rax, [r12]
+        mov [msg + 8], rax
+        mov rax, [r12 + 8]
+        mov [msg + 16], rax
+        mov rax, [r12 + 16]
+        mov [msg + 24], rax
+        add r12, rcx
+        sub r13d, ecx
+        lea rdi, [msg]
+        call [bricks + rbx * 8]
+        test r13d, r13d
+        jnz .chunk
 .stop:  cli
         hlt
         jmp .stop
+.hex:   rol rdx, 4              ; ecx hex digits of rdx, from its top, to rdi
+        mov eax, edx
+        and eax, 15
+        add eax, '0'
+        cmp eax, '9'
+        jbe .hd
+        add eax, 'a' - '9' - 1
+.hd:    stosb
+        dec ecx
+        jnz .hex
+        ret
 
 ; hung: the timer found one brick running for WD_TICKS ticks, with no program running
 ; for it: a loop that never ends, or hardware that never answers. Unplug it like a
@@ -1146,7 +1226,11 @@ idtr:   dw 48 * 16 - 1
         dq idt
 start_msg:      times 32 db 0   ; START, as the base hands it to a brick started again
 base_broke:
-        db 13, 10, "SlopOS: the base broke", 13, 10, 0
+        db 13, 10, "SlopOS: the base broke: CPU fault 0x"
+base_at:
+        db "00 at 0x0000000000000000. Hold the power key to switch off.", 13, 10
+base_broke_len  equ $ - base_broke
+        db 0
 
 bricks:                         ; every brick's handler, in bricks.inc order
 %macro BRICK 1-2 0
@@ -1245,6 +1329,8 @@ rf_kind:        resb 1          ; 0 for a message, 1 for a line,
 refused:        resb 1          ; and 1 until the bus loop has said so
 rf_line:        resb 96         ; what refuse_say says
 fs_line:        resb 96         ; and fault_say
+base_down:      resb 1          ; the base broke, and says so
+base_line:      resb base_broke_len + 25       ; what it says, with the fault filled in
 unplugged:      resb NBRICKS    ; 1 for a brick that broke
 restarts:       resb NBRICKS    ; the times it was started again
         alignb 8
