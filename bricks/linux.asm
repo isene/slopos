@@ -462,6 +462,15 @@ lx_start:
         lea rsi, [lx_rdno]
         mov edx, lx_rdno_n
 .rd:    call print
+%ifdef TEST
+        call net_test           ; test builds check the network's input checks first
+        lea rsi, [nt_ok]
+        mov edx, nt_ok_n
+        jnc .nt
+        lea rsi, [nt_bad]
+        mov edx, nt_bad_n
+.nt:    call print
+%endif
         cmp qword [files_n], 0  ; the files from the boot disk go after the built-in
         je .nof                 ; ones, before the ones programs make
         mov rdx, PHYS
@@ -8884,23 +8893,37 @@ net_frame:
         jne .ip
         jmp dh_in
 
+; net_ip4: check the IPv4 header of the frame at rdi, esi bytes long. CF when the
+; packet is to be dropped: a piece of a bigger one, a header under 20 bytes, or a
+; length that runs past the frame or is shorter than its own header (it once copied
+; up to 64 KiB of this brick's memory into a UDP socket). Else r8 = the IP header,
+; r9 = what it carries, ecx = how many bytes that is. Changes rax and esi.
+net_ip4:
+        lea r8, [rdi + 14]
+        test word [r8 + 6], 0xFF3F
+        jnz .no                 ; a piece of a bigger one
+        movzx eax, byte [r8]
+        and eax, 15
+        shl eax, 2              ; the header's length
+        cmp eax, 20
+        jb .no
+        lea r9, [r8 + rax]
+        movzx ecx, word [r8 + 2]
+        rol cx, 8               ; the packet's length
+        sub esi, 14
+        cmp ecx, esi
+        ja .no                  ; longer than the frame
+        sub ecx, eax            ; CF when shorter than its header
+        ret
+.no:    stc
+        ret
+
 ; net_udpin: a UDP datagram in the frame at rdi, esi bytes long. It waits in the
 ; channel of the socket with its port: its size (dd), from where (dd, dw, dw 0),
 ; then its bytes. With no such socket, or no room, it is lost.
 net_udpin:
-        lea r8, [rdi + 14]      ; the IP header
-        test word [r8 + 6], 0xFF3F
-        jnz .r                  ; a piece of a bigger one
-        movzx eax, byte [r8]
-        and eax, 15
-        shl eax, 2
-        lea r9, [r8 + rax]      ; the UDP header
-        movzx ecx, word [r8 + 2]
-        rol cx, 8
-        sub esi, 14
-        cmp ecx, esi
-        ja .r                   ; longer than the frame
-        sub ecx, eax
+        call net_ip4
+        jc .r
         movzx edx, word [r9 + 4]
         rol dx, 8
         cmp edx, ecx
@@ -9181,11 +9204,8 @@ dh_in:
         cmp cl, 4
         jne .out
 .yes:   mov byte [lx_dhst], 3
-        xor ecx, ecx            ; ask to keep it when half the lease is gone
-        cmp edx, -1
-        je .due
-        mov ecx, edx
-        imul rcx, rcx, 500
+        call dh_half            ; ask to keep it when half the lease is gone
+        jrcxz .due
         add rcx, [lx_now]
 .due:   mov [lx_dhdue], rcx
         cmp eax, [lx_me]
@@ -9224,6 +9244,103 @@ dh_in:
         mov ecx, 1
         jmp net_arpout
 .out:   pop rbx
+.r:     ret
+
+%ifdef TEST
+; net_test: feed net_ip4, tcp_rstok and dh_half what they must refuse or allow. CF if
+; one answers wrong. The old code took the frames with a 60-byte and a 16-byte header.
+net_test:
+        push rbx
+        push r13
+        lea rbx, [nt_frames]
+        mov r13d, nt_frames_n
+.f:     mov rdi, rbx
+        mov esi, 42
+        call net_ip4
+        setnc al
+        cmp al, [rbx + 56]      ; 1 when it is to be taken
+        jne .bad
+        test al, al
+        jz .nx
+        cmp ecx, 8              ; the UDP header alone
+        jne .bad
+.nx:    add rbx, 57
+        dec r13d
+        jnz .f
+        lea rbx, [nt_tcb]       ; a connection that waits for byte 1000
+        lea r13, [nt_tcp]
+        mov dword [rbx + TC_STATE], TS_EST
+        mov dword [rbx + TC_RCV], 1000
+        mov dword [r13 + 4], 0xE7030000         ; 999, as the wire has it
+        call tcp_rstok
+        je .bad
+        mov dword [r13 + 4], 0xE8030000         ; 1000
+        call tcp_rstok
+        jne .bad
+        mov dword [rbx + TC_STATE], TS_SYN      ; one that waits for its SYN's answer
+        mov dword [rbx + TC_NXT], 5000
+        mov dword [r13 + 8], 0x88130000         ; 5000
+        mov byte [r13 + 13], 4                  ; RST alone
+        call tcp_rstok
+        je .bad
+        mov byte [r13 + 13], 0x14               ; RST and ACK
+        call tcp_rstok
+        jne .bad
+        mov dword [r13 + 8], 0x87130000         ; 4999
+        call tcp_rstok
+        je .bad
+        xor edx, edx            ; a lease of 0: ask again in 30 s
+        call dh_half
+        cmp rcx, 30000
+        jne .bad
+        mov edx, -1             ; forever: never
+        call dh_half
+        test rcx, rcx
+        jnz .bad
+        mov edx, 7200           ; two hours: in one
+        call dh_half
+        cmp rcx, 3600000
+        jne .bad
+        clc
+        jmp .out
+.bad:   stc
+.out:   pop r13
+        pop rbx
+        ret
+
+; Frames for net_test, 42 bytes long: Ethernet, then an IPv4 header (its first byte,
+; its length, its flags), then 57th byte 1 when net_ip4 is to take it.
+%macro NTF 4
+        times 14 db 0
+        db %1, 0, (%2) >> 8, (%2) & 255, 0, 0, %3, 0
+        times 34 db 0
+        db %4
+%endmacro
+nt_frames:
+        NTF 0x45, 28, 0, 1      ; a UDP header and nothing else: taken
+        NTF 0x4F, 28, 0, 0      ; a 60-byte header in a 28-byte packet
+        NTF 0x44, 28, 0, 0      ; a 16-byte header
+        NTF 0x45, 28, 0x20, 0   ; a piece of a bigger packet
+        NTF 0x45, 100, 0, 0     ; longer than the frame
+nt_frames_n equ ($ - nt_frames) / 57
+nt_ok:  db "linux: the network input checks are right", 10
+nt_ok_n equ $ - nt_ok
+nt_bad: db "linux: the network input checks are WRONG", 10
+nt_bad_n equ $ - nt_bad
+%endif
+
+; dh_half: edx = the lease in seconds, -1 for forever. rcx = when to ask to keep it,
+; in ms from now: half the lease, but never under 30 s (a lease of 0 would ask again
+; and again), and 0 for never.
+dh_half:
+        xor ecx, ecx
+        cmp edx, -1
+        je .r
+        mov ecx, edx
+        cmp ecx, 60
+        jae .h
+        mov ecx, 60
+.h:     imul rcx, rcx, 500
 .r:     ret
 
 ; lx_ip: write the address in eax, as the wire has it, at rdi as 10.0.2.15.
@@ -9306,20 +9423,16 @@ net_tcpin:
         push r13
         push r14
         push r15
-        lea r12, [rdi + 14]     ; the IP header
-        movzx eax, byte [r12]
-        and eax, 15
-        shl eax, 2
-        lea r13, [r12 + rax]    ; the TCP header
-        movzx r14d, word [r12 + 2]
-        rol r14w, 8
-        sub esi, 14
-        cmp r14d, esi
-        ja .out                 ; longer than the frame
-        sub r14d, eax
-        jb .out
+        call net_ip4
+        jc .out
+        mov r12, r8             ; the IP header
+        mov r13, r9             ; the TCP header
+        mov r14d, ecx
         movzx eax, byte [r13 + 12]
+        and eax, 0xF0           ; its length, in 4-byte words, above 4 bits kept free
         shr eax, 2
+        cmp eax, 20
+        jb .out
         lea r15, [r13 + rax]    ; the bytes
         sub r14d, eax           ; how many
         jb .out
@@ -9345,9 +9458,12 @@ net_tcpin:
 .rst:   call tcp_rst            ; no connection of ours
         jmp .out
 .got:   movzx eax, byte [r13 + 13]
-        test al, 4              ; RST: it is gone
-        jnz .reset
-        cmp dword [rbx + TC_STATE], TS_SYN
+        test al, 4              ; RST: it is gone, if it is from the other end
+        jz .live
+        call tcp_rstok
+        je .reset
+        jmp .out                ; a guess at the ports: never mind it
+.live:  cmp dword [rbx + TC_STATE], TS_SYN
         jne .est
         and al, 0x12            ; SYN and ACK, for our SYN: connected
         cmp al, 0x12
@@ -9543,8 +9659,29 @@ tcp_passive:
         ret
 
 ; tcp_mss: take the most bytes per segment from the options of the SYN at r13.
+; tcp_rstok: may the RST in the TCP header at r13 end the connection at rbx? ZF when
+; it may: its number is the next one we wait for, or, while we wait for the answer to
+; our SYN, it answers it (ACK of our number). Anyone who can guess the ports and
+; addresses could send one with any number (RFC 5961). Changes rax.
+tcp_rstok:
+        cmp dword [rbx + TC_STATE], TS_SYN
+        je .syn
+        mov eax, [r13 + 4]
+        bswap eax
+        cmp eax, [rbx + TC_RCV]
+        ret
+.syn:   test byte [r13 + 13], 0x10
+        jnz .ack
+        or eax, 1               ; ZF clear: an RST with no ACK says nothing
+        ret
+.ack:   mov eax, [r13 + 8]
+        bswap eax
+        cmp eax, [rbx + TC_NXT]
+        ret
+
 tcp_mss:
         movzx ecx, byte [r13 + 12]
+        and ecx, 0xF0
         shr ecx, 2
         lea rsi, [r13 + 20]
         lea rdx, [r13 + rcx]
@@ -11666,6 +11803,10 @@ lx_fpu0:        resb FX_SIZE    ; the SSE registers a new program starts with
 lx_xsave:       resb 1          ; 1: the CPU has XSAVE, and AVX is on if it has AVX
         alignb 8
 lx_ofiles:      resb LX_FILES * F_SIZE
+%ifdef TEST
+nt_tcb: resb TC_SIZE            ; net_test's connection and TCP header
+nt_tcp: resb 20
+%endif
 lx_fseen:       resw LX_FILES   ; each file's ready bits epoll's EPOLLET has said
 lx_epuse:       resb EP_SETS    ; 1 for each epoll set in use
         alignb 8

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.106 (2026-12-07)
+
+- A UDP packet whose IPv4 header said it was longer than the packet
+  made SlopOS copy up to 64 KiB of its own memory into a program's
+  socket. One check now comes before UDP and TCP: it drops a header
+  under 20 bytes, a length past the frame or shorter than its own
+  header, and a piece of a bigger packet (TCP took those as whole).
+- TCP reads its header's length without the 2 spare bits after it.
+- An RST ends a connection only with the number SlopOS waits for
+  next, or as the answer to its SYN. Before, anyone who guessed the
+  ports could end a connection.
+- A DHCP lease under a minute counts as a minute; one of 0 made
+  SlopOS ask to keep its address again and again.
+- A test build checks all of this at start.
+
 ## 0.0.105 (2026-12-07)
 
 - Syncthing, a Go program, runs: its web page answers from this

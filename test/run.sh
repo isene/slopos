@@ -209,6 +209,9 @@ has "quiet: 00:02.0 1234:1111 shows the screen: awake" && has " 1234:1111 has no
     && has " 8086:10d3 asleep (D3hot)" && has " 1b36:0010 asleep (D3hot)" \
     && ok "quiet puts the cards no brick drives to sleep (a network card, an NVMe disk) and keeps the screen's" \
     || bad "quiet puts the cards no brick drives to sleep (a network card, an NVMe disk) and keeps the screen's"
+has "linux: the network input checks are right" \
+    && ok "the network drops bad IPv4 headers and pieces, believes an RST only with the right number, and a DHCP lease is at least a minute" \
+    || bad "the network drops bad IPv4 headers and pieces, believes an RST only with the right number, and a DHCP lease is at least a minute"
 has "wifi: the WPA2 sums are right" \
     && ok "the wifi brick's WPA2 sums match known answers (PMK, PTK, HMAC, AES key unwrap)" \
     || bad "the wifi brick's WPA2 sums match known answers (PMK, PTK, HMAC, AES key unwrap)"
