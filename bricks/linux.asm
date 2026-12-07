@@ -23,6 +23,7 @@ LX_FDS   equ 128                ; open files per program
 LX_FILES equ 1024               ; open files in all
 LX_CHANS equ 32                 ; byte channels (pipes, sockets, terminals), 64 KiB each
 LX_PTYS  equ 8                  ; terminals programs can make (/dev/ptmx)
+LX_NB    equ 8                  ; hosts on our own network whose MAC we keep (a power of 2)
 LX_LSN   equ 8                  ; sockets listening on a name
 LX_DUMBS equ 6                  ; pictures: the greeter keeps 2 while frame draws in 2 or 3
 LX_PASS  equ 64                 ; fds on their way through sockets
@@ -6625,7 +6626,59 @@ lx_procread:
         pop rbx
         ret
 lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup, lx_pps, lx_ppcomm, lx_ppstat, lx_ppcmd
-        dq lx_ppstatus, lx_pmodes, lx_pbricks, lx_plog, lx_ppci, lx_presolv
+        dq lx_ppstatus, lx_pmodes, lx_pbricks, lx_plog, lx_ppci, lx_presolv, lx_parp
+
+lx_parp:                        ; /proc/net/arp: the gateway, and the hosts on our
+        lea rsi, [arp_head]     ; network whose MAC an ARP answer gave
+        call lx_cat
+        mov eax, [lx_gw]
+        test eax, eax
+        jz .t
+        cmp dword [lx_gwmac], -1
+        je .t                   ; no answer yet
+        lea rsi, [lx_gwmac]
+        call .line
+.t:     push rbx
+        lea rbx, [lx_nbs]
+.n:     cmp word [rbx + 10], 0
+        je .nx
+        mov eax, [rbx]
+        lea rsi, [rbx + 4]
+        call .line
+.nx:    add rbx, 16
+        lea rax, [lx_nbs + LX_NB * 16]
+        cmp rbx, rax
+        jb .n
+        pop rbx
+        ret
+.line:  push rsi                ; eax = the address, rsi = its MAC
+        push rdi
+        call lx_ip
+        pop rcx
+        add rcx, 17
+.pad:   mov byte [rdi], ' '
+        inc rdi
+        cmp rdi, rcx
+        jb .pad
+        lea rsi, [arp_mid]
+        call lx_cat
+        pop rsi
+        mov r8d, 6
+.m:     movzx eax, byte [rsi]
+        inc rsi
+        mov ecx, 2
+        call lx_hex
+        mov al, ':'
+        stosb
+        dec r8d
+        jnz .m
+        dec rdi                 ; no : after the last
+        lea rsi, [arp_tail]
+        jmp lx_cat
+
+arp_head: db "IP address       HW type     Flags       HW address            Mask     Device", 10, 0
+arp_mid:  db "0x1         0x2         ", 0
+arp_tail: db "     *        eth0", 10, 0
 
 lx_presolv:                     ; /etc/resolv.conf: the name server DHCP gave
         lea rsi, [dh_nsline]
@@ -6833,6 +6886,7 @@ lx_pmodes:                      ; /sys/class/drm/card0-eDP-1/modes: the screen's
 lx_dashp: db "/bin/dash", 0
 lx_root: db "/"                 ; and lx_nul, a path with nothing in it
 lx_nul:  db 0
+lx_bcmac: times 6 db 0xFF       ; the MAC every card takes
 
 lx_pmem:                        ; /proc/meminfo, in kB (a piece is 2048 kB); no swap
         call lx_freepcs
@@ -9264,11 +9318,24 @@ net_udpin:
 net_arpin:
         mov eax, [lx_gw]
         cmp [rdi + 28], eax
-        jne .ask
+        jne .nb
         mov eax, [rdi + 22]
         mov [lx_gwmac], eax
         mov ax, [rdi + 26]
         mov [lx_gwmac + 4], ax
+        jmp .ask
+.nb:    mov eax, [lx_me]        ; another host on our network that asks for us or
+        cmp [rdi + 38], eax     ; answers us: its MAC is kept
+        jne .ask
+        mov eax, [rdi + 28]
+        call net_onnet
+        jne .ask
+        call net_nb
+        mov eax, [rdi + 22]
+        mov [rsi + 4], eax
+        mov ax, [rdi + 26]
+        mov [rsi + 8], ax
+        mov word [rsi + 10], 1  ; answered
 .ask:   cmp word [rdi + 20], 0x0100
         jne .r
         mov eax, [lx_me]
@@ -9279,6 +9346,97 @@ net_arpin:
         mov ecx, 2
         jmp net_arpout
 .r:     ret
+
+; net_onnet: eax = an address. ZF when it is another host on our own network, one a
+; frame reaches straight; not us, the gateway or a broadcast. Changes ecx edx.
+net_onnet:
+        mov ecx, [lx_mask]
+        test ecx, ecx
+        jz .no                  ; no mask: all goes by the gateway
+        mov edx, eax
+        xor edx, [lx_me]
+        test edx, ecx
+        jnz .r                  ; another network
+        test edx, edx
+        jz .no                  ; us
+        mov edx, eax
+        or edx, ecx
+        cmp edx, -1
+        je .no                  ; our network's broadcast
+        cmp eax, [lx_gw]
+        je .no
+        cmp eax, eax
+        ret
+.no:    test esp, esp           ; ZF clear
+.r:     ret
+
+; net_nb: eax = an address on our network. rsi = its entry in lx_nbs: the one it has,
+; else the next one, taken for it, with no MAC yet. An entry: dd the address, 6 bytes
+; its MAC, dw 1 once an ARP answer gave it, dd when we last asked (ms, 0 never).
+; Changes ecx.
+net_nb:
+        lea rsi, [lx_nbs]
+        mov ecx, LX_NB
+.f:     cmp [rsi], eax
+        je .r
+        add rsi, 16
+        dec ecx
+        jnz .f
+        mov ecx, [lx_nbnext]
+        inc ecx
+        and ecx, LX_NB - 1
+        mov [lx_nbnext], ecx
+        shl ecx, 4
+        lea rsi, [lx_nbs + rcx]
+        mov [rsi], eax
+        xor ecx, ecx
+        mov [rsi + 4], rcx
+        mov [rsi + 12], ecx
+.r:     ret
+
+; net_to: eax = the address a frame goes to. rsi = the MAC it goes to: every card's
+; for a broadcast; for another host on our network, the one its ARP answer gave; else,
+; and until that answer comes, the gateway's. A host with no answer yet gets an ARP
+; question, again a second later. Changes rax rcx rdx rsi rdi.
+net_to:
+        lea rsi, [lx_bcmac]
+        cmp eax, -1
+        je .r
+        mov ecx, [lx_mask]
+        not ecx
+        or ecx, [lx_me]
+        cmp eax, ecx            ; our network's broadcast
+        je .r
+        call net_onnet
+        jne .gw
+        call net_nb
+        cmp word [rsi + 10], 0
+        je .ask
+        add rsi, 4              ; its MAC
+.r:     ret
+.ask:   mov rcx, [lx_now]
+        cmp dword [rsi + 12], 0
+        je .q                   ; never asked
+        mov edx, ecx
+        sub edx, [rsi + 12]
+        cmp edx, 1000
+        jb .gw
+.q:     or ecx, 1               ; 0 means never
+        mov [rsi + 12], ecx
+        push r8                 ; tcp_send's flags and lengths
+        push r9
+        push r10
+        push r11
+        mov edx, eax
+        lea rsi, [lx_bcmac]
+        mov ecx, 1
+        call net_arpout
+        pop r11
+        pop r10
+        pop r9
+        pop r8
+.gw:    lea rsi, [lx_gwmac]
+        ret
 
 ; net_arpout: send an ARP packet: ecx = 1 to ask, 2 to answer; rsi = to which MAC,
 ; edx = to which address.
@@ -9452,7 +9610,11 @@ dh_in:
 .four:  cmp byte [rsi + 1], 4   ; the rest it reads are addresses, or 4-byte seconds
         jb .next
         mov ecx, [rsi + 2]
-        cmp al, 54
+        cmp al, 1               ; the mask of our network
+        jne .o54
+        mov [lx_mask], ecx
+        jmp .next
+.o54:   cmp al, 54
         jne .o3
         mov r9d, ecx
         jmp .next
@@ -10044,6 +10206,9 @@ tcp_rst:
 ; eax = 1 if it went, 0 if no buffer was free.
 tcp_send:
         push r12
+        mov eax, [rbx + TC_RIP]
+        call net_to
+        mov r12, rsi            ; to which MAC
         call net_txbuf
         test rdi, rdi
         jnz .go
@@ -10051,9 +10216,9 @@ tcp_send:
         mov byte [lx_txwait], 1 ; SENT sends it again (net_kick)
         xor eax, eax
         jmp .r
-.go:    lea rsi, [lx_gwmac]
+.go:    mov rsi, r12
         mov ax, 0x0008
-        call net_eth            ; to the gateway, IPv4
+        call net_eth            ; IPv4
         mov r12, rdi            ; the IP header
         lea r11d, [r9 + 20]     ; the TCP length
         test r8b, 2
@@ -10584,12 +10749,15 @@ udp_send:
         ja .out
         push r11
         call net_port
+        mov eax, r14d
+        call net_to
+        push rsi                ; to which MAC
         call net_txbuf
+        pop rsi
         test rdi, rdi
         jz .sent                ; lost
-        lea rsi, [lx_gwmac]
         mov ax, 0x0008
-        call net_eth            ; to the gateway, IPv4
+        call net_eth            ; IPv4
         mov r9, rdi             ; the IP header
         mov r11, [rsp]
         lea eax, [r11 + 28]
@@ -12096,6 +12264,8 @@ lx_uname_f:
         LXDEV FT_PROC + 10 * 256, "/proc/bricks"
         LXDEV FT_PROC + 11 * 256, "/proc/log"
         LXDEV FT_PROC + 12 * 256, "/proc/pci"
+        LXF DIR, "/proc/net"
+        LXDEV FT_PROC + 14 * 256, "/proc/net/arp"
         LXF DIR, "/sys"                 ; the one screen, which astro sizes the wallpaper to
         LXF DIR, "/sys/class"
         LXF DIR, "/sys/class/drm"
@@ -12231,6 +12401,8 @@ lx_mac:         resb 6          ; our MAC address
 lx_gwmac:       resb 6          ; the gateway's, all ones until it answers
 lx_me:          resd 1          ; our address, as the wire has it; 0 until DHCP gives one
 lx_gw:          resd 1          ; the gateway's
+lx_mask:        resd 1          ; our network's mask, from DHCP; 0: all by the gateway
+lx_nbnext:      resd 1          ; the lx_nbs entry taken last
 lx_dns:         resd 1          ; the name server's
 lx_dhoff:       resd 1          ; the address offered
 lx_dhsrv:       resd 1          ; by which DHCP server
@@ -12238,6 +12410,7 @@ lx_dhxid:       resd 1          ; the number our asks carry
 lx_dhwait:      resd 1          ; ms until it asks again
 lx_dhst:        resb 1          ; DHCP's state, 0 with no card
                 alignb 8
+lx_nbs:         resb LX_NB * 16 ; hosts on our network and their MACs (net_nb)
 lx_dhdue:       resq 1          ; when to ask again (ms since boot), 0 for never
 lx_txwait:      resb 1          ; 1: a segment waits for a buffer out
 lx_chtcb:       resb LX_CHANS   ; a channel's TCP connection + 1, or 0

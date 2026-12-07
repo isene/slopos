@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.109 (2026-12-07)
+
+- Frames to a machine on the same network go straight to it, not by
+  the router. SlopOS keeps the network's mask from DHCP, asks such a
+  machine for its MAC (ARP), and sends by the router until it answers.
+  A machine that asks for SlopOS is learned too, so an ssh login from
+  a laptop on the same Wi-Fi gets its replies straight.
+- A broadcast (255.255.255.255, or the network's own) goes to every
+  machine, as Syncthing's local discovery needs. Before, it went to
+  the router alone.
+- `/proc/net/arp` lists the router and the machines learned, as Linux
+  does.
+
 ## 0.0.108 (2026-12-07)
 
 - OpenSSH's server, sshd, runs in SlopOS when the boot disk brings it.

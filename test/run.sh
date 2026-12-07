@@ -518,6 +518,11 @@ has "net: listening on port 7" \
 [ "$l" = "slop: hello|echo: hi slop" ] && has "net: a connection came in on port 7 and its line went back" \
     && ok "a program waits on port 7, greets a connection from outside whole, and sends its line back" \
     || bad "a program waits on port 7, greets a connection from outside whole, and sends its line back ($l)"
+type_line "cat /proc/net/arp"   # QEMU answers ARP for 10.0.2.N with 52:55 and that address
+has "10.0.2.100       0x1         0x2         52:55:0a:00:02:64     *        eth0" \
+    && has "10.0.2.2         0x1         0x2         52:55:0a:00:02:02     *        eth0" \
+    && ok "a host on our own network gets an ARP question, and /proc/net/arp shows its answer" \
+    || bad "a host on our own network gets an ARP question, and /proc/net/arp shows its answer"
 type_line "tone"
 has "tone: 1 s of 440 Hz went to /dev/dsp" || bad "tone writes 1 s of sound to /dev/dsp"
 type_line "tone - | aplay -r 22050 -c 1"   # mono at 22050 Hz, as funkey's games send it

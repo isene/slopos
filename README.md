@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.108-blue)
+![Version](https://img.shields.io/badge/version-0.0.109-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -299,7 +299,8 @@ The brick plays the parts of Linux they use:
   program can wait on a TCP port (`listen`, `accept`); QEMU's
   `hostfwd` lets this machine connect to it. A packet with a bad
   IPv4 header, a piece of a bigger packet, or an RST with the wrong
-  number is dropped;
+  number is dropped. A machine on the same network gets its frames
+  straight, once it answers ARP; `/proc/net/arp` lists them;
 - sound, through QEMU's AC97 card: a program writes 16-bit stereo
   samples at 48 kHz to `/dev/dsp`, as with Linux's old OSS. `make`
   plays them through PulseAudio or PipeWire (`AUDIO=none` for
