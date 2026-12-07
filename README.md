@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.141-blue)
+![Version](https://img.shields.io/badge/version-0.0.142-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -90,7 +90,7 @@ as a map to click through, with the plan to split the linux brick.
 | wifi     | Drives Intel's BE201 wifi card: starts its firmware (`/lib/firmware/iwlwifi-bz-b0-fm-c0-c101.ucode` from linux-firmware, on the boot disk), gives it the radio's settings, sets it up, prints the card's address, scans every channel once and names each network it hears, with its channel and signal. If `/etc/wifi` on the boot disk names a network (a line `name=...`), it joins the best one by that name (2.4 GHz first, then the strongest). With a line `password=...` as well it does WPA2's four key messages (SHA-1, PBKDF2 and AES key unwrap in `bricks/wpa.asm`) and gives the card the keys; only the PMK made from the password stays in memory. Then the card sleeps (D3hot) until frames can go through it, and so it does after an error or 20 s without the end (comes with the linux brick) |
 | disk     | Drives QEMU's virtio disks: says each one is there with `DRIVE`, reads or writes on `DISK`, answers `DONE` (comes with the linux brick) |
 | sound    | Drives QEMU's AC97 card: plays the samples `SOUND` lends it, and gives them back with `ROOM` once played (comes with the linux brick) |
-| crypt    | Opens a ciphered files' place (AES-256-XTS): asks for its passphrase at the start, then ciphers what the linux brick saves and deciphers what it reads, between `VAULT` and `DISK` (comes with the linux brick) |
+| crypt    | Opens a ciphered files' place (AES-256-XTS) with the passphrase typed on the console or at the login screen, then ciphers what the linux brick saves and deciphers what it reads, between `VAULT` and `DISK` (comes with the linux brick) |
 | shell    | Gathers `KEY`s into a line and runs it: `help bricks mem echo clear reboot off` |
 | linux    | Runs Linux programs in user mode (ring 3), walled off from the base and the bricks, answering their system calls: bare (`make bare`) or the CHasm desktop (`make desk`) |
 | net      | Drives QEMU's virtio network card: sends `FRAME` for each frame that comes in, sends the ones `WIRE` lends it, and gives them back with `SENT` (comes with the linux brick, after it) |
@@ -251,8 +251,11 @@ program that eats memory never leaves frame or the others with none.
 
 ![The CHasm desktop on SlopOS](img/desktop.png)
 
-`make desk` boots to bolt-greet, the CHasm login screen. Press 1, type
-the password `slop` and press Enter. bolt-greet then starts greet-session,
+![The login screen](img/login.png)
+
+`make desk` boots to slop-greet, the login screen: a night sky over a
+valley of toy bricks. Type the password `slop` and press Enter.
+slop-greet then starts greet-session,
 which starts frame, the CHasm X11 display server, and tile, the window
 manager. tile starts its
 status bar, astro and glass, the terminal, and glass starts bare. All of
@@ -319,9 +322,10 @@ The brick plays the parts of Linux they use:
   silence), and `tone` in bare plays a beep.
 
 Mod4 (the Windows key) + Return opens another glass, and Mod4+Tab
-changes the layout. Mod4+Shift+e logs out to bolt-greet, and Esc there
-starts a fresh login screen. Its choices 2 and 3 (other desktops) and s
-and p (suspend, power off) do nothing yet. A click in the QEMU window
+changes the layout. Mod4+Shift+e logs out to slop-greet, and Esc there
+starts a fresh login screen. slop-greet is a copy of bolt-greet, the
+CHasm suite's greeter, with its menu and fingerprint reader taken out;
+it paints its picture itself, at the screen's size. A click in the QEMU window
 hands the mouse to SlopOS; Ctrl+Alt+G gives it back. The settings are
 in `programs/`: `tilerc`, `striprc`, `glassrc` and `framerc`. The idle
 desktop costs QEMU about
@@ -445,11 +449,14 @@ in plain text on the stick, so keep such a stick to yourself.
 
 Or cipher the saved files: `make homefiles CLAUDE=1 CRYPT=1`, then
 `sudo tools/mkstick --home --crypt /dev/sdX`. It asks for a new passphrase
-twice, and SlopOS asks for it at each start (it reads the keyboard as a US
-one). The Claude login then goes to the ciphered part alone, and your
+twice. On the desk the login screen asks for it (it reads the keyboard as
+a US one): the right one opens the files and logs you in, and after a log
+out the same one lets you back in. With no desk, SlopOS asks on the
+console, and an empty answer starts it without those files.
+The Claude login then goes to the ciphered part alone, and your
 `~/.ssh/id_ed25519` and `known_hosts` come along there too. Without the
-passphrase nobody reads those files, you included. An empty answer starts
-SlopOS without them. The programs and settings in the first partition stay
+passphrase nobody reads those files, you included.
+The programs and settings in the first partition stay
 in the clear. Needs `python3-cryptography` and a CPU with AES steps (any
 from the last ten years).
 

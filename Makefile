@@ -93,7 +93,8 @@ build/aslr: LDTEST = -pie --no-dynamic-linker
 # the tools in /bin written in asm, where Simpler has no call for the job
 ASMTOOLS = build/aplay build/mkdir build/kill build/sync build/reboot build/poweroff build/uname build/env build/clear build/welcome build/yes build/xargs build/df build/dd build/timeout build/mktemp build/realpath build/nohup build/stat build/truncate build/shuf build/stty build/tty build/chmod
 
-$(ASMTOOLS) build/greet-session build/greet-auth: build/%: userland/%.asm
+build/slop-greet: userland/greetfont.inc userland/slop-wall.inc
+$(ASMTOOLS) build/greet-session build/greet-auth build/slop-greet: build/%: userland/%.asm
 	mkdir -p build
 	nasm -f elf64 $< -o $@.o && ld $@.o -o $@
 
@@ -108,7 +109,7 @@ bare: slopos-bare.efi build/vars.fd build/files $(DISK)
 	cp build/files build/bare/files
 	$(QEMU) -nographic
 
-slopos-desk.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md $(ASMTOOLS) build/greet-session build/greet-auth $(wildcard build/gluon)
+slopos-desk.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md $(ASMTOOLS) build/greet-session build/greet-auth build/slop-greet $(wildcard build/gluon)
 	nasm -f bin -dDESK $(if $(wildcard build/gluon),-dGLUON) slopos.asm -o $@
 	@$(FITS)
 

@@ -703,29 +703,28 @@ lx_start:
 
 ; lx_go: start the first program, once the files are loaded.
 lx_go:  call lx_batfind
-        lea rdi, [lx_rcp]        ; /etc/rc, when the boot disk brings one: /bin/sh
-        call lx_findr           ; runs it beside the first program
+%ifdef DESK
+        cmp byte [lx_vwait], 0  ; ciphered files the greeter has yet to open: /etc/rc
+        jne .boot               ; waits for them (lx_vwrite)
+%endif
+        call lx_rcgo
+.boot:  lea rsi, [lx_boot]
+        mov edx, lx_boot_len
+        call lx_spawn
+        jmp lx_kick
+
+; lx_rcgo: /etc/rc, when the files bring one: /bin/sh runs it beside the first program.
+lx_rcgo:
+        lea rdi, [lx_rcp]
+        call lx_findr
         test rax, rax
-        jz .boot
+        jz .r
         mov byte [lx_side], 1
         lea rsi, [lx_rcboot]
         mov edx, lx_rcboot_len
         call lx_spawn
         mov byte [lx_side], 0
-.boot:
-%ifdef DESK
-        cmp byte [lx_dcr], 0    ; the passphrase opened the ciphered files: that was
-        je .gr                  ; the login, so the desk starts with no greeter. Log
-        lea rsi, [lx_boot1]     ; out, and the greeter asks as it always does
-        mov edx, lx_boot1_len
-        call lx_spawn
-        jmp lx_kick
-.gr:
-%endif
-        lea rsi, [lx_boot]
-        mov edx, lx_boot_len
-        call lx_spawn
-        jmp lx_kick
+.r:     ret
 
 ; lx_rtc: lx_epoch = seconds since 1970, from the clock chip.
 lx_rtc: mov al, 0x0A
@@ -5454,7 +5453,14 @@ lx_open:                        ; open(path, flags, mode)
         shr ecx, 8
         cmp al, FT_PROC
         jne .pk
-        cmp ecx, 16             ; the battery's files are there only on a laptop
+        cmp ecx, 22             ; /dev/vault is there while a ciphered place is in use
+        jne .bq
+        cmp dword [lx_ddrive], 0
+        je lx_enoent
+        cmp byte [lx_dcr], 0
+        je lx_enoent
+        jmp .pk
+.bq:    cmp ecx, 16             ; the battery's files are there only on a laptop
         jb .pk                  ; whose battery lx_batfind could read
         cmp byte [lx_bat], 0
         je lx_enoent
@@ -7354,6 +7360,7 @@ lx_procread:
 lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup, lx_pps, lx_ppcomm, lx_ppstat, lx_ppcmd
         dq lx_ppstatus, lx_pmodes, lx_pbricks, lx_plog, lx_ppci, lx_presolv, lx_parp
         dq lx_pnl, lx_pbcap, lx_pbstat, lx_pbnow, lx_pbcur, lx_pbvolt, lx_pbac
+        dq linux.ret            ; 22, /dev/vault: nothing to read (lx_vwrite)
 
 lx_parp:                        ; /proc/net/arp: the gateway, and the hosts on our
         lea rsi, [arp_head]     ; network whose MAC an ARP answer gave
@@ -7486,6 +7493,10 @@ nl_pid: sub rax, lx_ofiles
 ; lx_procwrite: a write to a /proc file. Only a netlink socket takes one: a request,
 ; whose type and number lx_pnl answers from the start.
 lx_procwrite:
+%ifdef DESK
+        cmp dword [rax + F_A], 22
+        je lx_vwrite
+%endif
         cmp dword [rax + F_A], NL_PROC
         jne lx_einval
         cmp rdx, 16
@@ -9879,20 +9890,30 @@ lx_vdone:
 ; the passphrase, so until it answers the keys typed are no program's.
 lx_dcopen:
         mov byte [lx_dlock], 1
+        xor ecx, ecx
         lea rax, [lx_dcgot]
-        mov [lx_dwhen], rax
+.ask:   mov [lx_dwhen], rax     ; rcx = a passphrase to go by (lx_vwrite), 0 to ask
         mov esi, [lx_ddrive]
         mov r8d, [lx_downer + rsi * 8 - 8]      ; c = the brick whose disk it is
         shl esi, 2
         or esi, 2
         mov rdx, [lx_dbase]
-        xor ecx, ecx
         mov edi, VAULT
         jmp send
 lx_dcgot:
         mov byte [lx_dlock], 0
+%ifdef DESK
+        cmp byte [lx_vwait], 0
+        je .con
+        test eax, eax
+        jz .open
+        mov ecx, -13            ; the greeter's passphrase was wrong: its write hears
+        jmp lx_vend             ; so, and the place waits for the next
+.con:
+%endif
         test eax, eax
         jnz lx_dpick            ; it stays locked: go on without it
+.open:
         mov dword [lx_dhs], 1   ; this brick's own first sector is the second, ciphered
         lea r9, [lx_dchead]
         jmp lx_dsec0
@@ -9903,6 +9924,82 @@ lx_dchead:
         cmp [lx_dsec], rax
         jne lx_dbad
         jmp lx_dload.in
+
+%ifdef DESK
+; lx_vwrite: a write to /dev/vault, by the desk's greeter: rdx bytes at rsi, the
+; passphrase of the ciphered files. While they wait (lx_vwait) it opens them and loads
+; them; later, after a log out, the crypt brick only says if it is the passphrase. The
+; write waits for the answer: its length, EACCES for a wrong one, EIO if the files will
+; not read, EAGAIN while a save has the disk. Only the greeter may ask.
+lx_vwrite:
+        mov rcx, [lx_cur]
+        test dword [rcx + P_FLAGS], 8
+        jz .acc
+        test rdx, rdx
+        jz lx_einval
+        cmp rdx, 63
+        ja .acc                 ; longer than any the crypt brick takes
+        cmp dword [lx_ddrive], 0
+        je .eio
+        cmp byte [lx_vbusy], 0
+        jne lx_eagain
+        cmp byte [lx_vwait], 0
+        jne .late
+        cmp qword [lx_dnext], 0
+        je .eio                 ; the disk went
+        cmp byte [lx_fbusy], 0
+        jne lx_eagain
+        jmp .take
+.late:  cmp qword [lx_ram_used], 0      ; a file made meanwhile: the load would lose it
+        jne .eio
+.take:  push rdx
+        mov [lx_vpw], dl
+        lea rdi, [lx_vpw + 1]
+        mov ecx, edx
+        cld
+        rep movsb
+        mov byte [lx_vbusy], 1
+        mov dword [lx_vres], 0
+        lea rax, [lx_vpw]
+        call phys
+        mov rcx, rax
+        lea rax, [lx_dcgot]
+        cmp byte [lx_vwait], 0
+        jne .send
+        mov byte [lx_fbusy], 1  ; no save starts while the answer is waited for
+        lea rax, [lx_vchk]
+.send:  call lx_dcopen.ask
+.w:     cmp dword [lx_vres], 0
+        jne .got
+        call lx_sleep
+        jmp .w
+.got:   pop rax
+        movsxd rcx, dword [lx_vres]
+        test rcx, rcx
+        cmovs rax, rcx
+        ret
+.acc:   mov rax, -13            ; EACCES
+        ret
+.eio:   mov rax, -5             ; EIO
+        ret
+; lx_vchk: the crypt brick said if the greeter's passphrase is the open place's.
+lx_vchk:
+        mov byte [lx_fbusy], 0
+        mov ecx, 1
+        test eax, eax
+        jz lx_vend
+        mov ecx, -13
+; lx_vend: the greeter's write hears ecx, and the passphrase goes from this brick.
+lx_vend:
+        mov [lx_vres], ecx
+        mov byte [lx_vbusy], 0
+        lea rdi, [lx_vpw]
+        mov ecx, 64
+        xor eax, eax
+        cld
+        rep stosb
+        jmp lx_wake
+%endif
 
 ; lx_dmark: ZF = 1 if lx_dsec starts with a files' place's mark; lx_dcr says which.
 lx_dmark:
@@ -10069,7 +10166,13 @@ lx_dpmark:
 ; lx_dload: the files' place is found: read back the pieces its bytes in use fill.
 lx_dload:
         cmp byte [lx_dcr], 0
+%ifdef DESK
+        je .in
+        mov byte [lx_vwait], 1  ; ciphered: the greeter asks for the passphrase and
+        jmp lx_go               ; writes it to /dev/vault, which opens them (lx_vwrite)
+%else
         jne lx_dcopen
+%endif
 .in:    mov rax, [lx_dsec + 8]  ; the bytes in use
         mov rcx, LX_RAM - 8
         cmp rax, rcx
@@ -10121,7 +10224,16 @@ lx_dpiece:                      ; the last piece came (eax = 0): on to the next
         mov rax, [lx_now]
         add rax, 1000
         mov [lx_dnext], rax
+%ifdef DESK
+        cmp byte [lx_vwait], 0
+        je lx_go
+        mov byte [lx_vwait], 0  ; opened late, by the greeter: /etc/rc starts now, and
+        call lx_rcgo            ; the greeter's write hears it went well
+        mov ecx, 1
+        jmp lx_vend
+%else
         jmp lx_go
+%endif
 lx_dbad:                        ; it does not fit, or will not read: leave it be,
         mov dword [lx_ddrive], 0
         xor ecx, ecx            ; the pieces read so far go back: their bytes would
@@ -10145,7 +10257,16 @@ lx_dbad:                        ; it does not fit, or will not read: leave it be
         lea rsi, [lx_nodisk]
         mov edx, lx_nodisk_len
         call print
+%ifdef DESK
+        cmp byte [lx_vwait], 0
+        je lx_go
+        mov byte [lx_vwait], 0  ; the greeter's passphrase opened them, and they will
+        call lx_rcgo            ; not read: its write hears so, and /dev/vault is gone
+        mov ecx, -5
+        jmp lx_vend
+%else
         jmp lx_go
+%endif
 
 ; lx_flush: save what changed since the last time, unless the last save still runs.
 lx_flush:
@@ -13852,14 +13973,10 @@ lx_rows:        dw 24
 LX_ENVC  equ 13                 ; how many settings LX_ENV has; GTK draws with cairo, WebKit with software GL
 lx_boot:                        ; what starts at boot, as lx_args keeps it
 %ifdef DESK
-                dd 3, LX_ENVC   ; bolt-greet; once you prove who you are, its
-                db "/bin/bolt-greet", 0, "--tz", 0, "+0000", 0  ; greet-session starts
+                dd 3, LX_ENVC   ; slop-greet; once you prove who you are, its
+                db "/bin/slop-greet", 0, "--tz", 0, "+0000", 0  ; greet-session starts
                 db LX_ENV       ; frame and tile. The clock is in UTC, as the bar's.
 lx_boot_len     equ $ - lx_boot
-lx_boot1:       dd 2, LX_ENVC   ; the desk with no greeter, as the greeter starts it
-                db "/usr/local/bin/greet-session", 0, "1", 0
-                db LX_ENV
-lx_boot1_len    equ $ - lx_boot1
 %else
                 dd 1, LX_ENVC
                 db "/bin/bare", 0
@@ -14056,7 +14173,7 @@ lx_uname_f:
         LXF EXE, "/bin/elfs", "build/elfs"      ; a test of program files that lie
 %endif
 %ifdef DESK
-        LXF EXE, "/bin/bolt-greet", "programs/bolt-greet"
+        LXF EXE, "/bin/slop-greet", "build/slop-greet"
         LXF EXE, "/usr/local/bin/greet-session", "build/greet-session"
         LXF EXE, "/usr/local/bin/bolt-greet-auth", "build/greet-auth"
         LXF TXT, "/etc/greet-pass", "programs/greet-pass"
@@ -14118,6 +14235,9 @@ lx_uname_f:
         LXDEV FT_PROC + 20 * 256, "/sys/class/power_supply/BAT0/voltage_now"
         LXF DIR, "/sys/class/power_supply/AC"
         LXDEV FT_PROC + 21 * 256, "/sys/class/power_supply/AC/online"
+%ifdef DESK
+        LXDEV FT_PROC + 22 * 256, "/dev/vault"
+%endif
         LXTXT "/etc/hostname", {"slopos", 10}     ; as uname says; bare's prompt reads it
 %ifdef DESK                             ; the one user, as HOME and USER say (ssh needs it)
         LXTXT "/etc/passwd", {"slop:x:0:0:slop:/home/slop:/bin/bare", 10}
@@ -14195,6 +14315,10 @@ lx_epuse:       resb EP_SETS    ; 1 for each epoll set in use
 lx_epool:       resb EP_SETS * EP_N * 16        ; the sets' entries
 lx_dhs:         resd 1          ; the sector of the files' place with this brick's first
                                 ; sector: 0, or 1 in a ciphered place
+lx_vwait:       resb 1          ; ciphered files wait for the greeter's passphrase
+lx_vbusy:       resb 1          ; a write to /dev/vault waits for its answer,
+lx_vres:        resd 1          ; which is this: 0 none yet, 1 yes, else an error
+lx_vpw:         resb 64         ; the passphrase meanwhile: a count, then the bytes
 lx_bat:         resb 1          ; a Dell's battery can be read (lx_batfind)
 lx_dcr:         resb 1          ; the files' place is ciphered: the crypt brick is asked
 lx_dlock:       resb 1          ; it asks for the passphrase: keys go to no program

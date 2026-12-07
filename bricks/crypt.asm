@@ -8,6 +8,9 @@
 ; passphrase on the console, and makes the keys from it (PBKDF2 with HMAC-SHA1, then
 ; AES for the two XTS keys and the check). A wrong one is asked for again; an empty
 ; line gives up, and the files stay locked. The keys live in this brick's memory only.
+; The linux brick may give the passphrase with the request (the desk's greeter took it):
+; then nothing is asked, and a wrong one is a plain no. Given for a place that is open
+; already, it is only checked: yes or no, and the keys in use stay as they are.
 ;
 ; A write is ciphered into this brick's own 2 MiB and goes to the disk from there; a
 ; read comes into it and is put in the clear in the memory VAULT lent. The CPU's AES
@@ -34,7 +37,8 @@ crypt:  mov eax, [rdi]
 
 ; cr_ask: the linux brick asks: n = the disk * 4, plus 0 to read, 1 to write, 2 to open.
 ; To read or write: a = the first sector, b = the memory (physical), c = bytes. To open:
-; a = the first sector of the files' place, c = the brick whose disk it is.
+; a = the first sector of the files' place, c = the brick whose disk it is, b = 0 to ask
+; for the passphrase, or where one waits (physical): a count, then that many bytes.
 cr_ask: mov eax, [rdi + 4]
         mov ecx, eax
         and ecx, 3
@@ -86,7 +90,13 @@ cr_ask: mov eax, [rdi + 4]
         mov r8d, [cr_len]
         mov edi, DISK
         jmp send
-.open:  mov [cr_drive], eax
+.open:  mov rdx, [rdi + 16]
+        test rdx, rdx
+        jz .new
+        cmp byte [cr_st], 3
+        je .chk                 ; open already: is this its passphrase?
+.new:   mov [cr_gp], rdx
+        mov [cr_drive], eax
         mov rax, [rdi + 8]
         mov [cr_base], rax
         mov [cr_sec], rax
@@ -109,6 +119,53 @@ cr_ask: mov eax, [rdi + 4]
         mov dword [cr_len], 512
         xor esi, esi
         jmp .disk
+.chk:   cmp eax, [cr_drive]
+        jne cr_no
+        cmp byte [cr_busy], 0
+        jne cr_no
+        call cr_take
+        call cr_kdf             ; the check alone, with round keys of its own: those
+        call cr_xin             ; in use are not touched
+        lea rsi, [cr_mk]
+        lea rdi, [cr_tk]
+        call cr_expand
+        mov ecx, 4
+        pxor xmm0, xmm0
+        movd xmm0, ecx
+        lea rdx, [cr_tk]
+        call cr_enc1
+        movdqu [cr_keys], xmm0
+        call cr_xout
+        mov rax, [cr_keys]
+        mov rdx, [cr_keys + 8]
+        xor rax, [cr_chk]
+        xor rdx, [cr_chk + 8]
+        or rax, rdx
+        lea rdi, [cr_wipe]
+        mov ecx, cr_wipe_end - cr_wipe
+        mov rdx, rax
+        xor eax, eax
+        cld
+        rep stosb
+        test rdx, rdx
+        jnz cr_no
+        xor esi, esi
+        jmp cr_say
+
+; cr_take: the passphrase the linux brick gave, at rdx (physical), into cr_pw.
+cr_take:
+        mov rsi, PHYS
+        add rsi, rdx
+        movzx ecx, byte [rsi]
+        inc rsi
+        cmp ecx, CR_PW
+        jbe .n
+        mov ecx, CR_PW
+.n:     mov [cr_pwn], ecx
+        lea rdi, [cr_pw]
+        cld
+        rep movsb
+        ret
 
 ; cr_no: say no to the linux brick. cr_say: answer it with esi (0: it went well).
 cr_no:  mov esi, 1
@@ -182,7 +239,12 @@ cr_done:
         mov [cr_chk + 8], rax
         mov byte [cr_st], 2
         mov dword [cr_pwn], 0
-        lea rsi, [cr_prompt]
+        mov rdx, [cr_gp]
+        test rdx, rdx
+        jz .ask
+        call cr_take            ; it came with the request: as if typed, with Enter
+        jmp cr_key.enter
+.ask:   lea rsi, [cr_prompt]
         mov edx, cr_prompt_len
         jmp print
 .bad:   mov byte [cr_st], 0
@@ -288,7 +350,11 @@ cr_key: cmp byte [cr_st], 2
         lea rsi, [cr_wrong]
         mov edx, cr_wrong_len
         call print
-        lea rsi, [cr_prompt]
+        cmp qword [cr_gp], 0
+        je .again
+        mov byte [cr_st], 0     ; a given one is not asked for again
+        jmp cr_no
+.again: lea rsi, [cr_prompt]
         mov edx, cr_prompt_len
         jmp print
 .quit:  mov byte [cr_st], 0
@@ -733,6 +799,7 @@ cr_owner:       resd 1          ; and the brick whose disk it is
 cr_iter:        resd 1          ; the rounds the first sector asks for
 cr_salt:        resb 16         ; its salt
 cr_chk:         resb 16         ; and its check
+cr_gp:          resq 1          ; where a given passphrase waits, 0 to ask on the console
 cr_st:          resb 1          ; 0 shut, 1 the first sector is being read, 2 the
                                 ; passphrase is asked for, 3 open
 cr_busy:        resb 1          ; 1 a read runs, 2 a write
@@ -750,6 +817,7 @@ cr_so:          resb 20         ; and its outer half
 cr_hp:          resb 40         ; the HMAC set up for the passphrase
 cr_u:           resb 20         ; a round of the sum
 cr_msg:         resb 20         ; the salt and the block's number
+cr_tk:          resb 240        ; round keys for a check of a given passphrase
 cr_wipe_end:
                 alignb 4096
 cr_buf:         resb CR_BUF     ; a request's bytes, ciphered; the disk reads and writes here

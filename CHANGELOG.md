@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.142 (2026-12-07)
+
+- slop-greet, a login screen of SlopOS's own, takes the place of
+  bolt-greet. It is a copy of bolt-greet with the session menu and the
+  fingerprint reader taken out: it asks for one thing, and Enter starts
+  the desk. It paints its own picture, at the screen's size: a night
+  sky, stars, a valley of toy bricks and the name in six colours.
+- On the desk the login screen asks for the passphrase of the ciphered
+  files; the console prompt among the start lines is gone. The right
+  one opens the files and starts the desk. After a log out the same
+  passphrase lets you back in, and the password `slop` no longer does.
+  Without the desk, the console asks as before.
+- `/dev/vault` is how the login screen hands the passphrase over. Only
+  the login screen may write to it. The crypt brick can now take a
+  passphrase with the request to open, and can check one against a
+  place that is open already without touching the keys in use.
+
 ## 0.0.141 (2026-12-07)
 
 - The battery of a Dell laptop shows in the status bar: its charge in

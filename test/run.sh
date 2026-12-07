@@ -944,25 +944,34 @@ tools/mkcrypt --iter 2000 --pass-file "$T/cpw" "$T/cstick.img" "$T/clist" > /dev
     && type_line "cat /home/slop/.secret" && seen "FAKE-SECRET-0123456789" \
     && ok "a ciphered USB stick on a controller with no interrupt line asks for its passphrase and opens" \
     || bad "a ciphered USB stick on a controller with no interrupt line asks for its passphrase and opens"
-# the passphrase is the login: the desk starts with no greeter, and a log out brings one
+# on the desk the greeter asks for the passphrase, not the console: the right one opens
+# the ciphered files and is the login; after a log out it is checked against them
 USB="${STICK/stick.img/cstick.img} -device usb-kbd -device usb-mouse" boot "$T/desk.efi" 2048
-has "crypt: passphrase: " && type_line "test pass 1" && has "crypt: the saved files are open" \
+has "slop-greet: ready" && ! lines | grep -qF "crypt: passphrase: " && sleep 1 && keys n o ret \
+    && has "slop-greet: auth REFUSED" && ! lines | grep -qF "tile: fork-exec: " \
+    && ok "slop-greet asks for a ciphered stick's passphrase, and a wrong one opens nothing" \
+    || bad "slop-greet asks for a ciphered stick's passphrase, and a wrong one opens nothing"
+keys t e s t spc p a s s spc 1 ret
+has "crypt: the saved files are open" && has "slop-greet: auth ok" \
     && has "frame: first PAGE_FLIP rc=0" && count "tile: fork-exec: " 3 \
-    && ! lines | grep -qF "bolt-greet: starting" && sleep 3 && keys meta_l-shift-e \
-    && has "bolt-greet: menu up" \
-    && ok "the passphrase that opens a ciphered stick is the login, and a log out brings the greeter" \
-    || bad "the passphrase that opens a ciphered stick is the login, and a log out brings the greeter"
+    && ok "the right passphrase opens the ciphered files and starts the desk" \
+    || bad "the right passphrase opens the ciphered files and starts the desk"
+sleep 3; keys meta_l-shift-e
+count "slop-greet: ready" 2 && sleep 1 && keys n o ret && count "slop-greet: auth REFUSED" 2 \
+    && keys t e s t spc p a s s spc 1 ret && count "slop-greet: auth ok" 2 && count "tile: fork-exec: " 6 \
+    && ok "after a log out, the open files' passphrase is the login and no other is" \
+    || bad "after a log out, the open files' passphrase is the login and no other is"
 rm -f "$T/cstick.img"
 USB="-device qemu-xhci -device usb-kbd -device usb-mouse" boot "$T/desk.efi" 2048
-# login KEYS...: choose the desk on bolt-greet's menu and type a password
-login() { sleep 1; keys 1; sleep 1; keys "$@" ret; }
-has "bolt-greet: menu up" && ok "the desk starts with bolt-greet, the CHasm login screen" \
-    || bad "the desk starts with bolt-greet, the CHasm login screen"
+# login KEYS...: type a password at slop-greet
+login() { sleep 1; keys "$@" ret; }
+has "slop-greet: ready" && ok "the desk starts with slop-greet, its login screen" \
+    || bad "the desk starts with slop-greet, its login screen"
 login x y z
-has "bolt-greet: auth REFUSED" && ok "bolt-greet refuses a wrong password" || bad "bolt-greet refuses a wrong password"
+has "slop-greet: auth REFUSED" && ok "slop-greet refuses a wrong password" || bad "slop-greet refuses a wrong password"
 keys s l o p ret
-has "bolt-greet: auth ok" && ok "bolt-greet takes the right password and starts the session" \
-    || bad "bolt-greet takes the right password and starts the session"
+has "slop-greet: auth ok" && ok "slop-greet takes the right password and starts the session" \
+    || bad "slop-greet takes the right password and starts the session"
 has "frame: first PAGE_FLIP rc=0" && ok "frame, the CHasm display server, takes the screen" \
     || bad "frame, the CHasm display server, takes the screen"
 # three starts; frame's own lines may land inside tile's, so only the start of each counts
@@ -1086,17 +1095,17 @@ black=$(ink "$T/q.ppm" 000000 -778)     # glass's, there when the workspace neve
     && ok "an empty workspace shows astro's live wallpaper ($plain plain, $black black pixels)" \
     || bad "an empty workspace shows astro's live wallpaper ($plain plain, $black black pixels)"
 keys meta_l-shift-e                     # log out
-count "bolt-greet: menu up" 2 && has "[tile-strip has ended]" && has "[astro has ended]" && has "[bare has ended]" \
-    && ok "Mod4+Shift+e logs out to bolt-greet, and the session's programs end (the bar, astro, bare)" \
-    || bad "Mod4+Shift+e logs out to bolt-greet, and the session's programs end (the bar, astro, bare)"
+count "slop-greet: ready" 2 && has "[tile-strip has ended]" && has "[astro has ended]" && has "[bare has ended]" \
+    && ok "Mod4+Shift+e logs out to slop-greet, and the session's programs end (the bar, astro, bare)" \
+    || bad "Mod4+Shift+e logs out to slop-greet, and the session's programs end (the bar, astro, bare)"
 login s l o p
 count "tile: fork-exec: " 6 && ok "a second login starts the desk again" || bad "a second login starts the desk again"
 sleep 3
 keys meta_l-shift-e
-count "bolt-greet: menu up" 3
-keys esc                                # bolt-greet ends, and SlopOS starts a new one
-count "bolt-greet: starting" 2 && count "bolt-greet: menu up" 4 \
-    && ok "Esc ends bolt-greet, and SlopOS starts a new one" || bad "Esc ends bolt-greet, and SlopOS starts a new one"
+count "slop-greet: ready" 3
+keys esc                                # slop-greet ends, and SlopOS starts a new one
+count "slop-greet: starting" 2 && count "slop-greet: ready" 4 \
+    && ok "Esc ends slop-greet, and SlopOS starts a new one" || bad "Esc ends slop-greet, and SlopOS starts a new one"
 login s l o p                           # 3 sessions and 2 greeters: 10 pictures, in 6 places
 count "tile: fork-exec: " 9 && ok "a third login finds room: each ended program gave its pictures back" \
     || bad "a third login finds room: each ended program gave its pictures back"
