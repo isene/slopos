@@ -22,7 +22,7 @@
 # Claude Code session there: it adds deck, fleet, git, make, nasm, ld and python3, and
 # /etc/alias, so your home folder's name here works there too. It writes
 # build/sync.list for tools/slopsync, which carries DIR, its sessions and your Claude
-# Code settings, hooks and skills to the stick and back.
+# Code settings, hooks, skills and sign-in to the stick and back.
 set -eu
 umask 077
 cd "$(dirname "$0")/.."
@@ -216,22 +216,24 @@ if (( ${#decks[@]} )); then     # a Claude Code session of yours, to go on with 
     for p in grep sed awk find xargs diff; do       # this Linux's own, as hooks expect them
         b=$(command -v "$p") && echo "$(readlink -f "$b") => /bin/$p" >> "$L"
     done
-    echo "/usr/bin/env => /usr/bin/env" >> "$L"
     echo "$(readlink -f "$(command -v python3)") => /usr/bin/python3" >> "$L"
     lib=$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')
     find "$lib" -type f -not -path '*/test/*' -not -path '*/__pycache__/*' -not -path '*/idlelib/*' \
         -not -path '*/tkinter/*' -not -path '*/ensurepip/*' -not -path '*/config-*' -not -name '* *' >> "$L"
     mkdir -p "$o/etc"
+    printf '[core]\n\tpager = cat\n' > "$o/etc/gitconfig"     # SlopOS has no pager
+    echo "$o/etc/gitconfig => /etc/gitconfig" >> "$L"
     echo "$HOME /home/slop" > "$o/etc/alias"        # your home folder's name here works there
     echo "$o/etc/alias => /etc/alias" >> "$S"
     there() { printf '%s' "${1/#"$HOME"//home/slop}"; }
     {
         echo "# made by tools/mkhome --deck, for tools/slopsync"
-        printf '!%s\n' build target __pycache__ node_modules '*.img' '*.efi' '*.o'
-        for f in settings.json hooks skills output-styles phrasebook.txt battery.md CLAUDE.md; do
+        echo "$o/etc/alias => /etc/alias"
+        printf '!%s\n' build/ target/ __pycache__/ node_modules/ '*.img' '*.efi' '*.o'
+        for f in .credentials.json settings.json hooks skills output-styles phrasebook.txt battery.md CLAUDE.md; do
             [[ -e ~/.claude/$f ]] && echo "$HOME/.claude/$f => /home/slop/.claude/$f"
         done
-        for f in .cc-sessions/bookmarks.json .fleetrc; do
+        for f in .cc-sessions/bookmarks.json .fleetrc .gitconfig; do
             [[ -e ~/$f ]] && echo "$HOME/$f => /home/slop/$f"
         done
         for d in "${decks[@]}"; do

@@ -3,7 +3,8 @@
 and a SlopOS stick's ciphered files' place (PLACE: its second partition, or a file).
 
 LIST has a line per file or folder, "/here/on/linux => /there/on/slopos". A line
-"!name" leaves out every file and folder of that name; * stands for any letters.
+"!name" leaves out every file and folder of that name, and "!name/" only folders;
+* stands for any letters.
 
 push  puts what LIST names on the stick, in place of what the stick had there. The
       stick's other files stay.
@@ -117,8 +118,8 @@ def pairs(path: str) -> tuple[list[tuple[str, str]], set[str]]:
     return out, skip
 
 
-def out(name: str, skip: set[str]) -> bool:
-    return any(fnmatch.fnmatchcase(name, x) for x in skip)
+def out(name: str, skip: set[str], folder: bool) -> bool:
+    return any(fnmatch.fnmatchcase(name, x.rstrip("/")) for x in skip if folder or not x.endswith("/"))
 
 
 def under(path: str, top: str) -> bool:
@@ -141,13 +142,13 @@ def push(d, first, key, files, lst) -> None:
         else:
             continue  # not here: nothing to bring
         for top, dirs, names in walk:
-            dirs[:] = sorted(x for x in dirs if not out(x, skip))
+            dirs[:] = sorted(x for x in dirs if not out(x, skip, True))
             there = dst + top[len(base) :]
             for x in dirs:
                 keep.append((mk.DIR, f"{there}/{x}", b"", None))
             for x in sorted(names):
                 p = os.path.join(top, x)
-                if out(x, skip) or not os.path.isfile(p):
+                if out(x, skip, False) or not os.path.isfile(p):
                     continue
                 with open(p, "rb") as f:
                     keep.append((0x8000 | (os.stat(p).st_mode & 0o777), f"{there}/{x}", f.read(), None))
@@ -165,7 +166,8 @@ def pull(files, lst) -> None:
     uid, gid = int(os.environ.get("SUDO_UID", os.getuid())), int(os.environ.get("SUDO_GID", os.getgid()))
     n, left = 0, []
     for mode, path, data, _ in files:
-        if mode & 0xF000 != 0x8000 or any(out(x, skip) for x in path.split("/")):
+        parts = path.split("/")
+        if mode & 0xF000 != 0x8000 or out(parts[-1], skip, False) or any(out(x, skip, True) for x in parts[:-1]):
             continue
         for src, dst in ps:
             if not under(path, dst):

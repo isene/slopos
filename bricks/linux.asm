@@ -4170,13 +4170,17 @@ lx_signalfd4:                   ; signalfd4(-1, mask, size, flags): a file that 
         ret
 
 lx_execve:                      ; execve(path, words, settings): replace the program
+        push rdi
         push rsi
         push rdx
         call lx_find
         pop rdx
         pop rsi
+        pop rdi
         test rax, rax
         jz lx_enoent
+        call lx_script
+        jc .err
         push rax
         mov rdi, rax
         call lx_check
@@ -4226,6 +4230,126 @@ lx_execve:                      ; execve(path, words, settings): replace the pro
 .nomem: mov esi, 127 << 8
         jmp lx_die
 .fail:  pop rcx
+.err:   ret
+
+; lx_script: rax = a file's entry, rdi = its path as execve got it. If the file starts
+; with "#!", its first line names the program that reads it, and may give that program
+; one word. Those, then the path, go first in lx_args, and rax = that program's entry.
+; Else rax stays. CF = 1 and rax = the error if the line or the program is no good.
+; Keeps rsi and rdx. A script named by a script's first line is not followed.
+lx_script:
+        mov dword [lx_scn], 0
+        mov ecx, [rax + 16]
+        mov r8d, ecx
+        and r8d, 0xF000
+        cmp r8d, 0x8000         ; a plain file
+        jne .not
+        test ecx, 0x49          ; that may run
+        jz .not
+        mov r9, [rax + 8]
+        cmp r9, 2
+        jb .not
+        mov r8d, [rax + 20]
+        add r8, rax
+        cmp word [r8], 0x2123   ; "#!"
+        jne .not
+        cmp r9, 255             ; the line is read this far, as on Linux
+        jbe .len
+        mov r9d, 255
+.len:   add r9, r8
+        add r8, 2
+        push rsi
+        push rdx
+        push rdi
+        lea rdi, [lx_args + 8]
+.sp:    cmp r8, r9              ; blanks, then the program's path
+        jae .bad
+        mov al, [r8]
+        cmp al, ' '
+        je .s1
+        cmp al, 9
+        jne .c1
+.s1:    inc r8
+        jmp .sp
+.c1:    cmp r8, r9
+        jae .e1
+        mov al, [r8]
+        cmp al, ' '
+        jbe .e1
+        mov [rdi], al
+        inc rdi
+        inc r8
+        jmp .c1
+.e1:    lea rcx, [lx_args + 8]
+        cmp rdi, rcx
+        je .bad
+        mov byte [rdi], 0
+        inc rdi
+        mov dword [lx_scn], 1
+.sp2:   cmp r8, r9              ; blanks, then the rest of the line as one word
+        jae .a0
+        mov al, [r8]
+        cmp al, ' '
+        je .s2
+        cmp al, 9
+        jne .a1
+.s2:    inc r8
+        jmp .sp2
+.a1:    mov rcx, rdi
+.c2:    cmp r8, r9
+        jae .tr
+        mov al, [r8]
+        cmp al, 10
+        je .tr
+        test al, al
+        jz .tr
+        mov [rdi], al
+        inc rdi
+        inc r8
+        jmp .c2
+.tr:    cmp rdi, rcx            ; with the blanks at its end cut
+        je .a0
+        cmp byte [rdi - 1], ' '
+        ja .t2
+        dec rdi
+        jmp .tr
+.t2:    mov byte [rdi], 0
+        inc rdi
+        inc dword [lx_scn]
+.a0:    pop r8                  ; the script's path, as it was given
+        lea r9, [lx_args + LX_ARGS]
+.c3:    cmp rdi, r9
+        jae .big
+        UPTR r8, .out
+        mov al, [r8]
+        mov [rdi], al
+        inc r8
+        inc rdi
+        test al, al
+        jnz .c3
+        inc dword [lx_scn]
+        mov [lx_scp], rdi
+        lea rdi, [lx_args + 8]
+        call lx_find
+        pop rdx
+        pop rsi
+        test rax, rax
+        jz .gone
+.not:   clc
+        ret
+.gone:  mov rax, -2             ; ENOENT
+        stc
+        ret
+.bad:   pop rdi
+        mov rax, -8             ; ENOEXEC
+        jmp .err
+.out:   mov rax, -14
+        jmp .err
+.big:   mov rax, -7             ; E2BIG
+.err:   mov dword [lx_scn], 0
+        pop rdx
+        pop rsi
+        stc
         ret
 
 ; lx_elfok: rax = an ELF file, r11 = its length. CF = 1 unless all it says lies inside the
@@ -4376,8 +4500,18 @@ lx_gather:
         lea rdi, [lx_args + 8]
         lea r9, [lx_args + LX_ARGS]
         mov r10, rsi
-        call .list
+        cmp dword [lx_scn], 0   ; lx_script put words there: they take the place of
+        je .go                  ; the first word
+        mov rdi, [lx_scp]
+        test r10, r10
+        jz .go
+        cmp qword [r10], 0
+        je .go
+        add r10, 8
+.go:    call .list
         jc .big
+        add ecx, [lx_scn]
+        mov dword [lx_scn], 0
         mov [lx_args], ecx
         mov r10, rdx
         call .list
@@ -14280,6 +14414,7 @@ lx_uname_f:
         LXF EXE, "/bin/uname", "build/uname"
         LXALIAS "/bin/hostname", lx_uname_f     ; uname prints the machine's name when called so
         LXF EXE, "/bin/env", "build/env"
+        LXF EXE, "/usr/bin/env", "build/env"   ; where scripts look for it: #!/usr/bin/env
         LXF EXE, "/bin/clear", "build/clear"
         LXF EXE, "/bin/welcome", "build/welcome" ; the first glass says the version, then bare
         LXF EXE, "/bin/yes", "build/yes"
@@ -14538,6 +14673,8 @@ lx_host_rsp:    resq 1
 lx_fsnow:       resq 1          ; the FS base loaded now
 lx_seed:        resq 1          ; getrandom's state
 lx_args_end:    resq 1
+lx_scp:         resq 1          ; where lx_args goes on after the words lx_script put there,
+lx_scn:         resd 1          ; and how many those are
 lx_ib:          resq 1          ; where lx_load put a program's loader
 lx_aslr:        resq 1          ; and the random bits it placed the program by
 lx_nx:          resq 1          ; bit 63 if the CPU can mark memory as holding no code

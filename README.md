@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.145-blue)
+![Version](https://img.shields.io/badge/version-0.0.146-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -385,6 +385,10 @@ Claude pane says it could not start.
 Most Linux programs are not one file: they load shared libraries as they
 start. dash, the shell Debian uses for scripts, runs on SlopOS this way.
 Type `dash -c 'echo $((6*7))'` in bare.
+
+A script runs as on Linux: when a file starts with `#!`, its first line names the
+program that reads it, such as `#!/bin/dash` or `#!/usr/bin/env python3`. `env` is in
+both `/bin` and `/usr/bin`, and runs a program with settings added: `env NAME=value program`.
 
 `files.list` names the programs to bring along, and `tools/mkfiles`
 copies them from the Linux that builds SlopOS (paths as on Debian and

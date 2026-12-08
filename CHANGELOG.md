@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.146 (2026-12-08)
+
+- A script runs as on Linux. When a file that may run starts with
+  `#!`, `execve` starts the program its first line names, with the one
+  word the line may give and then the script's path. Before, only
+  shells could run a script, and only as their own kind.
+- `env` runs a program: `env NAME=value program words`, with `-i` for
+  no settings. It is in `/usr/bin` too, where `#!/usr/bin/env python3`
+  looks for it. With no program it lists the settings, as before.
+- `tools/mkhome --deck` writes `/etc/gitconfig` with no pager, since
+  SlopOS has none, and carries your `~/.gitconfig`.
+- `tools/slopsync`: a list line `!name/` leaves out folders of that
+  name only. `!build` also left out a file named `build`.
+- Seen once in QEMU and not again in 60 tries: a program ended with a
+  fault inside a call that takes a folder and a path. Not found yet.
+
 ## 0.0.145 (2026-12-08)
 
 - `/etc/alias` gives a folder another name: one line,
