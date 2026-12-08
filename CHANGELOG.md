@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.155 (2026-12-09)
+
+- `uname` says SlopOS, and SlopOS's own version as the release:
+  `uname -sr` prints "SlopOS 0.0.155". It said "Linux 6.1.0".
+- The system call behind it still answers "Linux 6.1.0", since
+  Linux programs ask it what they run on.
+
 ## 0.0.154 (2026-12-09)
 
 - Claude Code no longer keeps the CPU busy while it waits. It used a

@@ -3,6 +3,7 @@
 # PS/2 keyboard, and check what comes back. Needs qemu-system-x86_64, OVMF, nasm.
 set -u
 cd "$(dirname "$0")/.."
+V=$(grep -o '"[0-9.]*"' types.inc | head -1 | tr -d '"')     # SlopOS's version, as uname -r says it
 nasm -f bin slopos.asm -o slopos.efi || exit 1
 make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/lo build/many build/flood build/unix build/nlink build/elfs build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
@@ -554,9 +555,9 @@ has "Welcome to SlopOS $(grep -o '"[0-9.]*"' types.inc | head -1 | tr -d '"')" &
     && ok "welcome says the version, then becomes bare" || bad "welcome says the version, then becomes bare"
 type_line "seq 4 | tr 3 x > /tmp/k/b"
 type_line "dash -c 'echo D \$(diff /tmp/k/a /tmp/k/b) \$(cmp /tmp/k/a /tmp/k/b) \$(nl /tmp/k/a | head -1) \$(echo abc | rev)'"
-type_line "dash -c 'echo X \$(seq 3 | xargs echo n) \$(yes | head -2) \$(whoami) \$(hostname) \$(uname -sm) \$(du -s /tmp/k) \$(env | grep USER=)'"
+type_line "dash -c 'echo X \$(seq 3 | xargs echo n) \$(yes | head -2) \$(whoami) \$(hostname) \$(uname -smr) \$(du -s /tmp/k) \$(env | grep USER=)'"
 has "D 3c3 < 3 --- > x /tmp/k/a /tmp/k/b differ: byte 5, line 3 1 1 cba" \
-    && has "X n 1 2 3 y y slop slopos Linux x86_64 1 /tmp/k USER=slop" \
+    && has "X n 1 2 3 y y slop slopos SlopOS $V x86_64 1 /tmp/k USER=slop" \
     && ok "diff, cmp, nl, rev, xargs, yes, whoami, hostname, uname, du and env work, and yes stops when head has enough" \
     || bad "diff, cmp, nl, rev, xargs, yes, whoami, hostname, uname, du and env work, and yes stops when head has enough"
 type_line "share"
