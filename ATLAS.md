@@ -81,7 +81,7 @@ table). The base hands it only the types it hears.
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 22 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 25,382 lines of assembly. The linux brick is
+The base and the bricks come to 25,393 lines of assembly. The linux brick is
 59% of them.
 
 ### A key press, step by step

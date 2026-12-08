@@ -841,13 +841,24 @@ power:  cli
         jnz .slp
         dec r9d
         jnz .on
-.slp:   mov edx, r8d
-        mov eax, esi
+.slp:   mov edx, r8d            ; as Linux writes it (acpi_hw_legacy_sleep): the port's
+        in ax, dx               ; other bits stay as they are, the number goes in first,
+        and eax, ~0x3C00        ; and "sleep now" in a second write. A Dell stayed on
+        mov r9d, esi            ; when one write gave both and cleared the rest
+        and r9d, 0x1C00
+        or eax, r9d
+        out dx, ax
+        or eax, 1 << 13
         out dx, ax
         mov edx, [rdi + 68]     ; some machines have a second port
         test edx, edx
         jz .wait
-        mov eax, ecx
+        in ax, dx
+        and eax, ~0x3C00
+        and ecx, 0x1C00
+        or eax, ecx
+        out dx, ax
+        or eax, 1 << 13
         out dx, ax
 .wait:  mov ecx, 20000000       ; it takes a moment
 .w:     pause

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.151 (2026-12-08)
+
+- `shutdown` switches a Dell laptop off. It stayed on, with the screen
+  frozen, and only the power button ended it.
+- Why: the brick gave the ACPI port the sleep number and "sleep now"
+  in one write, and cleared the port's other bits. Now it keeps the
+  other bits, writes the number first and "sleep now" second, as
+  Linux does.
+
 ## 0.0.150 (2026-12-08)
 
 - Wifi no longer dies after 128 frames out. The network sent the card
