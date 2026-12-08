@@ -40,8 +40,10 @@ LX_TCBS  equ 64                 ; TCP connections
 LX_LOS   equ 32                 ; frames inside this machine that wait (net_lo), a power of 2
 MO_N     equ 32                 ; 2 MiB pieces in each, so 64 MiB at most
 LX_KEEP  equ 16                 ; 2 MiB pieces a file may not take: room for programs to start
-LX_RAM   equ 0x40000000         ; room for files made while it runs: the top GiB of
-lx_ram   equ -LX_RAM            ; addresses, given memory 2 MiB at a time as they grow
+LX_RAM   equ 0x100000000        ; room for files made while it runs: 4 GiB of addresses
+lx_ram   equ 0xFFFFFF0000000000 ; of their own, given memory 2 MiB at a time as they grow.
+LX_RAMHI equ lx_ram >> 32       ; An address is in there when its high half is this
+LX_PCS   equ LX_RAM >> 21       ; the 2 MiB pieces it has
 RAM_HDR  equ 280                ; such a file's entry: 24 bytes, a 256-byte path, then its bytes
 DK_SECTORS equ (LX_RAM >> 9) + 4096     ; a disk for the files: a 2 MiB head, then all of lx_ram
 DK_REG   equ LX_RAM >> 9            ; the sectors of one copy of lx_ram
@@ -616,12 +618,23 @@ lx_start:
         add rsi, 12
         jmp .sy
 .sydone:
-        lea rax, [lx_rampd]     ; lx_ram is the top GiB
+        lea rax, [lx_rampd]     ; lx_ram: a page directory for each GiB, under one
+        lea rcx, [image]        ; table of its own
+        sub rax, rcx
+        add rax, [img_phys]
+        or rax, 3
+        xor ecx, ecx
+.rpd:   mov [lx_rampdpt + rcx * 8], rax
+        add rax, 4096
+        inc ecx
+        cmp ecx, LX_RAM >> 30
+        jb .rpd
+        lea rax, [lx_rampdpt]
         lea rcx, [image]
         sub rax, rcx
         add rax, [img_phys]
         or rax, 3
-        mov [pdpt_high + 511 * 8], rax
+        mov [pml4 + (lx_ram >> 39 & 511) * 8], rax
         lea rdi, [lx_dashp]     ; /bin/sh is dash when the boot disk brings it, so
         call lx_findr           ; scripts written for Linux run; else it is bare. Not
         test rax, rax           ; before here: a path not found ends in lx_ram
@@ -2062,9 +2075,10 @@ lx_pf:  push rax
         test byte [rsp + 40], 1 ; the error code: 1 = the page was there
         jnz .no
         mov rdi, cr2
-        mov rax, lx_ram
-        cmp rdi, rax
-        jae .ram
+        mov rax, rdi
+        shr rax, 32
+        cmp eax, LX_RAMHI
+        je .ram
         cmp qword [lx_cur], 0
         je .no
         cmp rdi, LX_VIRT
@@ -2092,7 +2106,7 @@ lx_pf:  push rax
 .ram:   test byte [rsp + 40], 4 ; 4 = a program touched it: the files are the base's
         jnz .no
         shr edi, 21             ; its place in lx_rampd
-        and edi, 511
+        and edi, LX_PCS - 1
         lea rdx, [lx_rampd + rdi * 8]
         cld
         call lx_chunk
@@ -3382,7 +3396,7 @@ lx_freepcs:                     ; eax = the 2 MiB pieces not handed out
         ret
 
 ; lx_statfs: statfs(path, buf) and fstatfs(fd, buf): the room for files, in 4 KiB blocks.
-; Files live in lx_ram (1 GiB at most) and may not take the last LX_KEEP pieces, so free
+; Files live in lx_ram (4 GiB at most) and may not take the last LX_KEEP pieces, so free
 ; is what lx_mem would still give. Every path gets the same answer: there is one store.
 lx_statfs:
         mov r8, rsi
@@ -3396,7 +3410,7 @@ lx_statfs:
         and eax, 1
         add ecx, eax
         inc edx
-        cmp edx, 512
+        cmp edx, LX_PCS
         jb .c
         push rcx
         call lx_freepcs
@@ -3404,7 +3418,7 @@ lx_statfs:
         sub eax, LX_KEEP
         jns .k
         xor eax, eax
-.k:     mov edx, 512
+.k:     mov edx, LX_PCS
         sub edx, ecx            ; the pieces lx_ram still has room for
         cmp eax, edx
         jbe .f
@@ -5515,8 +5529,10 @@ lx_chmod:
         pop rsi
         test rax, rax
         jz lx_enoent
-.set:   cmp rax, lx_ram         ; made while it runs: in the top GiB
-        jb lx_zero
+.set:   mov rcx, rax            ; made while it runs: in lx_ram
+        shr rcx, 32
+        cmp ecx, LX_RAMHI
+        jne lx_zero
         test byte [rax + 17], 0x80      ; a file (0x8000); folders and devices keep the
         jz lx_zero                      ; modes the code compares with
         and esi, 0o777
@@ -5578,9 +5594,10 @@ lx_unlink:                      ; unlink(path): the name goes; open files keep t
 ; programs can have them; a new file that lands there gets fresh ones. Changes rax rcx
 ; rdx rdi r9.
 lx_gone:
-        mov rcx, lx_ram
-        cmp rax, rcx
-        jb .r                   ; a built-in file
+        mov rcx, rax
+        shr rcx, 32
+        cmp ecx, LX_RAMHI
+        jne .r                  ; a built-in file
         cmp byte [rax + 24], 0
         jne .r                  ; it has a name
         lea rdi, [lx_ofiles]
@@ -5608,7 +5625,7 @@ lx_give:
         jae .r
         mov eax, edi
         shr eax, 21
-        and eax, 511
+        and eax, LX_PCS - 1
         mov rdx, [lx_rampd + rax * 8]
         test rdx, rdx
         jz .n
@@ -5675,9 +5692,10 @@ lx_rename:                      ; rename(old, new): files only
         test rax, rax
         jz .move
         mov byte [rax + 24], 0  ; the file it replaces goes
-.move:  mov rax, lx_ram         ; a built-in file moves to memory first
-        cmp rcx, rax
-        jae .name
+.move:  mov rax, rcx             ; a built-in file moves to memory first
+        shr rax, 32
+        cmp eax, LX_RAMHI
+        je .name
         mov rdx, [rcx + 8]
         call lx_move
         test rax, rax
@@ -5754,9 +5772,11 @@ lx_move:
         lea rdx, [rdx * 2 + 4095]
         and rdx, -4096
         mov r12, [lx_ram_used]
-        mov rax, lx_ram         ; the last file made grows where it is
-        cmp rbx, rax
-        jb .new
+        mov rax, rbx            ; the last file made grows where it is
+        shr rax, 32
+        cmp eax, LX_RAMHI
+        jne .new
+        mov rax, lx_ram
         add rax, r12
         mov rcx, rbx
         add rcx, [rbx]
@@ -5764,7 +5784,8 @@ lx_move:
         jne .new
         sub r12, [rbx]
         lea rax, [r12 + rdx + RAM_HDR + 8]
-        cmp rax, LX_RAM
+        mov rcx, LX_RAM
+        cmp rax, rcx
         ja .full
         lea rax, [rdx + RAM_HDR]
         mov [rbx], rax
@@ -5777,9 +5798,11 @@ lx_move:
         test rax, rax
         jnz .hole               ; it keeps the distance to the next entry
         lea rax, [r12 + rdx + RAM_HDR + 8]      ; 8: the 0 that ends the list stays
-        cmp rax, LX_RAM
+        mov rdi, LX_RAM
+        cmp rax, rdi
         ja .full
-        lea rdi, [lx_ram + r12]
+        mov rdi, lx_ram
+        add rdi, r12
         call .room
         jc .full
         lea rax, [rdx + RAM_HDR]
@@ -5847,7 +5870,7 @@ lx_mem:
         xor r8d, r8d            ; r8 = the pieces with no memory
         mov rdx, rsi
 .c:     mov eax, edx
-        and eax, 511
+        and eax, LX_PCS - 1
         cmp qword [lx_rampd + rax * 8], 1
         adc r8d, 0
         inc rdx
@@ -5862,7 +5885,7 @@ lx_mem:
         cmp eax, r8d
         jb .ok                  ; CF = 1: too few
 .g:     mov eax, esi
-        and eax, 511
+        and eax, LX_PCS - 1
         lea rdx, [lx_rampd + rax * 8]
         cmp qword [rdx], 0
         jne .n
@@ -5930,9 +5953,10 @@ lx_fwrite:                      ; a file: rax = it, rsi = buf, rdx = n
         add r8, rdx             ; where the write ends
         cmp r8, rax
         ja .full
-        mov rax, lx_ram
-        cmp rcx, rax
-        jb .move                ; built in: it moves to memory
+        mov rax, rcx
+        shr rax, 32
+        cmp eax, LX_RAMHI
+        jne .move               ; built in: it moves to memory
         mov rax, [rcx]
         sub rax, RAM_HDR        ; the room it has
         cmp r8, rax
@@ -10279,8 +10303,8 @@ lx_dbad:                        ; it does not fit, or will not read: leave it be
         bts [lx_free], rdx
         mov rax, rcx
         shl rax, 21
-        sub rax, LX_RAM
-        invlpg [rax]
+        mov rdx, lx_ram
+        invlpg [rax + rdx]
 .gn:    inc ecx
         cmp ecx, LX_RAM >> 21
         jb .gv
@@ -10381,8 +10405,8 @@ lx_fnext:
         xor ecx, ecx
         cmp byte [lx_dpp], 0
         je .fmt
-        shr rax, 21
-        lea ecx, [eax + 1]
+        cmp rax, 1              ; 1 for the first region, 2 for the second
+        sbb ecx, -2
 .fmt:   mov [lx_dsec + 16], ecx
         call lx_dlacks
         lea rax, [lx_dsec]
@@ -10420,7 +10444,7 @@ lx_dlacks:
         cld
         lea rdi, [lx_dsec + 24]
         xor eax, eax
-        mov ecx, 8
+        mov ecx, LX_PCS / 64
         rep stosq
         xor ecx, ecx
 .p:     test dword [lx_rampd + rcx * 8], 0x200
@@ -14361,7 +14385,8 @@ lx_ram_used:    resq 1
 lx_dname:       resb 16         ; a pid as a name, for getdents of /proc
 lx_nent:        resb RAM_HDR    ; a new entry, before it has a place
                 alignb 4096
-lx_rampd:       resq 512        ; the page directory of lx_ram
+lx_rampd:       resq LX_PCS     ; the page directories of lx_ram,
+lx_rampdpt:     resq 512        ; and the table that names them
 lx_chans:       resb LX_CHANS * 16
 lx_ptys:        resb LX_PTYS * PT_SIZE
 lx_lsn:         resb LX_LSN * LS_SIZE

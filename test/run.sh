@@ -205,7 +205,7 @@ while True:
 E=$!
 trap 'kill $Q $E 2>/dev/null; rm -rf "$T"' EXIT
 printf SLOPDISK > "$T/disk.img"        # a disk for the files programs make
-truncate -s 2050M "$T/disk.img"        # room for two copies: saves a power cut cannot tear
+truncate -s 8200M "$T/disk.img"        # room for two copies: saves a power cut cannot tear
 truncate -s 1M "$T/nv.img"
 nap=; has "idle: the CPU sleeps by HLT, a light one" && nap=1   # QEMU hides MWAIT
 [ -z "${PM:-}" ] && [ -w /dev/kvm ] && PM="-overcommit cpu-pm=on"  # unless KVM passes it on
@@ -748,7 +748,7 @@ kill -0 $Q 2>/dev/null && bad "poweroff switches the machine off" || ok "powerof
 command cp --sparse=always "$T/disk.img" "$T/disk2.img" && python3 -c '
 import struct, sys
 d = open(sys.argv[1], "r+b"); h = d.read(512)
-o = (2 << 20) + ((1 << 30) if struct.unpack_from("<I", h, 16)[0] == 2 else 0)
+o = (2 << 20) + ((4 << 30) if struct.unpack_from("<I", h, 16)[0] == 2 else 0)
 d.seek(o); b = d.read(1 << 30)
 e = b.find(b"/back.txt\0") - 24
 assert e > 0 and e % 8 == 0
@@ -762,11 +762,11 @@ d.seek(o + e + 16); d.write(struct.pack("<I", 0x21B6))' "$T/disk2.img" \
 rm -f "$T/disk2.img"
 # a save cut short: /back.txt's entry on the disk makes no sense now; /kept.txt, saved before it, stays.
 # /back.txt is 59 KB, too big for a hole a deleted file left before /kept.txt, so it comes after it.
-# The first sector names the region in use (dword 16: 2 for the second, which starts 1 GiB on).
+# The first sector names the region in use (dword 16: 2 for the second, which starts 4 GiB on).
 python3 -c '
 import struct, sys
 d = open(sys.argv[1], "r+b"); h = d.read(512)
-o = (2 << 20) + ((1 << 30) if struct.unpack_from("<I", h, 16)[0] == 2 else 0)
+o = (2 << 20) + ((4 << 30) if struct.unpack_from("<I", h, 16)[0] == 2 else 0)
 d.seek(o); b = d.read(1 << 30)
 k, e = b.find(b"/kept.txt\0"), b.find(b"/back.txt\0") - 24
 assert 0 < k < e and e % 8 == 0
@@ -797,7 +797,7 @@ case "$r" in 1.9*|2.0*) t=${r#*, }; t=${t% turns} ;; *) t=0 ;; esac
 # a ciphered files' place, made on this machine by tools/mkcrypt (it uses Python's
 # cryptography): the crypt brick asks for the passphrase and stands between linux and
 # the disk. Few rounds, so the keys are made fast where QEMU has no KVM
-truncate -s 2050M "$T/cdisk.img"
+truncate -s 8200M "$T/cdisk.img"
 echo "test pass 1" > "$T/cpw"
 echo "FAKE-SECRET-0123456789" > "$T/csec"
 echo "$T/csec => /home/slop/.secret" > "$T/clist"
@@ -858,12 +858,12 @@ grep -qx "flood: the reset to a stray ACK has 0 in its ack field" "$T/flood" \
     || bad "a reset to a stray ACK tells nothing of another connection's numbers ($(grep reset "$T/flood"))"
 
 # a USB stick and no virtio disk: the files go on the stick's second partition
-truncate -s 1101M "$T/stick.img"
+truncate -s 4200M "$T/stick.img"
 python3 -c '
 import struct, sys
 f = open(sys.argv[1], "r+b")
 e = lambda t, s, n: bytes([0, 0, 0, 0, t, 0, 0, 0]) + struct.pack("<II", s, n)
-f.seek(446); f.write(e(0xEF, 2048, 131072) + e(0xDA, 133120, 2120000) + bytes(32) + b"\x55\xaa")
+f.seek(446); f.write(e(0xEF, 2048, 131072) + e(0xDA, 133120, 8400000) + bytes(32) + b"\x55\xaa")
 f.seek(133120 * 512); f.write(b"SLOPDISK")' "$T/stick.img"
 # with a USB stick, KVM's own 8259 sometimes stops passing interrupts on (SlopOS goes deaf
 # until a key comes, and that key is lost); QEMU's 8259 never did in 16 boots
@@ -943,7 +943,7 @@ printf q >&3
 type_line exit
 has "[bare has ended]"
 # and a ciphered stick on such a controller: the passphrase is asked for before bare starts
-truncate -s 2050M "$T/cstick.img"
+truncate -s 8200M "$T/cstick.img"
 tools/mkcrypt --iter 2000 --pass-file "$T/cpw" "$T/cstick.img" "$T/clist" > /dev/null \
     && USB="${STICK/stick.img/cstick.img}" boot "$T/noline.efi" && has "crypt: passphrase: " \
     && type_line "test pass 1" && has "crypt: the saved files are open" && has "slop@" \

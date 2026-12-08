@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.144 (2026-12-08)
+
+- Files that programs make may fill 4 GiB, up from 1 GiB. They still
+  live in memory and are saved in 2 MiB pieces. Their room moved to
+  addresses of its own, so it no longer ends where addresses end.
+- A place for the files now needs 4 GiB, or 8 GiB for the two copies
+  that a power cut cannot tear. A disk or stick from an older SlopOS
+  must be made anew (`tools/mkstick`): its second copy sits where
+  this one does not look.
+- Not in the suite: a file past 1 GiB. One of 1.5 GiB was written,
+  added to and saved by hand in QEMU.
+
 ## 0.0.143 (2026-12-07)
 
 - Wifi carries the network. Once the card has the WPA2 keys, the wifi

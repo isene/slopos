@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.143-blue)
+![Version](https://img.shields.io/badge/version-0.0.144-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -196,7 +196,7 @@ that spins on a lock lets the thread holding it run.
 The files are built in: `/bin/bare`, `/bin/show`, the Fe2O3 programs and
 `/README.md`, plus the desktop's programs, settings and font with `make desk`.
 Programs can make, change, rename and delete files too. Those live in
-memory, which they get 2 MiB at a time as they grow, up to 1 GiB. Files
+memory, which they get 2 MiB at a time as they grow, up to 4 GiB. Files
 never take the last 32 MiB: a write gets ENOSPC there, so programs can
 still start, and a deleted file gives its memory back. About a
 second after a change they are on the disk `disk.img` (on a real PC, the
@@ -232,7 +232,7 @@ program with the memory and the CPU time it uses; `top` reads it twice,
 a second apart, and lists the busiest programs first. `sync` waits until the disk has every
 file that changed; `reboot` and `poweroff` do the same first, so a file
 written a moment before is not lost. `df` tells how much room is left
-for files: they live in memory, 1 GiB at most, and leave 32 MiB for
+for files: they live in memory, 4 GiB at most, and leave 32 MiB for
 programs to start.
 
 ![show on SlopOS](img/show.png)
@@ -431,7 +431,7 @@ Type `dash` in bare for Debian's shell; Ctrl-D ends it.
 
 ## On a real PC
 
-`sudo tools/mkstick /dev/sdX` turns a USB stick of 2 GB or more into one
+`sudo tools/mkstick /dev/sdX` turns a USB stick of 8 GB or more into one
 that boots the desktop and keeps the files programs make on its second
 partition. On a stick of 3 GB or more that partition keeps two copies, and
 each save goes to the older one before the first sector names it, so a power

@@ -76,12 +76,12 @@ table). The base hands it only the types it hears.
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | crypt | 824 | a ciphered files' place: asks for the passphrase, makes the keys (PBKDF2, HMAC-SHA1), then AES-256-XTS between linux's `VAULT` and the disk's `DISK` |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 14,521 | Linux programs (below) |
+| linux | 14,546 | Linux programs (below) |
 | net | 317 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 22 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 24,787 lines of assembly. The linux brick is
+The base and the bricks come to 24,812 lines of assembly. The linux brick is
 59% of them.
 
 ### A key press, step by step
@@ -130,25 +130,25 @@ when it ends. `reboot` and `poweroff` wait the same way, then call the base's
 
 | Part | What it does | Starts at line |
 |------|--------------|---------------:|
-| Start | finds memory, sets up the system call entry, starts the first program | 484 |
-| Running programs | `RESUME`, switching between programs, the 10 ms turn | 921 |
-| System calls | the table: 124 Linux calls, by Linux's own numbers; signals and their handlers | 1277 |
-| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1877 |
-| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 2431 |
-| Time | the clocks, `nanosleep` | 4678 |
-| Open files | the table of open files each program has | 4940 |
-| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 5268 |
-| Reading and writing | `read` and `write` for each kind of file | 6539 |
-| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 7019 |
-| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 8463 |
-| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 8865 |
-| Sockets | Unix sockets, and TCP and UDP when there is a network card | 9216 |
-| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 9778 |
-| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 10562 |
-| The network | IPv4, TCP and UDP, over frames the net brick carries | 10699 |
-| Waiting on many files | `poll` and `epoll` | 12888 |
-| Device settings | `ioctl` for terminals, the screen and input | 13304 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 13577 |
+| Start | finds memory, sets up the system call entry, starts the first program | 486 |
+| Running programs | `RESUME`, switching between programs, the 10 ms turn | 934 |
+| System calls | the table: 124 Linux calls, by Linux's own numbers; signals and their handlers | 1290 |
+| Memory | 2 MiB pieces, given on first touch; `mmap` and `munmap` | 1890 |
+| Programs | `fork`, `execve`, the ELF loader, `ld.so` for shared libraries, threads | 2445 |
+| Time | the clocks, `nanosleep` | 4692 |
+| Open files | the table of open files each program has | 4954 |
+| Built-in files | finding a path; `open`, `stat`, `getdents64`, files programs make | 5282 |
+| Reading and writing | `read` and `write` for each kind of file | 6563 |
+| eventfd and shared memory | `eventfd`, `memfd_create`, `/proc` files written at each read | 7043 |
+| Channels | 64 KiB rings of bytes under pipes, sockets and terminals | 8487 |
+| Terminals and line mode | `/dev/ptmx`, `/dev/pts/N`, Enter and Backspace | 8889 |
+| Sockets | Unix sockets, and TCP and UDP when there is a network card | 9240 |
+| The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 9802 |
+| Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 10586 |
+| The network | IPv4, TCP and UDP, over frames the net brick carries | 10723 |
+| Waiting on many files | `poll` and `epoll` | 12912 |
+| Device settings | `ioctl` for terminals, the screen and input | 13328 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 13601 |
 
 ## Memory
 

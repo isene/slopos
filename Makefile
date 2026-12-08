@@ -19,7 +19,7 @@ QEMU = qemu-system-x86_64 -accel kvm -accel tcg -cpu max -m $(MEM) $(NET) \
 	-drive if=virtio,format=raw,file=fat:rw:$(ESP) \
 	-drive if=virtio,format=raw,file=$(DISK)
 ESP = build/esp
-# the disk that keeps the files programs make: SLOPDISK, then room for 1 GiB;
+# the disk that keeps the files programs make: SLOPDISK, then room for 4 GiB;
 # make clean leaves it
 DISK = disk.img
 # an image bigger in memory than slopos.asm's IMG_MAX times 2 MiB restarts the machine
@@ -45,7 +45,7 @@ build/vars.fd:
 
 $(DISK):
 	printf SLOPDISK > $@
-	truncate -s 1026M $@
+	truncate -s 4098M $@
 
 run: build/esp/EFI/BOOT/BOOTX64.EFI build/vars.fd $(DISK)
 	$(QEMU) -nographic

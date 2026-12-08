@@ -20,7 +20,7 @@ import sys
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-LX_RAM = 1 << 30  # the most the files may fill
+LX_RAM = 4 << 30  # the most the files may fill
 PIECE = 0x200000  # they are saved in pieces of 2 MiB,
 HEAD = 4096  # after a head of this many sectors
 RAM_HDR = 280  # a file's entry: 24 bytes, a 256-byte path, then its bytes
