@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.149 (2026-12-08)
+
+- `watts` tells what the CPU chip drew over 5 seconds, its cores and
+  its graphics apart, and how much of that time the whole chip and
+  this core slept, by depth. `watts 20` measures 20 seconds.
+- `/proc/power` has the counters it reads, a name and a hex number a
+  line. A counter the CPU does not have is left out.
+- Why: SlopOS drew 15 to 17 W idle on a Dell where Linux draws 2.4 W.
+  These numbers tell the CPU's part from the screen's and the cards'.
+
 ## 0.0.148 (2026-12-08)
 
 - `poweroff` (also `shutdown` and `halt`) switches a real laptop off.

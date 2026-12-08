@@ -1096,7 +1096,15 @@ lx_nap: mov rcx, [lx_cur]       ; rax = the latest time to wake (ms), 0 for no l
 ; recovers from. Else the program ends and the console says so.
 lx_caught:
         test byte [rsp + 24], 3 ; cs: the program's own code?
-        jz .end
+        jnz .prog
+        cmp qword [lx_msrfix], 0        ; lx_ppower asked for a counter this CPU does
+        je .end                 ; not have: go on where it said (.end needs eax as it is)
+        mov rax, [lx_msrfix]
+        mov qword [lx_msrfix], 0
+        mov [rsp + 16], rax
+        add rsp, 16
+        iretq
+.prog:
         cmp byte [lx_over], 0   ; out of memory: it ends
         jne .end
         mov eax, [rsp]          ; the fault
@@ -5736,6 +5744,8 @@ lx_open:                        ; open(path, flags, mode)
         jmp .pk
 .bq:    cmp ecx, 16             ; the battery's files are there only on a laptop
         jb .pk                  ; whose battery lx_batfind could read
+        cmp ecx, 23             ; /proc/power is there always
+        je .pk
         cmp byte [lx_bat], 0
         je lx_enoent
 .pk:
@@ -7679,6 +7689,78 @@ lx_proctab: dq lx_pmem, lx_pstat, lx_pload, lx_pup, lx_pps, lx_ppcomm, lx_ppstat
         dq lx_ppstatus, lx_pmodes, lx_pbricks, lx_plog, lx_ppci, lx_presolv, lx_parp
         dq lx_pnl, lx_pbcap, lx_pbstat, lx_pbnow, lx_pbcur, lx_pbvolt, lx_pbac
         dq linux.ret            ; 22, /dev/vault: nothing to read (lx_vwrite)
+        dq lx_ppower
+
+; lx_ppower: /proc/power: the CPU's own counters, a name and a number in hex a line, for
+; `watts`. pkg, cores and gpu count energy: a joule is 2^(bits 8-12 of unit) steps.
+; pc2 to pc10 count, in the ticks of tsc, how long the whole chip slept that deep; cc6
+; and cc7 the same for this core. ms is the time since boot. A counter this CPU does not
+; have is left out: reading it faults, and lx_caught goes on at .no.
+lx_ppower:
+        push rbx
+        lea rbx, [lx_pwtab]
+.n:     mov ecx, [rbx + 8]
+        lea rax, [.no]
+        mov [lx_msrfix], rax
+        rdmsr
+        mov qword [lx_msrfix], 0
+        shl rdx, 32
+        or rdx, rax
+        mov rsi, rbx
+        call .line
+.no:    add rbx, 12
+        cmp dword [rbx + 8], 0
+        jne .n
+        lea rsi, [.ms]
+        mov rdx, [lx_now]
+        call .line
+        pop rbx
+        ret
+.line:  lodsb                   ; the name at rsi, then rdx in hex
+        test al, al
+        jz .v
+        stosb
+        jmp .line
+.v:     mov eax, ' 0x'
+        stosd
+        dec rdi
+        mov ecx, 16
+.h:     rol rdx, 4
+        mov eax, edx
+        and eax, 15
+        add al, '0'
+        cmp al, '9'
+        jbe .d
+        add al, 39
+.d:     stosb
+        dec ecx
+        jnz .h
+        mov al, 10
+        stosb
+        ret
+.ms:    db "ms", 0
+%macro PWR 2                    ; a counter's name (7 letters at most) and its number
+%%n:    db %1, 0
+        times 8 - ($ - %%n) db 0
+        dd %2
+%endmacro
+lx_pwtab:
+        PWR "unit", 0x606
+        PWR "pkg", 0x611
+        PWR "cores", 0x639
+        PWR "gpu", 0x641
+        PWR "tsc", 0x10
+        PWR "pc2", 0x60D
+        PWR "pc3", 0x3F8
+        PWR "pc6", 0x3F9
+        PWR "pc7", 0x3FA
+        PWR "pc8", 0x630
+        PWR "pc9", 0x631
+        PWR "pc10", 0x632
+        PWR "cc6", 0x3FD
+        PWR "cc7", 0x3FE
+        dq 0
+        dd 0
 
 lx_parp:                        ; /proc/net/arp: the gateway, and the hosts on our
         lea rsi, [arp_head]     ; network whose MAC an ARP answer gave
@@ -14496,6 +14578,7 @@ lx_uname_f:
         LXALIAS "/bin/hostname", lx_uname_f     ; uname prints the machine's name when called so
         LXF EXE, "/bin/env", "build/env"
         LXF EXE, "/bin/ping", "build/ping"      ; does a machine answer?
+        LXF EXE, "/bin/watts", "programs/watts" ; a dash script: where the power goes
         LXF EXE, "/usr/bin/env", "build/env"   ; where scripts look for it: #!/usr/bin/env
         LXF EXE, "/bin/clear", "build/clear"
         LXF EXE, "/bin/welcome", "build/welcome" ; the first glass says the version, then bare
@@ -14620,6 +14703,7 @@ lx_uname_f:
         LXDEV FT_PROC + 10 * 256, "/proc/bricks"
         LXDEV FT_PROC + 11 * 256, "/proc/log"
         LXDEV FT_PROC + 12 * 256, "/proc/pci"
+        LXDEV FT_PROC + 23 * 256, "/proc/power"
         LXF DIR, "/proc/net"
         LXDEV FT_PROC + 14 * 256, "/proc/net/arp"
         LXF DIR, "/sys"                 ; the one screen, which astro sizes the wallpaper to
@@ -14879,6 +14963,7 @@ lx_nbuf:        resb 112        ; a socket name
 lx_line:        resb 128        ; a message being put together
 lx_ftxt:        resb 64         ; a crash line's text
 lx_fcr2:        resq 1          ; what a page fault touched
+lx_msrfix:      resq 1          ; where to go on if the next rdmsr faults, 0 for nowhere
         alignb 4096
 lx_ntx:         resb NET_TXBUFS * 2048  ; frames out, lent to the card with WIRE
 lx_lobuf:       resb LX_LOS * 2048      ; frames inside this machine (net_lo)

@@ -1,0 +1,37 @@
+#!/bin/dash
+# watts [seconds]: where the power goes. It reads the CPU's own counters in /proc/power
+# twice, 5 seconds apart (or as many as you say), and prints what the CPU chip drew and
+# how much of the time it slept. The battery's number in the bar is the whole laptop.
+n=${1:-5}
+a=$(cat /proc/power)
+sleep "$n"
+b=$(cat /proc/power)
+v() { echo "$1" | while read -r k x; do [ "$k" = "$2" ] && echo $((x)); done; }
+d() { x=$(v "$a" "$1"); y=$(v "$b" "$1"); [ -n "$x" ] && [ -n "$y" ] && echo $(((y - x) & $2)); }
+ms=$(d ms -1)
+tsc=$(d tsc -1)
+u=$(v "$b" unit)
+u=$(((${u:-0} >> 8) & 31))
+w() {
+    e=$(d "$1" 0xFFFFFFFF)
+    [ -n "$e" ] || return 1
+    m=$((e * 1000000 / (1 << u) / ms))
+    printf '%s %d.%02d W' "$2" $((m / 1000)) $((m % 1000 / 10))
+}
+if [ "$u" = 0 ] || [ "$(d pkg 0xFFFFFFFF)" = 0 ] || [ -z "$(d pkg -1)" ]; then
+    echo "watts: this CPU counts no power (a virtual machine's does not)"
+else
+    w pkg "the CPU chip drew"
+    w cores ": its cores"
+    w gpu ", its graphics"
+    echo
+fi
+s() {
+    for k in $2; do
+        r=$(d "$k" -1)
+        [ -n "$r" ] && [ "${tsc:-0}" -gt 0 ] && set -- "$1 C${k#?c}:$((r * 100 / tsc))%" "$2"
+    done
+    echo "$1"
+}
+s "the whole chip slept, by depth (C10 is deepest):" "pc2 pc3 pc6 pc7 pc8 pc9 pc10"
+s "this core slept, by depth:" "cc6 cc7"

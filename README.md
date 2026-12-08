@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.148-blue)
+![Version](https://img.shields.io/badge/version-0.0.149-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -237,6 +237,12 @@ programs to start. `ping 9.9.9.9` asks a machine four times whether it
 answers (`-c 2` for two times); it takes an address in numbers. SlopOS
 itself answers no ping from the network. `poweroff` and `reboot` use
 the ports ACPI's tables name, and UEFI's own call only if that fails.
+`watts` tells where the power goes: what the CPU chip drew over 5
+seconds (its cores and its graphics apart), and how much of that time
+the chip and this core slept, by depth. It is a dash script that reads
+`/proc/power`, the CPU's own counters. The battery's number in the bar
+is the whole laptop; the gap between the two is the screen and the
+cards.
 
 ![show on SlopOS](img/show.png)
 

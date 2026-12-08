@@ -430,6 +430,10 @@ type_line "dash -c 'ping -c 2 127.0.0.1 | tail -1; ping -c 1 10.0.2.2 | tail -1;
 seen "2 sent, 2 answered" && seen "1 sent, 1 answered" && seen "no answer from 10.0.2.77: seq=1" && seen "PG1" && has "ping: give an address in numbers" \
     && ok "ping gets an answer from this machine and from the gateway, says so when none comes, and wants an address in numbers" \
     || bad "ping gets an answer from this machine and from the gateway, says so when none comes, and wants an address in numbers"
+type_line "dash -c 'grep -c tsc /proc/power; watts 1; echo WT\$?'"
+has "watts: this CPU counts no power" && seen "WT0" && seen "this core slept, by depth:" \
+    && ok "/proc/power lists the CPU's counters and leaves out those it does not have, and watts reads it" \
+    || bad "/proc/power lists the CPU's counters and leaves out those it does not have, and watts reads it"
 # GTK 4's library, 12 MB: sha256sum once needed 17 times a file's size, more than half
 # of this machine's 256 MB, and was ended
 G4=/usr/lib/x86_64-linux-gnu/libgtk-4.so.1
