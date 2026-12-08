@@ -797,8 +797,63 @@ rf_msg_len equ $ - rf_msg
 rf_irq: db " may not open interrupt line "
 rf_irq_len equ $ - rf_irq
 
-; power: reboot (edi = 0) or switch off (edi = 2), through UEFI's runtime services.
+; power: reboot (edi = 0) or switch off (edi = 2). First the way ACPI's tables give: a
+; laptop's firmware broke in its own call here, since it reads memory that was only its
+; own until SlopOS started. UEFI's runtime services come last, for a machine with no tables.
 power:  cli
+        mov ebp, edi
+        call acpi_fadt          ; rdi = ACPI's fixed table
+        test rdi, rdi
+        jz .efi
+        test ebp, ebp
+        jnz .off
+        mov edx, 0xCF9          ; start again: the reset port of most PCs, and its byte,
+        mov al, 6               ; unless the table names another port and byte
+        cmp dword [rdi + 4], 129
+        jb .rst
+        test dword [rdi + 112], 1 << 10
+        jz .rst
+        cmp byte [rdi + 116], 1 ; an I/O port
+        jne .rst
+        mov edx, [rdi + 120]
+        mov al, [rdi + 128]
+.rst:   out dx, al
+        jmp .wait
+.off:   call acpi_s5            ; eax, ecx = what to write to say "off"
+        jc .efi
+        mov esi, eax
+        mov r8d, [rdi + 64]     ; the port that takes it
+        test r8d, r8d
+        jz .efi
+        mov edx, r8d
+        in ax, dx
+        test al, 1              ; ACPI is on already, as UEFI leaves it
+        jnz .slp
+        mov edx, [rdi + 48]     ; else ask the firmware to switch it on
+        test edx, edx
+        jz .slp
+        mov al, [rdi + 52]
+        out dx, al
+        mov edx, r8d
+        mov r9d, 100000
+.on:    in ax, dx
+        test al, 1
+        jnz .slp
+        dec r9d
+        jnz .on
+.slp:   mov edx, r8d
+        mov eax, esi
+        out dx, ax
+        mov edx, [rdi + 68]     ; some machines have a second port
+        test edx, edx
+        jz .wait
+        mov eax, ecx
+        out dx, ax
+.wait:  mov ecx, 20000000       ; it takes a moment
+.w:     pause
+        dec ecx
+        jnz .w
+.efi:   mov edi, ebp
         lea rcx, [image]        ; the low addresses as UEFI left them, for its code there
         lea rax, [pdpt_low]
         sub rax, rcx
@@ -823,6 +878,82 @@ power:  cli
         call [rax + 104]        ; ResetSystem
 .stuck: hlt
         jmp .stuck
+
+; acpi_fadt: rdi = ACPI's fixed table (FACP) at PHYS, 0 if the firmware gave none.
+; Changes rax, rcx and rsi.
+acpi_fadt:
+        mov rax, PHYS
+        mov rsi, [acpi_rsdp]
+        test rsi, rsi
+        jz .no
+        mov rsi, [rsi + rax + 24]       ; the XSDT lists the tables
+        test rsi, rsi
+        jz .no
+        add rsi, rax
+        mov ecx, [rsi + 4]
+        sub ecx, 36
+        jbe .no
+        shr ecx, 3
+        jz .no
+        add rsi, 36
+.t:     mov rdi, [rsi]
+        add rdi, rax
+        cmp dword [rdi], 'FACP'
+        je .r
+        add rsi, 8
+        dec ecx
+        jnz .t
+.no:    xor edi, edi
+.r:     ret
+
+; acpi_s5: rdi = the fixed table. eax and ecx = the words that switch the machine off,
+; for its first and second port: the two numbers the DSDT names \_S5, each with the
+; "sleep now" bit. CF if the DSDT has none. Changes rdx and rsi.
+acpi_s5:
+        mov rax, PHYS
+        mov esi, [rdi + 40]     ; the DSDT, or its 64-bit address if there is one
+        cmp dword [rdi + 4], 148
+        jb .d
+        mov rdx, [rdi + 140]
+        test rdx, rdx
+        cmovnz rsi, rdx
+.d:     test rsi, rsi
+        jz .no
+        add rsi, rax
+        cmp dword [rsi], 'DSDT'
+        jne .no
+        mov ecx, [rsi + 4]
+        sub ecx, 36 + 16        ; so a find near the end reads nothing past it
+        jbe .no
+        add rsi, 36
+.s:     cmp dword [rsi], '_S5_'
+        jne .n
+        cmp byte [rsi + 4], 0x12        ; a package
+        je .f
+.n:     inc rsi
+        dec ecx
+        jnz .s
+.no:    stc
+        ret
+.f:     movzx eax, byte [rsi + 5]       ; its length takes 1 to 4 bytes
+        shr eax, 6
+        lea rsi, [rsi + rax + 7]        ; past the length and the count
+        cld
+        call .one
+        mov edx, eax
+        call .one
+        mov ecx, eax
+        mov eax, edx
+        clc
+        ret
+.one:   lodsb                   ; a number: 0, 1, or 0x0A and a byte
+        cmp al, 0x0A
+        jne .v
+        lodsb
+.v:     and eax, 7
+        shl eax, 10
+        or eax, 1 << 13
+        ret
 
 ; ---- Interrupts ----
 

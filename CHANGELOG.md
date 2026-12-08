@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.148 (2026-12-08)
+
+- `poweroff` (also `shutdown` and `halt`) switches a real laptop off.
+  It writes the "off" word that ACPI's tables give to the port they
+  name. Before, it called UEFI, and on a Dell that call broke and the
+  prompt came back with no word. `reboot` uses the reset port the same
+  way. UEFI's call is still tried last.
+- `ping 9.9.9.9` asks a machine whether it answers, four times, and
+  says how long each answer took, in steps of 10 ms. `-c 2` asks two
+  times. It takes an address in numbers, no name.
+- A ping socket, as on Linux: `socket(AF_INET, SOCK_DGRAM,
+  IPPROTO_ICMP)`. SlopOS still answers no ping from the network.
+- Not tried on the Dell yet. QEMU's suite checks both, with UEFI's
+  call cut out by hand once for `poweroff` and `reboot`.
+
 ## 0.0.147 (2026-12-08)
 
 - `tools/slopsync pull` joins a log of lines (`.jsonl`) that grew on

@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.147-blue)
+![Version](https://img.shields.io/badge/version-0.0.148-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -223,7 +223,7 @@ The everyday tools are there too: `ls`, `cat`, `echo`, `head`, `tail`,
 `sha1sum`, `true` and `false`. They are written in
 [Simpler](https://github.com/isene/simpler) (`userland/`) and use the
 glibc that `\files` brings along; `make userland` builds them again.
-`mkdir`, `kill`, `env`, `uname` (and `hostname`), `xargs`, `yes`, `dd`, `timeout`, `mktemp`, `realpath`
+`mkdir`, `kill`, `env`, `ping`, `uname` (and `hostname`), `xargs`, `yes`, `dd`, `timeout`, `mktemp`, `realpath`
 (and `readlink`), `nohup` (and `nice`), `stat`,
 `truncate`, `shuf`, `stty`, `tty`, `chmod`,
 `clear`, `welcome`, `df`, `sync`, `reboot` and `poweroff` are small asm programs, since
@@ -233,7 +233,10 @@ a second apart, and lists the busiest programs first. `sync` waits until the dis
 file that changed; `reboot` and `poweroff` do the same first, so a file
 written a moment before is not lost. `df` tells how much room is left
 for files: they live in memory, 4 GiB at most, and leave 32 MiB for
-programs to start.
+programs to start. `ping 9.9.9.9` asks a machine four times whether it
+answers (`-c 2` for two times); it takes an address in numbers. SlopOS
+itself answers no ping from the network. `poweroff` and `reboot` use
+the ports ACPI's tables name, and UEFI's own call only if that fails.
 
 ![show on SlopOS](img/show.png)
 

@@ -426,6 +426,10 @@ type_line "lo"
 seen "lo: yyyyyyyyyy" \
     && ok "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing, ports are random, a new connection never gets a closing one's buffer, shutdown ends one way only" \
     || bad "with no network card, TCP and UDP work inside the machine by 127.0.0.1, a port with no listener refuses, MSG_DONTWAIT waits for nothing, ports are random, a new connection never gets a closing one's buffer, shutdown ends one way only"
+type_line "dash -c 'ping -c 2 127.0.0.1 | tail -1; ping -c 1 10.0.2.2 | tail -1; ping -c 1 10.0.2.77; echo PG\$?; ping nix'"
+seen "2 sent, 2 answered" && seen "1 sent, 1 answered" && seen "no answer from 10.0.2.77: seq=1" && seen "PG1" && has "ping: give an address in numbers" \
+    && ok "ping gets an answer from this machine and from the gateway, says so when none comes, and wants an address in numbers" \
+    || bad "ping gets an answer from this machine and from the gateway, says so when none comes, and wants an address in numbers"
 # GTK 4's library, 12 MB: sha256sum once needed 17 times a file's size, more than half
 # of this machine's 256 MB, and was ended
 G4=/usr/lib/x86_64-linux-gnu/libgtk-4.so.1

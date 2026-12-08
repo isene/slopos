@@ -255,6 +255,7 @@ TF_FIN   equ 1                  ; our FIN has gone
 TF_APP   equ 2                  ; the program has closed it
 TF_ACK   equ 4                  ; a segment found no free buffer: send again (net_kick)
 TF_LOCAL equ 16                 ; bound to 127.x.x.x: nothing from the network reaches it
+TF_ICMP  equ 32                 ; a ping socket: ICMP echo, its port is the echo's number
 
 ; What this brick may hear and send, and the interrupt lines it may open (types.inc)
 linux_hears equ bit(START) | bit(KEY) | bit(FAULT) | bit(RESUME) | bit(SIZE) | bit(TICK) \
@@ -11079,6 +11080,8 @@ net_frame:
         je net_tcpin
         cmp al, 17              ; UDP
         je net_udpin
+        cmp al, 1               ; ICMP
+        je net_icmpin
 .r:     ret
 .dhcp:  cmp byte [rdi + 23], 17
         jne .ip
@@ -11150,6 +11153,8 @@ net_udpin:
         jne .n
         cmp ax, [rcx + TC_LPORT]
         jne .n
+        test byte [rcx + TC_FLAGS], TF_ICMP
+        jnz .n                  ; a ping socket has no UDP port
         test byte [rcx + TC_FLAGS], TF_LOCAL
         jz .got                 ; not one bound to 127.0.0.1,
         cmp byte [lx_inlo], 0
@@ -11185,6 +11190,48 @@ net_udpin:
         add rsp, 16
         jmp lx_wake
 .r:     ret
+
+; net_icmpin: an ICMP message in the frame at rdi, esi bytes long. An echo's answer
+; waits in the ping socket whose port is the echo's number, the whole message, as a UDP
+; datagram would. An echo this machine sent to itself (127.0.0.1) is made its own
+; answer here. All else is dropped: SlopOS answers no ping from the network.
+net_icmpin:
+        call net_ip4
+        jc .r
+        cmp ecx, 8
+        jb .r
+        mov edx, ecx
+        push rdx
+        mov rsi, r9
+        xor eax, eax
+        call net_sum
+        pop rdx
+        cmp eax, 0xFFFF
+        jne .r                  ; changed on the way
+        cmp byte [r9], 0        ; an echo's answer
+        je .mine
+        cmp byte [r9], 8        ; an echo
+        jne .r
+        cmp byte [lx_inlo], 0
+        je .r
+        mov byte [r9], 0        ; 8 less in the message, so 8 more in its checksum
+        add word [r9 + 2], 8
+        adc word [r9 + 2], 0
+.mine:  mov ax, [r9 + 4]        ; its number
+        lea rcx, [lx_tcbs]
+        lea r10, [lx_tcbs + LX_TCBS * TC_SIZE]
+.f:     cmp dword [rcx + TC_STATE], TS_UDP
+        jne .n
+        cmp ax, [rcx + TC_LPORT]
+        jne .n
+        test byte [rcx + TC_FLAGS], TF_ICMP
+        jnz .got
+.n:     add rcx, TC_SIZE
+        cmp rcx, r10
+        jb .f
+.r:     ret
+.got:   sub r9, 8               ; net_udpin skips a UDP header's 8 bytes
+        jmp net_udpin.got
 
 ; net_arpin: an ARP packet at rdi, esi bytes. The gateway's tells its MAC; a question
 ; for our address gets an answer.
@@ -12908,13 +12955,19 @@ net_bind:
         ret
 
 ; udp_new: socket() for UDP, esi = its type and flags. It gets a connection slot and
-; one channel, where the datagrams that come in wait.
+; one channel, where the datagrams that come in wait. With edx = 1 (ICMP) it is a ping
+; socket: what it sends is an ICMP echo, and the answers to it come in.
 udp_new:
+        push rdx
         call tcp_new
+        pop rdx
         test rax, rax
         jz lx_enfile
         mov r8, rax
-        call chan_new
+        cmp edx, 1
+        jne .udp
+        or dword [r8 + TC_FLAGS], TF_ICMP
+.udp:   call chan_new
         test eax, eax
         js .full
         mov [r8 + TC_RX], eax
@@ -12980,7 +13033,12 @@ udp_send:
 .sized: mov rax, -90            ; EMSGSIZE: more than one frame takes
         cmp r11, 1472
         ja .out
-        push r11
+        test byte [rbx + TC_FLAGS], TF_ICMP
+        jz .fits
+        mov rax, -22            ; an echo is 8 bytes at least
+        cmp r11, 8
+        jb .out
+.fits:  push r11
         call net_port
         mov eax, r14d
         call net_to
@@ -12994,12 +13052,19 @@ udp_send:
         mov r9, rdi             ; the IP header
         mov r11, [rsp]
         lea eax, [r11 + 28]
-        xchg al, ah
+        test byte [rbx + TC_FLAGS], TF_ICMP
+        jz .len
+        sub eax, 8              ; a ping has no UDP header
+.len:   xchg al, ah
         shl eax, 16
         or eax, 0x45
         mov [r9], eax
         mov dword [r9 + 4], 0x00400000  ; no number, do not fragment
         mov dword [r9 + 8], 0x1140      ; TTL 64, UDP, then the checksum
+        test byte [rbx + TC_FLAGS], TF_ICMP
+        jz .pr
+        mov byte [r9 + 9], 1    ; ICMP
+.pr:
         mov eax, r14d           ; to 127.x.x.x: from that address too
         cmp al, 127
         je .src
@@ -13013,6 +13078,8 @@ udp_send:
         not eax
         mov [r9 + 10], ax
         lea rdi, [r9 + 20]      ; the UDP header: our port, theirs, the size
+        test byte [rbx + TC_FLAGS], TF_ICMP
+        jnz .cp
         mov ax, [rbx + TC_LPORT]
         stosw
         mov rax, r14
@@ -13034,7 +13101,21 @@ udp_send:
         jmp .cp
 .go:    mov edx, [rsp]
         add edx, 42             ; Ethernet, IP, UDP
-        call net_send
+        test byte [rbx + TC_FLAGS], TF_ICMP
+        jz .tx
+        sub edx, 8
+        mov ax, [rbx + TC_LPORT]        ; the echo's number is our port, and its
+        mov [r9 + 24], ax               ; checksum is made here, as Linux does
+        mov word [r9 + 22], 0
+        lea rsi, [r9 + 20]
+        mov ecx, [rsp]
+        xor eax, eax
+        push rdx
+        call net_sum
+        pop rdx
+        not eax
+        mov [r9 + 22], ax
+.tx:    call net_send
 .sent:  pop rax
 .out:   pop r14
         pop r13
@@ -14414,6 +14495,7 @@ lx_uname_f:
         LXF EXE, "/bin/uname", "build/uname"
         LXALIAS "/bin/hostname", lx_uname_f     ; uname prints the machine's name when called so
         LXF EXE, "/bin/env", "build/env"
+        LXF EXE, "/bin/ping", "build/ping"      ; does a machine answer?
         LXF EXE, "/usr/bin/env", "build/env"   ; where scripts look for it: #!/usr/bin/env
         LXF EXE, "/bin/clear", "build/clear"
         LXF EXE, "/bin/welcome", "build/welcome" ; the first glass says the version, then bare
