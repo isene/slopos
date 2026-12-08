@@ -521,6 +521,10 @@ type_line "dash -c 'yes > /dev/null & top; read a b c d e f g h i j k l m u s r 
 seen_re " +[0-9]+ +([4-9][0-9]|100) +[0-9]+ +[0-9]+:[0-9][0-9] yes" && seen_re "TICKS ([5-9][0-9]|[1-9][0-9][0-9]+)" \
     && ok "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks" \
     || bad "top finds yes taking most of the CPU, and /proc/N/stat counts its ticks"
+type_line "dash -c 'yes > /dev/null & p=\$!; t() { read a b c d e f g h i j k l m u s r < /proc/\$p/stat; echo \$((u + s)); }; sleep 1; kill -STOP \$p; x=\$(t); sleep 1; [ \$(t) = \$x ] && echo ST\"\" held; kill -CONT \$p; sleep 1; [ \$(t) -gt \$x ] && echo ST\"\" went; kill -STOP \$p; kill \$p; sleep 1; pgrep yes > /dev/null || echo ST\"\" gone'"
+has "ST held" && has "ST went" && has "ST gone" \
+    && ok "SIGSTOP stops a program, SIGCONT lets it go on, and kill ends a stopped one" \
+    || bad "SIGSTOP stops a program, SIGCONT lets it go on, and kill ends a stopped one"
 type_line "echo slop tools > /tmp/t"
 type_line "cp /tmp/t /tmp/u"
 type_line "wc /tmp/u"

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.152 (2026-12-08)
+
+- SIGSTOP stops a program and SIGCONT lets it go on. Before, a
+  stop signal ended the program.
+- Why it mattered: deck pauses an idle Claude Code this way after a
+  minute, so every deck session on SlopOS ended a minute after its
+  first answer.
+- SIGTSTP, SIGTTIN and SIGTTOU stop a program too, unless it has a
+  handler for them.
+
 ## 0.0.151 (2026-12-08)
 
 - `shutdown` switches a Dell laptop off. It stayed on, with the screen

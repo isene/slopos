@@ -71,7 +71,8 @@ P_WAKE   equ 40                 ; when to wake it (ms since boot), 0 for no limi
 P_FLAGS  equ 48                 ; dd: 1 = it ignores SIGCHLD, 2 = a SIGCHLD waits,
                                 ; 4 = its parent waits for its execve (CLONE_VFORK),
                                 ; 8 = the desk's first program: it starts again when it ends,
-                                ; 16 = /etc/rc: it ends with no message
+                                ; 16 = /etc/rc: it ends with no message,
+                                ; 32 = stopped by SIGSTOP until SIGCONT
 P_PGID   equ 52
 P_FD     equ 56                 ; LX_FDS open files
 P_CLOEX  equ P_FD + LX_FDS * 8  ; a byte per fd: close it on execve
@@ -954,6 +955,8 @@ lx_run: push rbx
         lea rbx, [lx_procs]
 .p:     cmp dword [rbx + P_STATE], RUN
         jne .n
+        test byte [rbx + P_FLAGS], 32   ; stopped (SIGSTOP): not until SIGCONT
+        jnz .n
         mov rdi, rbx
         call lx_enter
 .n:     add rbx, P_SIZE
@@ -971,8 +974,10 @@ lx_kick:                        ; if a program can run, run them again after the
         lea rax, [lx_procs]
         lea rcx, [lx_procs + LX_PROCS * P_SIZE]
 .f:     cmp dword [rax + P_STATE], RUN
-        je .go
-        add rax, P_SIZE
+        jne .fn
+        test byte [rax + P_FLAGS], 32   ; a stopped one cannot
+        jz .go
+.fn:    add rax, P_SIZE
         cmp rax, rcx
         jb .f
 .r:     ret
@@ -4041,7 +4046,16 @@ lx_kill:                        ; kill(pid, signal): the handler the program set
         pop rsi
         test rax, rax
         jz .srch
-        lea ecx, [rsi - 1]
+        cmp esi, 18             ; SIGCONT: a stopped program goes on, whatever its
+        jne .nc                 ; handler says
+        push rax
+        push rsi
+        xor edx, edx
+        call lx_halt
+        call lx_kick
+        pop rsi
+        pop rax
+.nc:    lea ecx, [rsi - 1]
         cmp ecx, 31
         jae .dfl                ; past 31 no handler is kept
         imul edx, ecx, 24
@@ -4057,7 +4071,13 @@ lx_kill:                        ; kill(pid, signal): the handler the program set
         je lx_zero
         cmp esi, 28
         je lx_zero
-        cmp rax, [lx_cur]
+        lea edx, [rsi - 19]     ; SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU: it stops
+        cmp edx, 3
+        ja .end
+        mov edx, 32
+        call lx_halt
+        jmp lx_zero
+.end:   cmp rax, [lx_cur]
         je lx_die
         mov rdx, [lx_cur]       ; a thread of the caller's own program: the caller ends
         test rdx, rdx           ; with it, and must not run on (no caller: a timer's signal)
@@ -4077,6 +4097,24 @@ lx_kill:                        ; kill(pid, signal): the handler the program set
         call lx_kick
         jmp lx_zero
 .srch:  mov rax, -3             ; ESRCH
+        ret
+
+; lx_halt: rax = a program. edx = 32: none of its threads runs again until SIGCONT
+; (one that runs now stops at its next wait or tick); edx = 0: they go on.
+; Changes rax, rcx, rdi.
+lx_halt:
+        mov ecx, [rax + P_TGID]
+        lea rax, [lx_procs]
+        lea rdi, [lx_procs + LX_PROCS * P_SIZE]
+.p:     cmp dword [rax + P_STATE], 0
+        je .n
+        cmp [rax + P_TGID], ecx
+        jne .n
+        and dword [rax + P_FLAGS], ~32
+        or [rax + P_FLAGS], edx
+.n:     add rax, P_SIZE
+        cmp rax, rdi
+        jb .p
         ret
 
 lx_sigaction:                   ; rt_sigaction(signal, new, old): the handler, set for
