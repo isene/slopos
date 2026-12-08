@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.156 (2026-12-09)
+
+- The cores SlopOS does not use now sleep. The firmware left them in
+  a light nap. A laptop drew 10.6 W in the chip with nothing running,
+  and those cores are the likely cause. The quiet brick starts each one
+  anew at boot and leaves it in its deepest sleep (MWAIT, or HLT on a
+  CPU without it). It says "quiet: 15 other cores put to sleep".
+
 ## 0.0.155 (2026-12-09)
 
 - `uname` says SlopOS, and SlopOS's own version as the release:

@@ -213,10 +213,12 @@ nap=; has "idle: the CPU sleeps by HLT, a light one" && nap=1   # QEMU hides MWA
 HP=$((20000 + RANDOM % 20000))        # this machine's port for port 7 in SlopOS
 HP8=$((HP + 1))                         # and for port 8, where 127.0.0.1 must not answer
 # a sound card whose sound QEMU writes to tone.wav, and cards no brick drives
-CARDS="-device e1000e -device bochs-display -drive if=none,id=nv,format=raw,file=$T/nv.img -device nvme,serial=slop,drive=nv" \
+CARDS="-smp 4 -device e1000e -device bochs-display -drive if=none,id=nv,format=raw,file=$T/nv.img -device nvme,serial=slop,drive=nv" \
 SND="-audiodev wav,id=snd,path=$T/tone.wav -device AC97,audiodev=snd" \
 NET="-nic user,model=virtio-net-pci,guestfwd=tcp:10.0.2.100:80-cmd:cat,hostfwd=tcp:127.0.0.1:$HP-:7,hostfwd=tcp:127.0.0.1:$HP8-:8,hostfwd=udp:127.0.0.1:$HP8-:8" DISK="$T/disk.img" boot "$T/bare.efi"
 has "slop@" && ok "bare, the CHasm shell, starts unchanged" || bad "bare, the CHasm shell, starts unchanged"
+has "quiet: 3 other cores put to sleep" && ok "quiet starts the other cores of four and puts them to sleep" \
+    || bad "quiet starts the other cores of four and puts them to sleep"
 has "quiet: 00:02.0 1234:1111 shows the screen: awake" && has " 1234:1111 has no power switch" \
     && has " 8086:10d3 asleep (D3hot)" && has " 1b36:0010 asleep (D3hot)" \
     && ok "quiet puts the cards no brick drives to sleep (a network card, an NVMe disk) and keeps the screen's" \

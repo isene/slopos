@@ -102,7 +102,7 @@ qt_start:
         cmp dword [qt_n], 0
         je .out
         mov byte [qt_wait], 2   ; a card needs 10 ms to fall asleep
-.out:
+.out:   call qt_cores
 %ifdef TEST
         call qt_fw              ; the test sees which firmware quiet found
         jnc .pop
@@ -423,7 +423,10 @@ qt_keep:
 
 ; qt_tick: the second TICK after START, read each card back and say how it sleeps.
 qt_tick:
-        cmp byte [qt_nv], 0
+        cmp byte [qt_aps], 0
+        je .nv
+        call qt_apstep
+.nv:    cmp byte [qt_nv], 0
         je .rc
         call qt_nvstep
 .rc:    cmp dword [qt_rc6w], 0
@@ -468,6 +471,161 @@ qt_tick:
         pop r12
         pop rbx
 .r:     ret
+
+; qt_cores: the firmware leaves every core but ours awake in a light nap, which keeps
+; the whole chip from its deep sleep. Start each one anew (INIT, then a start address
+; twice, 10 ms apart, as Intel asks) in the small program qt_ap, copied to a free page
+; under 640 KiB: it counts itself and sleeps for good.
+qt_cores:
+        cmp qword [apic_at], 0
+        je .r
+        lea rsi, [mm_buf]
+        mov r9, [mm_size]
+        add r9, rsi
+        xor r8d, r8d            ; the page: the highest free one under 640 KiB
+.e:     cmp rsi, r9
+        jae .got
+        mov eax, [rsi]
+        cmp eax, 7              ; free
+        je .free
+        cmp eax, 3              ; UEFI's own, free once it has handed over
+        je .free
+        cmp eax, 4
+        jne .next
+.free:  mov rax, [rsi + 8]
+        mov rdx, [rsi + 24]
+        shl rdx, 12
+        add rdx, rax            ; its end
+        cmp rdx, 0xA0000
+        jbe .top
+        mov edx, 0xA0000
+.top:   sub rdx, 4096
+        jb .next
+        cmp rdx, rax
+        jb .next
+        cmp rdx, 4096           ; never page 0
+        jb .next
+        cmp rdx, r8
+        jbe .next
+        mov r8, rdx
+.next:  add rsi, [mm_dsize]
+        jmp .e
+.got:   test r8, r8
+        jz .r
+        mov [qt_app], r8d
+        mov rdi, PHYS
+        add rdi, r8
+        lea rsi, [qt_ap]
+        mov ecx, qt_ap_end - qt_ap
+        cld
+        rep movsb
+        mov eax, 0xC4500        ; INIT, to every core but this one
+        call qt_ipi
+        mov byte [qt_aps], 1
+.r:     ret
+
+; qt_ipi: send eax through the local APIC's command register. Changes rcx rdx.
+qt_ipi: mov rdx, [apic_at]
+        cmp rdx, 1
+        je .x2
+        mov dword [rdx + 0x310], 0
+        mov [rdx + 0x300], eax
+        ret
+.x2:    mov ecx, 0x830
+        xor edx, edx
+        wrmsr
+        ret
+
+; qt_apstep: a TICK while the other cores start. TICKs 2 and 3 after INIT give the
+; start address; at TICK 7 it says how many cores went to sleep, and is done.
+qt_apstep:
+        inc byte [qt_aps]
+        movzx eax, byte [qt_aps]
+        cmp eax, 3
+        jb .r
+        cmp eax, 4
+        ja .late
+        mov eax, [qt_app]
+        shr eax, 12             ; the page is where a core starts
+        or eax, 0xC4600
+        jmp qt_ipi
+.late:  cmp eax, 8
+        jb .r
+        mov byte [qt_aps], 0
+        mov eax, [qt_app]
+        mov rdx, PHYS
+        movzx eax, word [rdx + rax + qt_ap_n - qt_ap]
+        test eax, eax
+        jz .r
+        lea rdi, [qt_line]
+        lea rsi, [qt_apm]
+        push rax
+        call qt_cat
+        pop rax
+        xor ecx, ecx
+        mov esi, 10
+.dv:    xor edx, edx
+        div esi
+        push rdx
+        inc ecx
+        test eax, eax
+        jnz .dv
+.dg:    pop rax
+        add al, '0'
+        stosb
+        dec ecx
+        jnz .dg
+        lea rsi, [qt_apt]
+        call qt_cat
+        lea rsi, [qt_line]
+        mov rdx, rdi
+        sub rdx, rsi
+        jmp print
+.r:     ret
+
+; qt_ap: what each other core runs, in real mode, from the start of its page. MWAIT
+; with the deepest C-state this core lists (a small core lists others than a big one),
+; interrupts off: nothing wakes it. A core without MWAIT halts.
+        bits 16
+qt_ap:  cli
+        mov ax, cs
+        mov ds, ax
+        lock inc word [qt_ap_n - qt_ap]
+        mov eax, 1
+        cpuid
+        bt ecx, 3
+        jnc .hlt
+        mov eax, 5
+        cpuid
+        shr edx, 4              ; as mw_setup: the deepest C-state with sub-states
+        xor ecx, ecx
+        xor esi, esi
+.c:     mov eax, edx
+        and eax, 15
+        jz .n
+        dec eax
+        mov esi, ecx
+        shl esi, 4
+        or esi, eax
+.n:     shr edx, 4
+        inc ecx
+        cmp ecx, 7
+        jb .c
+.s:     mov ax, qt_ap_mon - qt_ap
+        xor ecx, ecx
+        xor edx, edx
+        monitor
+        mov eax, esi
+        xor ecx, ecx
+        mwait
+        jmp .s
+.hlt:   hlt
+        jmp .hlt
+qt_ap_n: dw 0                   ; the cores that got here
+        times 64 - (($ - qt_ap) % 64) db 0
+qt_ap_mon: times 64 db 0        ; the line MONITOR watches: nobody writes it
+qt_ap_end:
+        bits 64
 
 ; qt_say: say "quiet: BB:SS.F VVVV:DDDD" and then the text at r12, for card r13d in
 ; qt_list. Changes rbx.
@@ -758,6 +916,8 @@ qt_noswitch:    db " has no power switch", 0
 qt_rc6m:        db "quiet: graphics RC6 on in ", 0
 qt_rc6n:        db " of 2 GTs; its counter moved 0x", 0
 qt_rc6s:        db " in 7 s (0 = never rested)", 0
+qt_apm:         db "quiet: ", 0
+qt_apt:         db " other cores put to sleep", 10, 0
 qt_cut:         db " power cut (D3cold)", 0
 qt_uncut:       db " kept its power: the pad did not change", 0
 qt_fwm:         db "quiet: firmware ", 0
@@ -767,6 +927,8 @@ qt_padm_n       equ $ - qt_padm
 
 section .bss
 qt_n:   resd 1                  ; the cards put to sleep
+qt_aps: resb 1                  ; TICKs since the other cores got INIT, 0 when none or done
+qt_app: resd 1                  ; the page they run in
 qt_wait: resb 1                 ; TICKs until the read-back, 0 once done
 qt_gts: resb 1                  ; Intel GTs that took RC6
 qt_nv:  resb 1                  ; the NVIDIA power-off step (qt_nvstep), 0 when none
