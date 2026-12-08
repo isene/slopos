@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.150 (2026-12-08)
+
+- Wifi no longer dies after 128 frames out. The network sent the card
+  away about a second into any real use (a Claude Code session, a
+  download), and nothing answered after that, not even a ping.
+- Why: the ring for frames out has 128 places, but this card wants
+  its write index to count on to 65536. The brick went back to 0 at
+  128, so the card took it as 65408 frames to send.
+- Not fixed yet: once a network sends the card away, the brick does
+  not join again before a reboot.
+
 ## 0.0.149 (2026-12-08)
 
 - `watts` tells what the CPU chip drew over 5 seconds, its cores and

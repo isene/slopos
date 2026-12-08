@@ -1534,8 +1534,8 @@ wf_queued:
         movzx eax, word [rsi + 8]
         mov [wf_txq], eax
         movzx eax, word [rsi + 12]      ; where the card expects the first frame
-        and eax, WF_TFDS - 1
         mov [wf_txw], eax
+        and eax, WF_TFDS - 1
         mov [wf_txrd], eax
         mov edx, 0x0305
         mov ecx, 24
@@ -1933,6 +1933,7 @@ wf_wire:
         mov rcx, rdi
         sub rcx, rbx
         mov eax, [wf_txw]
+        and eax, WF_TFDS - 1
         mov byte [wf_txd + rax], 1      ; one of linux's: wf_sent gives it back
         mov eax, WF_RATE
         call wf_txgo
@@ -2219,6 +2220,7 @@ wf_hdr: mov [rdi], eax                  ; its kind, no duration
 ; in its buffer. Changes rax.
 wf_txbuf:
         mov eax, [wf_txw]
+        and eax, WF_TFDS - 1
         shl eax, 11
         lea rdi, [wf_txb + rax + 32]
         ret
@@ -2243,6 +2245,7 @@ wf_tx:  call wf_txbuf
 ; pieces, as Linux gives it (iwl_txq_gen2_build_tx). Changes rax rcx rdx rsi rdi r8.
 wf_txgo:
         mov r8d, [wf_txw]               ; the ring's entry
+        and r8d, WF_TFDS - 1
         mov esi, r8d
         shl esi, 11
         lea rdi, [wf_txb + rsi]
@@ -2272,10 +2275,11 @@ wf_txgo:
         add rax, 20
         mov [rdi + 12], cx
         mov [rdi + 14], rax
-        inc r8d
-        and r8d, WF_TFDS - 1
-        mov [wf_txw], r8d
-        mov eax, [wf_txq]
+        mov r8d, [wf_txw]               ; the write index the card reads counts on to
+        inc r8d                         ; 65536 (iwl_txq_inc_wrap on a BZ), though the
+        movzx r8d, r8w                  ; ring has WF_TFDS places. Wrapped at the ring's
+        mov [wf_txw], r8d               ; size it told the card of 65408 frames to send,
+        mov eax, [wf_txq]               ; and the network sent this card away
         shl eax, 16
         or eax, r8d
         mov [r12 + WF_WRPTR], eax       ; the ring's new write index
@@ -2540,7 +2544,7 @@ wf_qcx:         resb 36                 ; SCD_QUEUE_CONFIG_CMD,
 wf_maca:        resb 52                 ; MAC_CONFIG_CMD once joined
 wf_frm:         resb 256                ; a frame to the network
 wf_txq:         resd 1                  ; the ring for frames out: its number,
-wf_txw:         resd 1                  ; its next entry,
+wf_txw:         resd 1                  ; its write index (the entry is its low bits),
 wf_txrd:        resd 1                  ; the first entry the card has not answered for,
 wf_txd:         resb WF_TFDS            ; and which entries hold a frame of linux's
 wf_pn:          resq 8                  ; the last packet number heard, per kind of traffic,
