@@ -9,7 +9,9 @@ LIST has a line per file or folder, "/here/on/linux => /there/on/slopos". A line
 push  puts what LIST names on the stick, in place of what the stick had there. The
       stick's other files stay.
 pull  brings the same files back. A file changed here since the last push is left
-      alone and named, so work done on both sides is never lost without a word.
+      alone and named, so work done on both sides is never lost without a word. A log
+      of lines (.jsonl) that grew on both sides is joined: this side's lines, then the
+      stick's.
 ls    lists the stick's files.
 
 It asks for the stick's passphrase. Needs python3-cryptography, and tools/mkcrypt
@@ -160,6 +162,19 @@ def push(d, first, key, files, lst) -> None:
     print(f"slopsync: {n} files went to the stick; it has {used >> 20} MiB of files now")
 
 
+def joined(here: bytes, there: bytes) -> bytes:
+    """Two logs of lines that grew apart from one start: all that is here, then the lines
+    only the stick has. Empty when they share no start."""
+    p, most, step = 0, min(len(here), len(there)), 1 << 20
+    while p < most and here[p : p + step] == there[p : p + step]:
+        p += step
+    p = min(p, most)
+    while p < most and here[p] == there[p]:
+        p += 1
+    p = here.rfind(b"\n", 0, p) + 1  # whole lines only
+    return here + there[p:] if p else b""
+
+
 def pull(files, lst) -> None:
     ps, skip = pairs(lst)
     stamp = os.stat(STAMP).st_mtime if os.path.exists(STAMP) else 0
@@ -175,11 +190,16 @@ def pull(files, lst) -> None:
             here = src + path[len(dst) :]
             if os.path.isfile(here):
                 with open(here, "rb") as f:
-                    if f.read() == data:
-                        break
-                if os.stat(here).st_mtime > stamp:
-                    left.append(here)
+                    old = f.read()
+                if old == data:
                     break
+                if os.stat(here).st_mtime > stamp:
+                    both = joined(old, data) if here.endswith(".jsonl") else b""
+                    if not both:
+                        left.append(here)
+                        break
+                    data = both
+                    print(f"slopsync: grew on both sides, joined: {here}")
             folder = os.path.dirname(here)
             if not os.path.isdir(folder):
                 os.makedirs(folder)

@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.146-blue)
+![Version](https://img.shields.io/badge/version-0.0.147-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -474,7 +474,7 @@ one in reach once you have logged in. On your own, write `/etc/wifi` by hand: a 
 `make homefiles CLAUDE=1 CRYPT=1 DECK="DIR..."` is for going on with a Claude Code
 session on the stick, in [deck](https://github.com/isene/deck). It adds deck, fleet,
 git, make, nasm, ld and python3, and writes `build/sync.list`: each DIR, its sessions,
-and your Claude Code settings, hooks and skills. `tools/slopsync` carries what that
+and your Claude Code settings, hooks, skills and sign-in. `tools/slopsync` carries what that
 list names to the stick's ciphered part and back:
 
 ```
@@ -483,6 +483,7 @@ sudo tools/slopsync pull /dev/sdX2 build/sync.list   # when you are back on Linu
 ```
 
 A pull leaves alone, and names, any file you changed on Linux since the last push.
+A session's log that grew on both sides is joined: the lines from Linux, then the stick's.
 The stick also gets `/etc/alias`, one line such as `/home/you /home/slop`: it gives
 SlopOS's home folder the name your home has on Linux, so the paths a session
 remembers work on both. `getcwd` answers with that name too.

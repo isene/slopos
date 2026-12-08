@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.147 (2026-12-08)
+
+- `tools/slopsync pull` joins a log of lines (`.jsonl`) that grew on
+  both sides since the last push: the lines from Linux, then the
+  stick's. So a Claude Code session used on Linux after the push, and
+  then on the stick, loses neither part.
+- The list `tools/mkhome --deck` writes now has your sign-in to Claude
+  and `/etc/alias` (both since 0.0.146, not said there). A sign-in
+  renewed on the stick comes back with a pull.
+- Seen in QEMU: Claude Code 2.1.322 starts on SlopOS in a session's
+  folder, and the session's hooks in bash and python run.
+
 ## 0.0.146 (2026-12-08)
 
 - A script runs as on Linux. When a file that may run starts with

@@ -851,6 +851,18 @@ HOME="$T" tools/slopsync --pass-file "$T/cpw" pull "$T/cdisk.img" "$T/clist2" > 
     && seen "PUSHED-88" && seen "PLAINTEXT-77" && seen "FAKE-SECRET-0123456789" \
     && ok "tools/slopsync brings a file SlopOS made back to Linux and puts one in the place; the place's other files stay" \
     || bad "tools/slopsync brings a file SlopOS made back to Linux and puts one in the place; the place's other files stay"
+mkdir -p "$T/cj"
+printf 'one\ntwo\nstick\n' > "$T/cj/log.jsonl"
+printf 'stick' > "$T/cj/other.txt"
+echo "$T/cj => /home/slop/cj" > "$T/clist3"
+HOME="$T" tools/slopsync --pass-file "$T/cpw" push "$T/cdisk.img" "$T/clist3" > /dev/null
+printf 'one\ntwo\nhere\n' > "$T/cj/log.jsonl"
+printf 'here' > "$T/cj/other.txt"
+touch -d '+5 seconds' "$T/cj/log.jsonl" "$T/cj/other.txt"
+HOME="$T" tools/slopsync --pass-file "$T/cpw" pull "$T/cdisk.img" "$T/clist3" > /dev/null
+[ "$(cat "$T/cj/log.jsonl")" = "$(printf 'one\ntwo\nhere\nstick')" ] && [ "$(cat "$T/cj/other.txt")" = here ] \
+    && ok "tools/slopsync pull joins a log of lines that grew on both sides, and leaves another changed file alone" \
+    || bad "tools/slopsync pull joins a log of lines that grew on both sides, and leaves another changed file alone"
 rm -f "$T/cdisk.img"
 
 # no \files on the boot disk: SlopOS starts with its own files, and /bin/sh is bare. The
