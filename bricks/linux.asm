@@ -729,6 +729,7 @@ lx_go:  call lx_batfind
 ; lx_rcgo: /etc/rc, when the files bring one: /bin/sh runs it beside the first program.
 lx_rcgo:
         call lx_nets
+        call lx_alread
         lea rdi, [lx_rcp]
         call lx_findr
         test rax, rax
@@ -5358,7 +5359,10 @@ lx_find:
         mov byte [rbx], '/'     ; nothing left: the top folder
         inc rbx
 .end:   mov byte [rbx], 0
-        lea rbx, [lx_files]
+        cmp dword [lx_aln], 0
+        je .noal
+        call lx_alias
+.noal:  lea rbx, [lx_files]
 .look:  cmp qword [rbx], 0
         je .none
         lea rsi, [lx_pbuf]
@@ -5394,6 +5398,94 @@ lx_find:
 .no:    xor eax, eax
         pop rbx
         ret
+
+; lx_alias: /etc/alias gave a folder another name ("/home/you /home/slop"), so paths
+; written for another machine work here. If the whole path in lx_pbuf starts with that
+; name, the folder's own name takes its place. Changes rax rcx rsi rdi.
+lx_alias:
+        cld
+        mov ecx, [lx_aln]
+        lea rsi, [lx_pbuf]
+        lea rdi, [lx_alfrom]
+        repe cmpsb
+        jne .r
+        mov al, [rsi]           ; the name ends there: the folder, or a path into it
+        test al, al
+        jz .is
+        cmp al, '/'
+        jne .r
+.is:    mov rdi, rsi
+        xor ecx, ecx
+.len:   inc ecx                 ; ecx = the bytes after the name, with the 0
+        cmp byte [rdi + rcx - 1], 0
+        jne .len
+        mov eax, [lx_alm]
+        lea rdi, [rax + rcx]
+        cmp edi, 256
+        ja .r                   ; too long with the other name: left as it is
+        lea rdi, [lx_pbuf + rax]
+        cmp rdi, rsi
+        jbe .mv
+        lea rsi, [rsi + rcx - 1]        ; it grows: from the end
+        lea rdi, [rdi + rcx - 1]
+        std
+.mv:    rep movsb
+        cld
+        mov ecx, eax
+        lea rsi, [lx_alto]
+        lea rdi, [lx_pbuf]
+        rep movsb
+.r:     ret
+
+; lx_alread: read /etc/alias, one line "/another/name /a/folder", when the files are
+; there. A line that makes no sense means no other name.
+lx_alread:
+        mov dword [lx_aln], 0
+        lea rdi, [lx_alp]
+        call lx_findr
+        test rax, rax
+        jz .r
+        mov ecx, [rax + 16]
+        and ecx, 0xF000
+        cmp ecx, 0x8000         ; a plain file
+        jne .r
+        mov rcx, [rax + 8]      ; rcx = its bytes left
+        mov edx, [rax + 20]
+        lea rsi, [rax + rdx]
+        lea rdi, [lx_alfrom]
+        call .word
+        cmp al, ' '
+        jne .r
+        mov r8d, edx
+        lea rdi, [lx_alto]
+        call .word
+        test edx, edx
+        jz .r
+        mov [lx_alm], edx
+        mov [lx_aln], r8d
+.r:     ret
+.word:  xor edx, edx            ; a name of 2 to 100 bytes that starts with /, to rdi:
+        test rcx, rcx           ; edx = its length (0: none), al = the byte that ended it
+        jz .none
+        cmp byte [rsi], '/'
+        jne .none
+.w:     xor eax, eax
+        test rcx, rcx
+        jz .we
+        lodsb
+        dec rcx
+        cmp al, ' '
+        jbe .we
+        cmp edx, 100
+        jae .none
+        mov [rdi + rdx], al
+        inc edx
+        jmp .w
+.we:    cmp edx, 2
+        jae .wr
+.none:  xor edx, edx
+        mov al, 1
+.wr:    ret
 
 lx_open:                        ; open(path, flags, mode)
         mov [lx_omode], edx
@@ -6537,9 +6629,43 @@ lx_getcwd:                      ; getcwd(buf, size): past the chroot folder, if 
 .n:     inc ecx
         cmp byte [r8 + rcx - 1], 0
         jne .n                  ; ecx = the length, with the 0
-        cmp rsi, rcx
+        xor edx, edx            ; edx = the bytes of another name that go first
+        mov r9d, [lx_aln]
+        test r9d, r9d
+        jz .plain
+        test eax, eax
+        jnz .plain              ; shut in a folder: its paths are its own
+        mov eax, [lx_alm]       ; in the folder /etc/alias names: say its other name,
+        cmp ecx, eax            ; so a program finds what it kept under that one
+        jbe .plain
+        push rsi
+        push rdi
+        push rcx
+        mov ecx, eax
+        mov rsi, r8
+        lea rdi, [lx_alto]
+        repe cmpsb
+        pop rcx
+        pop rdi
+        pop rsi
+        jne .plain
+        mov al, [r8 + rax]
+        test al, al
+        jz .other
+        cmp al, '/'
+        jne .plain
+.other: mov eax, [lx_alm]
+        add r8, rax
+        sub ecx, eax
+        mov edx, r9d
+.plain: lea rax, [rcx + rdx]
+        cmp rsi, rax
         jb .small
-        mov rax, rcx
+        push rcx
+        mov ecx, edx
+        lea rsi, [lx_alfrom]
+        rep movsb
+        pop rcx
         mov rsi, r8
         rep movsb
         ret
@@ -14044,6 +14170,7 @@ lx_rcboot:      dd 2, LX_ENVC   ; and /etc/rc, if there is one
                 db "/bin/sh", 0
 lx_rcp:         db "/etc/rc", 0
 lx_wifip:       db "/etc/wifi", 0
+lx_alp:         db "/etc/alias", 0
                 db LX_ENV
 lx_rcboot_len   equ $ - lx_rcboot
 
@@ -14455,6 +14582,10 @@ lx_ntxw:        resb 1          ; the next buffer out to fill
 lx_neton:       resb 1          ; there is a network card: its SENT came
 lx_mac:         resb 6          ; our MAC address
 lx_wifib:       resb 4096       ; /etc/wifi's bytes, as lx_nets hands them to the wifi brick
+lx_alfrom:      resb 104        ; /etc/alias: another name for a folder,
+lx_alto:        resb 104        ; and the folder
+lx_aln:         resd 1          ; the other name's length, 0 when there is none,
+lx_alm:         resd 1          ; and the folder's
 lx_gwmac:       resb 6          ; the gateway's, all ones until it answers
 lx_me:          resd 1          ; our address, as the wire has it; 0 until DHCP gives one
 lx_gw:          resd 1          ; the gateway's

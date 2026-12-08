@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""slopsync [--pass-file FILE] push|pull|ls PLACE [LIST]: carry files between this Linux
+and a SlopOS stick's ciphered files' place (PLACE: its second partition, or a file).
+
+LIST has a line per file or folder, "/here/on/linux => /there/on/slopos". A line
+"!name" leaves out every file and folder of that name; * stands for any letters.
+
+push  puts what LIST names on the stick, in place of what the stick had there. The
+      stick's other files stay.
+pull  brings the same files back. A file changed here since the last push is left
+      alone and named, so work done on both sides is never lost without a word.
+ls    lists the stick's files.
+
+It asks for the stick's passphrase. Needs python3-cryptography, and tools/mkcrypt
+beside it, which says how the place is laid out.
+"""
+import fnmatch
+import getpass
+import os
+import struct
+import sys
+from importlib.machinery import SourceFileLoader
+
+mk = SourceFileLoader("mkcrypt", os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkcrypt")).load_module()
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes  # noqa: E402
+
+TOMB = 1  # a nameless entry that keeps a built-in file gone
+STAMP = os.path.expanduser("~" + os.environ.get("SUDO_USER", "") + "/.cache/slopsync.stamp")
+
+
+def unxts(key: bytes, first: int, data: bytes) -> bytes:
+    out = []
+    for i in range(0, len(data), 512):
+        d = Cipher(algorithms.AES(key), modes.XTS(struct.pack("<QQ", first + i // 512, 0))).decryptor()
+        out.append(d.update(data[i : i + 512]))
+    return b"".join(out)
+
+
+def load(d, pw: bytes) -> tuple[bytes, bytes, list[tuple[int, str, bytes]]]:
+    """The place's first sector, its key, and its files as (mode, path, bytes)."""
+    d.seek(0)
+    first = d.read(512)
+    if first[:8] != b"SLOPCRPT":
+        sys.exit("slopsync: this is not a ciphered files' place")
+    rounds = struct.unpack_from("<I", first, 12)[0]
+    key, check = mk.keys(pw, first[16:32], rounds)
+    if check != first[32:48]:
+        sys.exit("slopsync: that is not the passphrase")
+    own = unxts(key, 1, d.read(512))
+    used, region = struct.unpack_from("<QI", own, 8)
+    if own[:8] != b"SLOPDISK" or used + 8 > mk.LX_RAM or region > 2:
+        sys.exit("slopsync: the place makes no sense")
+    off = (mk.LX_RAM >> 9) if region == 2 else 0
+    n = (used + 8 + mk.PIECE - 1) // mk.PIECE
+    d.seek((off + mk.HEAD) * 512)
+    b = unxts(key, off + mk.HEAD, d.read(n * mk.PIECE))
+    files, p = [], 0
+    while p + mk.RAM_HDR <= used:
+        dist, size, mode, hdr = struct.unpack_from("<QQII", b, p)
+        if dist < mk.RAM_HDR or dist % 8 or p + dist > used or hdr != mk.RAM_HDR or size > dist - hdr:
+            break
+        name = b[p + 24 : p + 280].split(b"\0")[0].decode(errors="surrogateescape")
+        if name or mode == TOMB:
+            raw = b[p + 24 : p + 280] if mode == TOMB else None
+            files.append((mode, name, b[p + hdr : p + hdr + size], raw))
+        p += dist
+    return first, key, files
+
+
+def entry(mode: int, path: str, data: bytes, raw: bytes | None = None) -> bytes:
+    name = raw or path.encode(errors="surrogateescape")
+    if len(name) > 256 or (not raw and len(name) > 255):
+        sys.exit(f"slopsync: the path {path} is too long")
+    room = (len(data) + 4095) & -4096
+    return struct.pack("<QQII", mk.RAM_HDR + room, len(data), mode, mk.RAM_HDR) + name.ljust(256, b"\0") + data.ljust(room, b"\0")
+
+
+def store(d, first: bytes, key: bytes, files: list) -> int:
+    out, seen = [], {f[1] for f in files if f[0] == mk.DIR}
+    for mode, path, data, raw in files:
+        parts = path.strip("/").split("/")
+        for i in range(1, len(parts)):
+            p = "/" + "/".join(parts[:i])
+            if mode != TOMB and p not in seen:
+                seen.add(p)
+                out.append(entry(mk.DIR, p, b""))
+        out.append(entry(mode, path, data, raw))
+    b = b"".join(out)
+    used = len(b)
+    if used + 8 > mk.LX_RAM:
+        sys.exit(f"slopsync: {used >> 20} MiB of files do not fit in {mk.LX_RAM >> 20}")
+    b += bytes(-(used + 8) % mk.PIECE + 8)
+    own = b"SLOPDISK" + struct.pack("<QI", used, 0)
+    for i in range(len(b) // mk.PIECE):
+        sector = (i + 1) * mk.HEAD
+        d.seek(sector * 512)
+        d.write(mk.xts(key, sector, b[i * mk.PIECE : (i + 1) * mk.PIECE]))
+    d.flush()
+    os.fsync(d.fileno())
+    d.seek(512)  # the first sector last: a cut before it leaves the old files whole
+    d.write(mk.xts(key, 1, own.ljust(512, b"\0")))
+    d.flush()
+    os.fsync(d.fileno())
+    return used
+
+
+def pairs(path: str) -> tuple[list[tuple[str, str]], set[str]]:
+    out, skip = [], set()
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("!"):
+                skip.add(line[1:])
+            elif line and not line.startswith("#"):
+                src, _, dst = line.partition(" => ")
+                out.append((src.rstrip("/"), (dst or src).rstrip("/")))
+    return out, skip
+
+
+def out(name: str, skip: set[str]) -> bool:
+    return any(fnmatch.fnmatchcase(name, x) for x in skip)
+
+
+def under(path: str, top: str) -> bool:
+    return path == top or path.startswith(top + "/")
+
+
+def push(d, first, key, files, lst) -> None:
+    ps, skip = pairs(lst)
+    keep = [f for f in files if f[0] == TOMB or not any(under(f[1], dst) for _, dst in ps)]
+    n = 0
+    for src, dst in ps:
+        if os.path.isfile(src):
+            with open(src, "rb") as f:
+                keep.append((0x8000 | (os.stat(src).st_mode & 0o777), dst, f.read(), None))
+            n += 1
+            continue
+        elif os.path.isdir(src):
+            walk, base = os.walk(src, followlinks=True), src
+            keep.append((mk.DIR, dst, b"", None))
+        else:
+            continue  # not here: nothing to bring
+        for top, dirs, names in walk:
+            dirs[:] = sorted(x for x in dirs if not out(x, skip))
+            there = dst + top[len(base) :]
+            for x in dirs:
+                keep.append((mk.DIR, f"{there}/{x}", b"", None))
+            for x in sorted(names):
+                p = os.path.join(top, x)
+                if out(x, skip) or not os.path.isfile(p):
+                    continue
+                with open(p, "rb") as f:
+                    keep.append((0x8000 | (os.stat(p).st_mode & 0o777), f"{there}/{x}", f.read(), None))
+                n += 1
+    used = store(d, first, key, keep)
+    os.makedirs(os.path.dirname(STAMP), exist_ok=True)
+    with open(STAMP, "w") as f:
+        f.write("pushed\n")
+    print(f"slopsync: {n} files went to the stick; it has {used >> 20} MiB of files now")
+
+
+def pull(files, lst) -> None:
+    ps, skip = pairs(lst)
+    stamp = os.stat(STAMP).st_mtime if os.path.exists(STAMP) else 0
+    uid, gid = int(os.environ.get("SUDO_UID", os.getuid())), int(os.environ.get("SUDO_GID", os.getgid()))
+    n, left = 0, []
+    for mode, path, data, _ in files:
+        if mode & 0xF000 != 0x8000 or any(out(x, skip) for x in path.split("/")):
+            continue
+        for src, dst in ps:
+            if not under(path, dst):
+                continue
+            here = src + path[len(dst) :]
+            if os.path.isfile(here):
+                with open(here, "rb") as f:
+                    if f.read() == data:
+                        break
+                if os.stat(here).st_mtime > stamp:
+                    left.append(here)
+                    break
+            folder = os.path.dirname(here)
+            if not os.path.isdir(folder):
+                os.makedirs(folder)
+                os.chown(folder, uid, gid)
+            with open(here + ".slopsync", "wb") as f:
+                f.write(data)
+            os.chmod(here + ".slopsync", mode & 0o777)
+            os.chown(here + ".slopsync", uid, gid)
+            os.replace(here + ".slopsync", here)
+            n += 1
+            break
+    print(f"slopsync: {n} files came back changed or new")
+    for x in left:
+        print(f"slopsync: left alone, changed here since the last push: {x}")
+
+
+def main() -> None:
+    a, pf = sys.argv[1:], None
+    if len(a) > 1 and a[0] == "--pass-file":
+        pf, a = a[1], a[2:]
+    if len(a) not in (2, 3) or a[0] not in ("push", "pull", "ls") or (a[0] != "ls") != (len(a) == 3):
+        sys.exit(__doc__)
+    if pf:
+        with open(pf, "rb") as f:
+            pw = f.readline().rstrip(b"\r\n")
+    else:
+        pw = getpass.getpass("The stick's passphrase: ").encode()
+    with open(a[1], "r+b" if a[0] == "push" else "rb") as d:
+        first, key, files = load(d, pw)
+        if a[0] == "ls":
+            for mode, path, data, _ in files:
+                print(f"{mode:6o} {len(data):10} {path}")
+        elif a[0] == "push":
+            push(d, first, key, files, a[2])
+        else:
+            pull(files, a[2])
+
+
+if __name__ == "__main__":
+    main()

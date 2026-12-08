@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.0.145 (2026-12-08)
+
+- `/etc/alias` gives a folder another name: one line,
+  `/home/you /home/slop`. A path that starts with the other name
+  reaches the folder, and `getcwd` answers with the other name. So a
+  program that remembers paths from another machine finds its files.
+- `tools/slopsync` carries files between Linux and a stick's ciphered
+  part: `push` puts the files a list names on the stick and keeps the
+  stick's other files, `pull` brings them back. A pull leaves alone a
+  file changed on Linux since the last push, and names it.
+- `tools/mkhome --deck DIR` (`make homefiles DECK=DIR`) readies a stick
+  for a Claude Code session in deck: deck, fleet, git, make, nasm, ld,
+  python3 and this Linux's grep, sed, awk and find, plus
+  `build/sync.list` for slopsync.
+- Tried in QEMU with those files: git reads a repository, and `make`
+  builds SlopOS inside SlopOS.
+- Not there yet: a script does not start from its first line (`#!`),
+  and files have no time of change, so `make` and git cannot tell a
+  changed file by its time.
+
 ## 0.0.144 (2026-12-08)
 
 - Files that programs make may fill 4 GiB, up from 1 GiB. They still

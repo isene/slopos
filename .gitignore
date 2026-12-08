@@ -3,3 +3,4 @@ build/
 slopos-bare.efi
 slopos-desk.efi
 disk.img
+__pycache__/

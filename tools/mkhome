@@ -1,5 +1,5 @@
 #!/bin/bash
-# mkhome [--claude] [--sshd DIR] [--crypt] [--pass] [--wifi]: your own settings, for a SlopOS stick only you use.
+# mkhome [--claude] [--sshd DIR] [--crypt] [--pass] [--wifi] [--deck DIR]: your own settings, for a SlopOS stick only you use.
 # Copies them from this Linux into build/home, with your home folder renamed /home/slop
 # (SlopOS's home), and writes build/home.list for mkfiles. Run it as yourself: make
 # homefiles [CLAUDE=1] [SSHD=DIR]. tile keeps SlopOS's start lines; tile, frame and glass
@@ -18,6 +18,11 @@
 # --wifi (with --crypt only) adds the firmware for Intel's BE201 wifi card from this
 # Linux, in the clear, and /etc/wifi in the ciphered place: the name and password of
 # each wifi network NetworkManager has saved here. SlopOS joins the best one in reach.
+# --deck DIR (with --claude and --crypt; once for each folder) is for going on with a
+# Claude Code session there: it adds deck, fleet, git, make, nasm, ld and python3, and
+# /etc/alias, so your home folder's name here works there too. It writes
+# build/sync.list for tools/slopsync, which carries DIR, its sessions and your Claude
+# Code settings, hooks and skills to the stick and back.
 set -eu
 umask 077
 cd "$(dirname "$0")/.."
@@ -71,14 +76,16 @@ merge() {   # merge MINE THEIRS: my lines, then the settings in THEIRS I have no
 }
 
 claude= sshd= crypt= pass= wifi=
+decks=()
 while (( $# )); do
     case $1 in
         --claude) claude=1 ;;
         --crypt) crypt=1 ;;
         --wifi) wifi=1 ;;
         --pass) pass=1 ;;
+        --deck) decks+=("$(readlink -f "${2:?mkhome: --deck needs a folder}")"); shift ;;
         --sshd) sshd=${2:?mkhome: --sshd needs a folder}; shift ;;
-        *) echo "usage: mkhome [--claude] [--sshd DIR] [--crypt] [--pass] [--wifi]"; exit 1 ;;
+        *) echo "usage: mkhome [--claude] [--sshd DIR] [--crypt] [--pass] [--wifi] [--deck DIR]"; exit 1 ;;
     esac
     shift
 done
@@ -194,6 +201,51 @@ if [[ $wifi ]]; then            # the wifi card's firmware, and the networks sav
     (( $(stat -c %s "$o/etc/wifi") <= 4096 )) || echo "mkhome: /etc/wifi is over 4096 bytes: SlopOS reads the first 4096"
     echo "$o/etc/wifi => /etc/wifi" >> "$S"
     echo "mkhome: $n wifi networks in /etc/wifi, for the ciphered place"
+fi
+if (( ${#decks[@]} )); then     # a Claude Code session of yours, to go on with there
+    [[ $claude && $crypt ]] || { echo "mkhome: --deck needs --claude and --crypt"; exit 1; }
+    for p in deck fleet cc-bookmark stylecheck; do
+        b=$(command -v "$p") || continue
+        b=$(readlink -f "$b")
+        echo "$b => /usr/bin/$p" >> "$L"
+        echo "$b => /home/slop/bin/$p" >> "$L"      # hooks call them in ~/bin
+    done
+    for p in git make nasm ld jq script; do
+        b=$(command -v "$p") && echo "$(readlink -f "$b") => /usr/bin/$p" >> "$L"
+    done
+    for p in grep sed awk find xargs diff; do       # this Linux's own, as hooks expect them
+        b=$(command -v "$p") && echo "$(readlink -f "$b") => /bin/$p" >> "$L"
+    done
+    echo "/usr/bin/env => /usr/bin/env" >> "$L"
+    echo "$(readlink -f "$(command -v python3)") => /usr/bin/python3" >> "$L"
+    lib=$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')
+    find "$lib" -type f -not -path '*/test/*' -not -path '*/__pycache__/*' -not -path '*/idlelib/*' \
+        -not -path '*/tkinter/*' -not -path '*/ensurepip/*' -not -path '*/config-*' -not -name '* *' >> "$L"
+    mkdir -p "$o/etc"
+    echo "$HOME /home/slop" > "$o/etc/alias"        # your home folder's name here works there
+    echo "$o/etc/alias => /etc/alias" >> "$S"
+    there() { printf '%s' "${1/#"$HOME"//home/slop}"; }
+    {
+        echo "# made by tools/mkhome --deck, for tools/slopsync"
+        printf '!%s\n' build target __pycache__ node_modules '*.img' '*.efi' '*.o'
+        for f in settings.json hooks skills output-styles phrasebook.txt battery.md CLAUDE.md; do
+            [[ -e ~/.claude/$f ]] && echo "$HOME/.claude/$f => /home/slop/.claude/$f"
+        done
+        for f in .cc-sessions/bookmarks.json .fleetrc; do
+            [[ -e ~/$f ]] && echo "$HOME/$f => /home/slop/$f"
+        done
+        for d in "${decks[@]}"; do
+            echo "$d => $(there "$d")"
+            s=${d//[^a-zA-Z0-9]/-}                  # as Claude Code names a folder's sessions
+            [[ -d ~/.claude/projects/$s ]] && echo "$HOME/.claude/projects/$s => /home/slop/.claude/projects/$s"
+            p=${d%/*}
+            while [[ $p == "$HOME"/* ]]; do         # the CLAUDE.md files above it count too
+                [[ -f $p/CLAUDE.md ]] && echo "$p/CLAUDE.md => $(there "$p")/CLAUDE.md"
+                p=${p%/*}
+            done
+        done
+    } > build/sync.list
+    echo "mkhome: build/sync.list names what tools/slopsync carries"
 fi
 if [[ $pass ]]; then            # a login password of your own, in place of "slop"
     read -r -s -p "New login password for the stick: " p1; echo

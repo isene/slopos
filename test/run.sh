@@ -476,6 +476,11 @@ type_line "dash -c 'cd /tmp; seq 1 5 > sp; split -l 2 sp sq; echo SP\$(cat sqab 
 seen "SP3 4 5" && seen "TS3072 STdirectory" && seen "SH1 2 3 4 5" && seen "WC7" \
     && ok "split cuts a file in pieces, truncate sets a size, stat reads it, shuf mixes numbers, wc -l counts lines" \
     || bad "split cuts a file in pieces, truncate sets a size, stat reads it, shuf mixes numbers, wc -l counts lines"
+# test/alias gives /home/slop the other name /home/other
+type_line "dash -c 'mkdir -p /home/slop/al; echo AL1 > /home/other/al/a; cd /home/other/al; echo AL2\$(cat /home/slop/al/a) \$(pwd -P); cd /tmp; echo AL3\$(pwd -P)'"
+seen "AL2AL1 /home/other/al" && seen "AL3/tmp" \
+    && ok "a folder /etc/alias gives another name is reached by both, and getcwd says the other name" \
+    || bad "a folder /etc/alias gives another name is reached by both, and getcwd says the other name"
 type_line "dash -c 'echo EX\$(expr 6 + 7) \$(expr abc : a.); echo OD\$(printf AB | od -An -tx1); echo CK\$(echo hello | cksum); echo TY\$(tty) \$(echo | tty); o=\$(stty -g); stty -echo; [ \"\$o\" != \"\$(stty -g)\" ] && echo ST\"\"Y1; stty \"\$o\"; [ \"\$o\" = \"\$(stty -g)\" ] && echo ST\"\"Y2'"
 seen "EX13 2" && seen "OD 41 42" && seen "CK3015617425 6" && seen "TY/dev/tty not a tty" && seen "STY1" && seen "STY2" \
     && ok "expr works out sums, od shows bytes, cksum sums a file, tty names the terminal, stty saves and restores it" \
@@ -826,6 +831,18 @@ has "crypt: no passphrase, so the saved files stay locked" && has "slop@" \
 type_line "cat < /sys/class/power_supply/BAT0/capacity"
 has "BAT0/capacity: cannot open" && ok "with no battery to read, the battery's files do not open" \
     || bad "with no battery to read, the battery's files do not open"
+# tools/slopsync, on Linux: it brings back a file SlopOS made, and puts one in the place
+echo "PUSHED-88" > "$T/cpush"
+printf '%s\n' "$T/cpush => /home/slop/pushed.txt" "$T/cback => /c.txt" > "$T/clist2"
+HOME="$T" tools/slopsync --pass-file "$T/cpw" pull "$T/cdisk.img" "$T/clist2" > /dev/null \
+    && grep -qx "PLAINTEXT-77" "$T/cback" \
+    && HOME="$T" tools/slopsync --pass-file "$T/cpw" push "$T/cdisk.img" "$T/clist2" > /dev/null \
+    && DISK="$T/cdisk.img" boot "$T/bare.efi" && has "crypt: passphrase: " \
+    && type_line "test pass 1" && has "slop@" \
+    && type_line "cat /home/slop/pushed.txt /c.txt /home/slop/.secret" \
+    && seen "PUSHED-88" && seen "PLAINTEXT-77" && seen "FAKE-SECRET-0123456789" \
+    && ok "tools/slopsync brings a file SlopOS made back to Linux and puts one in the place; the place's other files stay" \
+    || bad "tools/slopsync brings a file SlopOS made back to Linux and puts one in the place; the place's other files stay"
 rm -f "$T/cdisk.img"
 
 # no \files on the boot disk: SlopOS starts with its own files, and /bin/sh is bare. The

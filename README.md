@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.144-blue)
+![Version](https://img.shields.io/badge/version-0.0.145-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -466,6 +466,22 @@ firmware from your Linux, in the clear, and `/etc/wifi` in the ciphered part, wi
 name and password of each network NetworkManager has saved. SlopOS joins the best
 one in reach once you have logged in. On your own, write `/etc/wifi` by hand: a line
 `name=...` for each network, and a line `password=...` after it if it has one.
+
+`make homefiles CLAUDE=1 CRYPT=1 DECK="DIR..."` is for going on with a Claude Code
+session on the stick, in [deck](https://github.com/isene/deck). It adds deck, fleet,
+git, make, nasm, ld and python3, and writes `build/sync.list`: each DIR, its sessions,
+and your Claude Code settings, hooks and skills. `tools/slopsync` carries what that
+list names to the stick's ciphered part and back:
+
+```
+sudo tools/slopsync push /dev/sdX2 build/sync.list   # before you boot the stick
+sudo tools/slopsync pull /dev/sdX2 build/sync.list   # when you are back on Linux
+```
+
+A pull leaves alone, and names, any file you changed on Linux since the last push.
+The stick also gets `/etc/alias`, one line such as `/home/you /home/slop`: it gives
+SlopOS's home folder the name your home has on Linux, so the paths a session
+remembers work on both. `getcwd` answers with that name too.
 
 `make homefiles PASS=1` asks for a login password of your own, in place of
 `slop`. The stick gets its salted hash, in the ciphered part with `CRYPT=1`.
