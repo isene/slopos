@@ -466,16 +466,20 @@ type_line "edge"
 seen "edge: yyyyyyyy" && ok "epoll's EPOLLET says each change once, and a set takes more than five fds" \
     || bad "epoll's EPOLLET says each change once, and a set takes more than five fds"
 type_line "excl"
-seen "EXCL 0 E L"; e=$?           # before the next line, whose keys the terminal would echo
+seen "EXCL 0 E L U"; e=$?           # before the next line, whose keys the terminal would echo
                                 # into excl's line while excl starts
 type_line "dash -c 'f=\$(mktemp); [ -f \$f ] && echo MT\"\"OK; d=\$(mktemp -d); [ -d \$d ] && echo MD\"\"OK; mktemp /tmp/a.XXX | cut -c1-7 | sed s/^/MA/'"
 [ $e = 0 ] && seen "MTOK" && seen "MDOK" && seen "MA/tmp/a." \
-    && ok "open with O_EXCL refuses a file that is there, readlink names an open file, and mktemp makes new files and folders" \
-    || bad "open with O_EXCL refuses a file that is there, readlink names an open file, and mktemp makes new files and folders"
+    && ok "open with O_EXCL refuses a file that is there, readlink names an open file, utimensat finds it, and mktemp makes new files and folders" \
+    || bad "open with O_EXCL refuses a file that is there, readlink names an open file, utimensat finds it, and mktemp makes new files and folders"
 type_line "dash -c 'cd /tmp; mkdir -p rp/a; realpath rp/a/../a/./ | sed s/^/RP/; realpath -e /tmp/nope || echo RE\"\"OK; readlink -f rp//a/../a | sed s/^/RL/'"
 seen "RP/tmp/rp/a" && seen "REOK" && seen "RL/tmp/rp/a" \
     && ok "realpath and readlink -f give a whole path without . and .." \
     || bad "realpath and readlink -f give a whole path without . and .."
+type_line "dash -c 'cd /tmp; mkdir fdp; exec 9<fdp; echo FD\"\"one > /proc/self/fd/9/x; cat fdp/x; mv /proc/self/fd/9/x /proc/self/fd/9/y; ls fdp | sed s/^/FDL/; sed s/one/two/ /proc/self/fd/9/y'"
+seen "FDone" && seen "FDLy" && seen "FDtwo" \
+    && ok "a path through /proc/self/fd/N names a file in the folder open on fd N" \
+    || bad "a path through /proc/self/fd/N names a file in the folder open on fd N"
 type_line "dash -c 'nohup dash -c \"kill -HUP \\\$\\\$; echo SURV\" | sed s/^/NH/; nice -n 5 echo NI\"\"CE'"
 seen "NHSURV" && seen "NICE" \
     && ok "a command under nohup lives through SIGHUP, and nice runs a command" \

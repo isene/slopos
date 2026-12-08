@@ -144,7 +144,13 @@ qt_maybe:
 .display:
         call qt_screen
         jc .shows
-        cmp r8w, 0x10DE         ; NVIDIA: perhaps the card whose power quiet can cut
+        cmp r8w, 0x8086         ; Intel's own graphics at 00:02.0 shows a laptop's screen
+        jne .other              ; even when the screen's memory is in none of its BARs
+        cmp ebx, 2
+        jne .other
+        cmp qword [fb_base], 0
+        jne .shows
+.other: cmp r8w, 0x10DE         ; NVIDIA: perhaps the card whose power quiet can cut
         jne qt_sleep
         call qt_nvsee
         jmp qt_sleep

@@ -31,10 +31,18 @@ keyboard:
         mov al, ah
         out 0x60, al
         mov byte [kb_mlen], 3
+        mov al, 0xF3            ; the keyboard: a held key repeats after 250 ms, 30 times
+        call .kbd               ; a second (it starts at 500 ms and 11)
+        xor eax, eax
+        call .kbd
         mov al, 0xF6            ; the mouse: its defaults
         call .aux
         cmp al, 0xFA            ; no answer: no mouse
         jne .flush
+        mov al, 0xE8            ; 8 steps a mm; it starts at 4, half the speed
+        call .aux
+        mov al, 3
+        call .aux
         lea rsi, [kb_wheel]
 .wh:    lodsb
         test al, al
@@ -118,6 +126,11 @@ keyboard:
         and esi, 7
         mov edi, MOUSE
         jmp send
+.kbd:   mov ah, al              ; al = a byte for the keyboard; al = its answer (0xFA)
+        call .ready
+        mov al, ah
+        out 0x60, al
+        jmp .byte
 .aux:   mov ah, al              ; al = a byte for the mouse; al = its answer (0xFA)
         mov cl, 0xD4
         call .cmd

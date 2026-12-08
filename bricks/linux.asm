@@ -1862,6 +1862,9 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 267, lx_readlinkat, 6
         LXSYS 268, lx_fchmodat, 2
         LXSYS 269, lx_faccessat, 2
+        LXSYS 132, lx_utime, 1  ; utime
+        LXSYS 235, lx_utime, 1  ; utimes
+        LXSYS 280, lx_utimensat, 2
         LXSYS 316, lx_renameat2, 10
         LXSYS 302, lx_prlimit, 12
         LXSYS 271, lx_ppoll, 13
@@ -5540,7 +5543,11 @@ lx_find:
         mov byte [rbx], '/'     ; nothing left: the top folder
         inc rbx
 .end:   mov byte [rbx], 0
-        cmp dword [lx_aln], 0
+        mov rax, "/proc/se"
+        cmp [lx_pbuf], rax
+        jne .nofd
+        call lx_fdpath
+.nofd:  cmp dword [lx_aln], 0
         je .noal
         call lx_alias
 .noal:  lea rbx, [lx_files]
@@ -5579,6 +5586,71 @@ lx_find:
 .no:    xor eax, eax
         pop rbx
         ret
+
+; lx_fdpath: the whole path in lx_pbuf is /proc/self/fd/N/more, and fd N is an open file
+; or folder: its path takes the place of /proc/self/fd/N, since Linux follows that
+; link (Claude Code opens a folder, then names the files in it this way). Any other
+; path stays. Changes rax rcx rdx rsi rdi.
+lx_fdpath:
+        cmp dword [lx_pbuf + 8], "lf/f"
+        jne .r
+        cmp word [lx_pbuf + 12], "d/"
+        jne .r
+        lea rsi, [lx_pbuf + 14]
+        xor edi, edi
+.dig:   movzx ecx, byte [rsi]
+        cmp ecx, '/'
+        je .fd
+        sub ecx, '0'
+        cmp ecx, 9
+        ja .r                   ; no number, or nothing after it
+        imul edi, edi, 10
+        add edi, ecx
+        cmp edi, LX_FDS
+        jae .r
+        inc rsi
+        jmp .dig
+.fd:    lea rax, [lx_pbuf + 14]
+        cmp rsi, rax
+        je .r
+        call lx_fd
+        test rax, rax
+        jz .r
+        cmp dword [rax + F_TYPE], FT_FILE
+        jne .r
+        mov rdx, [rax + F_A]
+        add rdx, 24             ; rdx = its path, eax = how long
+        xor eax, eax
+.pl:    cmp byte [rdx + rax], 0
+        je .pe
+        inc eax
+        jmp .pl
+.pe:    cmp eax, 1              ; the top folder: more starts with the / already
+        jne .pm
+        xor eax, eax
+.pm:    xor ecx, ecx            ; ecx = how long more is, with its 0
+.ml:    inc ecx
+        cmp byte [rsi + rcx - 1], 0
+        jne .ml
+        lea edi, [rax + rcx]
+        cmp edi, 256
+        ja .r                   ; too long: it stays, and is not found
+        lea rdi, [lx_pbuf + rax]
+        cmp rdi, rsi
+        jbe .fw
+        push rbx
+.bk:    mov bl, [rsi + rcx - 1] ; more moves up: its last byte first
+        mov [rdi + rcx - 1], bl
+        dec ecx
+        jnz .bk
+        pop rbx
+        jmp .put
+.fw:    rep movsb
+.put:   mov ecx, eax
+        mov rsi, rdx
+        lea rdi, [lx_pbuf]
+        rep movsb
+.r:     ret
 
 ; lx_alias: /etc/alias gave a folder another name ("/home/you /home/slop"), so paths
 ; written for another machine work here. If the whole path in lx_pbuf starts with that
@@ -6439,6 +6511,27 @@ lx_readlinkat:                  ; readlinkat(folder, path, buf, size)
         mov rsi, rdx
         mov rdx, r10
         jmp lx_readlink
+.r:     ret
+
+; A file keeps no times here, so setting them changes nothing; the call still says
+; whether the file is there (Claude Code's lock files give up on an error).
+lx_utime:                       ; utime(path, times), utimes(path, times)
+        call lx_find
+        test rax, rax
+        jz lx_enoent
+        jmp lx_zero
+lx_utimensat:                   ; utimensat(folder, path, times, flags)
+        test rsi, rsi
+        jz .fd                  ; no path: the file open on the fd
+        lea r11, [lx_atb]
+        call lx_atpath
+        jc .r
+        mov rdi, rsi
+        jmp lx_utime
+.fd:    call lx_fd
+        test rax, rax
+        jz lx_ebadf
+        jmp lx_zero
 .r:     ret
 
 lx_faccessat:                   ; faccessat(folder, path, mode)

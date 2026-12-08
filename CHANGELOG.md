@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.153 (2026-12-08)
+
+- Claude Code's Write, Edit and Bash tools work. They open a folder
+  and then name its files as `/proc/self/fd/N/name`; such a path now
+  leads into the folder open on fd N, as on Linux.
+- `utime`, `utimes` and `utimensat` answer. A file keeps no times
+  here, so they change nothing, but Claude Code's lock files no
+  longer fail on them.
+- Intel graphics at 00:02.0 counts as the screen's card when there is
+  a screen. On one Dell laptop the screen's memory is in none of the
+  card's address ranges, so the card was put to sleep and its GPU
+  was never allowed to rest (RC6).
+- A held key repeats after 250 ms, 30 times a second, as on Linux.
+  It was 500 ms and 11.
+- The PS/2 pointer counts 8 steps a mm, twice as many as before.
+
 ## 0.0.152 (2026-12-08)
 
 - SIGSTOP stops a program and SIGCONT lets it go on. Before, a
