@@ -13571,8 +13571,10 @@ lx_epwait:                      ; epoll_wait(epfd, events, max, ms): a poll over
         js .put
         call lx_fd              ; a closed fd is left out too
         test rax, rax
-        jnz .put
-        mov edi, -1
+        jz .out
+        cmp dword [r8 + 4], 0x40000000  ; an EPOLLONESHOT entry that has said its
+        jne .put                        ; event: left out until EPOLL_CTL_MOD
+.out:   mov edi, -1
 .put:   mov [r9], edi
         mov eax, [r8 + 4]
         bt eax, 31              ; EPOLLET: lx_poll says only what is new (bit 15),
@@ -13605,7 +13607,10 @@ lx_epwait:                      ; epoll_wait(epfd, events, max, ms): a poll over
         mov [r12 + 4], rax
         add r12, 12
         inc r11d
-        test byte [r8 + 7], 0x80        ; EPOLLET: said once, until it is new again
+        test byte [r8 + 7], 0x40        ; EPOLLONESHOT: said once, then the entry
+        jz .et                          ; waits for nothing
+        mov dword [r8 + 4], 0x40000000
+.et:    test byte [r8 + 7], 0x80        ; EPOLLET: said once, until it is new again
         jz .cn
         mov edi, [r9]
         call lx_fd              ; it changes rax and rcx

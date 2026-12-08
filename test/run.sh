@@ -463,8 +463,8 @@ has "-rw------- 1 slop slop " && has "OpenSSH_" \
     && ok "ssh-keygen makes a key only its owner can read, and ssh starts" \
     || bad "ssh-keygen makes a key only its owner can read, and ssh starts"
 type_line "edge"
-seen "edge: yyyyyyyy" && ok "epoll's EPOLLET says each change once, and a set takes more than five fds" \
-    || bad "epoll's EPOLLET says each change once, and a set takes more than five fds"
+seen "edge: yyyyyyyyyyy" && ok "epoll says each change once with EPOLLET or EPOLLONESHOT, and a set takes more than five fds" \
+    || bad "epoll says each change once with EPOLLET or EPOLLONESHOT, and a set takes more than five fds"
 type_line "excl"
 seen "EXCL 0 E L U"; e=$?           # before the next line, whose keys the terminal would echo
                                 # into excl's line while excl starts

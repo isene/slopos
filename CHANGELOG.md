@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.154 (2026-12-09)
+
+- Claude Code no longer keeps the CPU busy while it waits. It used a
+  whole core on SlopOS, so the laptop drew 15 W and the pointer
+  stuttered.
+- Why: it asks epoll to say once that the terminal can take output
+  (EPOLLONESHOT). SlopOS said so on every call, 8,000 times a
+  second. Now such an entry is said once and then waits until the
+  program asks for it anew.
+
 ## 0.0.153 (2026-12-08)
 
 - Claude Code's Write, Edit and Bash tools work. They open a folder

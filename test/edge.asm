@@ -2,12 +2,15 @@
 ; change is said once: room to write, then data to read, then new data after a read
 ; that found none, and new data after a read that found some (crossterm reads one
 ; key, then waits). A set takes more than five fds. It prints "edge: " and one
-; letter a check, y when right and n when not. The right answer is "edge: yyyyyyyy".
+; letter a check, y when right and n when not. Last come three checks of EPOLLONESHOT,
+; as Bun uses it on the terminal: room to write is said once, not again, and again
+; after EPOLL_CTL_MOD. The right answer is "edge: yyyyyyyyyyy".
 ; Build: nasm -f elf64 edge.asm -o edge.o && ld edge.o -o edge
 default rel
 EPOLLIN  equ 1
 EPOLLOUT equ 4
 EPOLLET  equ 0x80000000
+EPOLLONESHOT equ 0x40000000
 section .text
 global _start
 _start:
@@ -73,6 +76,28 @@ _start:
         jnz .more
 .full:  test rax, rax
         call put
+        mov eax, 291                    ; a new set, with the write end in it
+        xor edi, edi
+        syscall
+        mov r12d, eax
+        mov dword [ev], EPOLLOUT | EPOLLONESHOT
+        mov edi, [fds + 4]
+        call add
+        call ask                        ; room to write: said once
+        cmp eax, 1
+        call put
+        call ask                        ; and not again
+        test eax, eax
+        call put
+        mov eax, 233                    ; epoll_ctl(set, EPOLL_CTL_MOD, fd, &ev)
+        mov edi, r12d
+        mov esi, 3
+        mov edx, [fds + 4]
+        lea r10, [ev]
+        syscall
+        call ask                        ; asked for anew: said again
+        cmp eax, 1
+        call put
         mov byte [r15], 10
         lea rdx, [r15 + 1]
         lea rsi, [msg]
@@ -122,7 +147,7 @@ put:    mov cl, 'y'                     ; the next letter: y when ZF is set
         ret
 
 section .data
-msg:    db "edge: nnnnnnnn", 10
+msg:    db "edge: nnnnnnnnnnn", 10
 
 section .bss
 fds:    resd 2
