@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.161 (2026-12-09)
+
+- A busy core no longer makes the laptop draw 17 W. The firmware
+  leaves the CPU at a fixed speed request, and one busy core ran at
+  5 GHz. The quiet brick now hands the speed to the CPU itself (HWP),
+  as Linux does, capped at its most efficient speed and set to save
+  power first. On the Dell, one busy core: chip 16.8 W before, 5.3 W
+  after. Idle stays where it was. It says "quiet: the CPU picks its
+  own speed, saving power".
+
 ## 0.0.160 (2026-12-09)
 
 - `tools/powerlab` writes down how SlopOS leaves the hardware: each

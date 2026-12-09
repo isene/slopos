@@ -102,7 +102,8 @@ qt_start:
         cmp dword [qt_n], 0
         je .out
         mov byte [qt_wait], 2   ; a card needs 10 ms to fall asleep
-.out:   call qt_cores
+.out:   call qt_hwp
+        call qt_cores
 %ifdef TEST
         call qt_fw              ; the test sees which firmware quiet found
         jnc .pop
@@ -471,6 +472,47 @@ qt_tick:
         pop r12
         pop rbx
 .r:     ret
+
+; qt_hwp: let the CPU pick its own speed (HWP), as Linux does, and lean to saving power:
+; at most its most efficient speed, and the energy setting at "save the most". The
+; firmware's fixed request let one busy core run at 5 GHz and the chip draw 17 W; with
+; this it drew 5 W. A CPU without HWP (QEMU's, say) is left as it is.
+qt_hwp: push rbx
+        mov eax, 6
+        cpuid
+        mov r8d, eax            ; bit 7: HWP
+        bt ecx, 3               ; the energy bias setting
+        jnc .hwp
+        mov ecx, 0x1B0
+        mov eax, 6              ; Linux's "normal"
+        xor edx, edx
+        wrmsr
+.hwp:   bt r8d, 7
+        jnc .r
+        mov ecx, 0x770          ; HWP on; it stays on until the next reset
+        mov eax, 1
+        xor edx, edx
+        wrmsr
+        mov ecx, 0x771          ; its range: highest, guaranteed, most efficient, lowest
+        rdmsr
+        mov edx, eax
+        shr edx, 16             ; dl: most efficient, dh: lowest
+        test dl, dl
+        jnz .eff
+        mov dl, ah              ; none given: the guaranteed speed
+.eff:   movzx eax, dh           ; the least it may run at
+        movzx edx, dl
+        shl edx, 8              ; the most
+        or eax, edx
+        or eax, 0xFF000000      ; energy before speed, as far as it goes
+        mov ecx, 0x774
+        xor edx, edx
+        wrmsr
+        lea rsi, [qt_hwpm]
+        mov edx, qt_hwpm_n
+        call print
+.r:     pop rbx
+        ret
 
 ; qt_cores: the firmware leaves every core but ours awake in a light nap, which keeps
 ; the whole chip from its deep sleep. Start each one anew (INIT, then a start address
@@ -917,6 +959,8 @@ qt_rc6m:        db "quiet: graphics RC6 on in ", 0
 qt_rc6n:        db " of 2 GTs; its counter moved 0x", 0
 qt_rc6s:        db " in 7 s (0 = never rested)", 0
 qt_apm:         db "quiet: ", 0
+qt_hwpm:        db "quiet: the CPU picks its own speed, saving power", 10
+qt_hwpm_n       equ $ - qt_hwpm
 qt_apt:         db " other cores put to sleep", 10, 0
 qt_cut:         db " power cut (D3cold)", 0
 qt_uncut:       db " kept its power: the pad did not change", 0
