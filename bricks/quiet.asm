@@ -10,7 +10,7 @@
 ; stay awake, but their GPU gets RC6, the state where it cuts its own power when idle.
 ; On one laptop, whose firmware it checks byte for byte, it then cuts the power of the
 ; NVIDIA card under root port 00:01.0, with the steps of the firmware's own PXP._OFF.
-QT_MAX  equ 16                  ; the cards it keeps track of
+QT_MAX  equ 32                  ; the cards it keeps track of
 QT_FW   equ 0xA188              ; Intel GT: forcewake, written with its mask bit (16)
 QT_FWACK equ 0xDFC              ; its answer in bit 0 (Meteor Lake and later)
 QT_RCCTL equ 0xA090             ; RC6 control
@@ -483,8 +483,12 @@ qt_tick:
         lea r12, [qt_asleep]
         and eax, 3
         cmp eax, 3
-        je .name
-        lea r12, [qt_awake]
+        jne .awk
+        cmp ebx, 32             ; asleep under a bridge: the bridge may sleep too
+        jb .name
+        call qt_port
+        jmp .name
+.awk:   lea r12, [qt_awake]
 .name:  call qt_say
         inc r13d
         cmp r13d, [qt_n]
@@ -494,6 +498,87 @@ qt_tick:
         pop r12
         pop rbx
 .r:     ret
+
+; qt_port: the card in slot ebx (bus * 32 + slot, not on bus 0) sleeps. If every function
+; in slot 0 of its bus sleeps, the bridge on bus 0 that leads there goes to D3hot too and
+; joins qt_list, so the read-back names it. An awake port with nothing awake behind it
+; kept the whole chip from resting deeper than its second level on a Dell (Linux, with
+; that one port held awake: package C2 91% of the time, C10 0%, chip 2.9 W for 1.7 W).
+; The NVIDIA card's port is left to qt_nvstep.
+qt_port:
+        push rbx
+        push r12
+        push r13
+        mov r13d, ebx
+        shr r13d, 5             ; the bus
+        mov ebx, r13d
+        shl ebx, 5
+        xor r12d, r12d
+.f:     mov ecx, r12d
+        shl ecx, 8
+        call pci
+        cmp ax, 0xFFFF
+        je .nf
+        call qt_cap
+        test r9d, r9d
+        jz .out                 ; a card with no power switch is awake
+        mov ecx, r12d
+        shl ecx, 8
+        lea ecx, [rcx + r9 + 4]
+        call pci
+        and eax, 3
+        cmp eax, 3
+        jne .out
+.nf:    inc r12d
+        cmp r12d, 8
+        jb .f
+        xor ebx, ebx            ; the bridge on bus 0 whose next bus this is
+.s:     cmp ebx, QT_RP
+        je .ns
+        xor r12d, r12d
+.bf:    mov ecx, r12d
+        shl ecx, 8
+        call pci
+        cmp ax, 0xFFFF
+        je .nb
+        mov r8d, eax
+        mov ecx, r12d
+        shl ecx, 8
+        or ecx, 0x0C
+        call pci
+        shr eax, 16
+        and al, 0x7F
+        cmp al, 1
+        jne .nb
+        mov ecx, r12d
+        shl ecx, 8
+        or ecx, 0x18
+        call pci
+        shr eax, 8
+        movzx eax, al           ; the bus right under it
+        cmp eax, r13d
+        jne .nb
+        call qt_cap
+        call qt_keep            ; with no power switch, the read-back says so
+        test r9d, r9d
+        jz .out
+        mov ecx, r12d
+        shl ecx, 8
+        lea ecx, [rcx + r9 + 4]
+        call pci
+        or eax, 3               ; D3hot
+        out dx, ax
+        jmp .out
+.nb:    inc r12d
+        cmp r12d, 8
+        jb .bf
+.ns:    inc ebx
+        cmp ebx, 32
+        jb .s
+.out:   pop r13
+        pop r12
+        pop rbx
+        ret
 
 ; qt_hwp: let the CPU pick its own speed (HWP), as Linux does, and lean to saving power:
 ; at most its most efficient speed, and the energy setting at "save the most". The

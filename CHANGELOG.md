@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.167 (2026-12-09)
+
+- quiet puts a PCI port to sleep once every card behind it sleeps.
+  On a Dell the card reader slept but its port stayed awake, and one
+  awake port with nothing to do keeps the whole chip from resting
+  deeper than its second level.
+- How it was found: on Linux, on the same Dell, one power saving at
+  a time was taken away and measured. Holding that one port awake
+  took Linux from 82% of the time in the deepest rest to 0%, with
+  91% at the second level, and the chip from 1.7 W to 2.9 W: the
+  numbers SlopOS shows. A 100 Hz tick cost 0.5 W, USB and wifi
+  nothing, the screen's self-refresh 0.1 W.
+- Not measured on SlopOS yet. QEMU's ports have no power switch, so
+  the suite checks that the port is found, not that it sleeps.
+
 ## 0.0.166 (2026-12-09)
 
 - The quiet brick puts more unused cards to sleep at boot: a camera's

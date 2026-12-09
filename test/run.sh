@@ -937,11 +937,15 @@ f.seek(133120 * 512); f.write(b"SLOPDISK")' "$T/stick.img"
 # with a USB stick, KVM's own 8259 sometimes stops passing interrupts on (SlopOS goes deaf
 # until a key comes, and that key is lost); QEMU's 8259 never did in 16 boots
 STICK="-machine kernel-irqchip=split -drive if=none,id=stick,format=raw,file=$T/stick.img -device qemu-xhci -device usb-storage,drive=stick"
-USB="$STICK -device qemu-xhci -device intel-hda" boot "$T/bare.efi"
+USB="$STICK -device qemu-xhci -device intel-hda -device pcie-root-port,id=rp1,chassis=1 -device e1000e,bus=rp1" boot "$T/bare.efi"
 has "slop@"
 has " 8086:2668 " && [ "$(lines | grep -cF " 1b36:000d ")" = 1 ] \
     && ok "quiet puts a second xHCI and an HD audio card to sleep, and keeps the stick's xHCI awake" \
     || bad "quiet puts a second xHCI and an HD audio card to sleep, and keeps the stick's xHCI awake"
+# a port whose only card sleeps is found and named (QEMU's ports have no power switch to set)
+has " 8086:10d3 asleep (D3hot)" && has " 1b36:000c has no power switch" \
+    && ok "quiet finds the port above a card it put to sleep" \
+    || bad "quiet finds the port above a card it put to sleep"
 type_line "pwd > /usb.txt"
 type_line "dash -c 'i=0; while [ \$i -lt 3000 ]; do printf \"%01000d\\\\n\" \$i; i=\$((i+1)); done > /big'"
 type_line exit
