@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.169 (2026-12-09)
+
+- Clocks show local time. SlopOS had no `/etc/localtime`, so the
+  strip's clock and every program showed UTC. The file comes from the
+  machine that builds the image.
+- `tools/swap` keeps its symbol maps in `maps/` at the top of the
+  repo. They were in `build/`, which a stick's sync leaves behind, so
+  after a trip to Linux no brick could be swapped.
+- A stick made with a Claude Code session gets `rsvg-convert`, so
+  pointer shows SVG files.
+- Fixed: the line "the CPU picks its own speed" printed the
+  watermark line after it, also on machines with no such screen chip.
+
 ## 0.0.168 (2026-12-09)
 
 - The CPU chip rests deeper: package C6 about 55% of the time, where it
@@ -72,7 +85,7 @@
     or crypt must keep its variables where they were: new ones go at
     the end of its `.bss`. `tools/swap` checks this.
   - `tools/swap` needs the map of the running build, which
-    `make install` keeps in `build/maps/`. Swapped bricks use a 2 MiB
+    `make install` keeps in `build/maps/` (`maps/` since 0.0.169). Swapped bricks use a 2 MiB
     room; once full, restart SlopOS.
 - Any program may swap a brick, as it may write `/dev/mem`. Both must
   be locked before SlopOS is a daily system.

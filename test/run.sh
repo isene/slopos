@@ -324,6 +324,9 @@ has "PCI 12378086" && has "TSC " && ! lines | grep -qF "TSC 0000000000000000" &&
 type_line "dash -c 'echo abcdefgh > /tmp/sb; echo SB \$(dd if=/tmp/sb bs=4 iflag=skip_bytes skip=3 count=1 status=none)'"
 has "SB defg" && ok "dd iflag=skip_bytes skips bytes, not blocks" \
     || bad "dd iflag=skip_bytes skips bytes, not blocks"
+type_line "dash -c 'echo TZ \$(dd if=/etc/localtime bs=4 count=1 status=none)'"
+has "TZ TZif" && ok "the machine's time zone file is there, so clocks show local time" \
+    || bad "the machine's time zone file is there, so clocks show local time"
 type_line "sh -c 'echo sh is \$0; cat /proc/self/stat'"
 has "sh is sh" && seen_re "[1-9][0-9]* \(cat\) R [1-9][0-9]* .*" \
     && ok "/bin/sh is dash, and /proc/self/stat names the program that reads it" \

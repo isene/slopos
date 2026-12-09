@@ -1154,9 +1154,9 @@ qt_cls:         dw 0x0108       ; an NVMe disk (UEFI has read the files by then)
 qt_cls_n        equ ($ - qt_cls) / 2
 qt_apm:         db "quiet: ", 0
 qt_hwpm:        db "quiet: the CPU picks its own speed, saving power", 10
+qt_hwpm_n       equ $ - qt_hwpm
 qt_wmm:         db "quiet: the screen can wait while memory sleeps (watermarks)", 10
 qt_wmm_n        equ $ - qt_wmm
-qt_hwpm_n       equ $ - qt_hwpm
 qt_apt:         db " other cores put to sleep", 10, 0
 qt_cut:         db " power cut (D3cold)", 0
 qt_uncut:       db " kept its power: the pad did not change", 0

@@ -210,7 +210,7 @@ if (( ${#decks[@]} )); then     # a Claude Code session of yours, to go on with 
         echo "$b => /usr/bin/$p" >> "$L"
         echo "$b => /home/slop/bin/$p" >> "$L"      # hooks call them in ~/bin
     done
-    for p in git make nasm ld jq script; do
+    for p in git make nasm ld jq script rsvg-convert; do     # rsvg-convert: pointer shows SVG files
         b=$(command -v "$p") && echo "$(readlink -f "$b") => /usr/bin/$p" >> "$L"
     done
     for p in grep sed awk find xargs diff; do       # this Linux's own, as hooks expect them

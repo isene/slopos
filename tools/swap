@@ -6,7 +6,7 @@
     tools/swap --force ...  swap linux or crypt even when a constant changed
     tools/swap --save-map   keep build/desk.map under its build's stamp (make install)
 
-A brick is built against the symbol map of the very build that runs (build/maps/),
+A brick is built against the symbol map of the very build that runs (maps/),
 so it calls the base and the other bricks where they are. Its code goes to the base's
 swap room; its memory stays where the old brick's is. linux and crypt keep that memory
 as it is (their programs and keys live there), so their memory's layout must not move:
@@ -19,7 +19,7 @@ import subprocess
 import sys
 
 KEEP = {"linux", "crypt"}  # bricks whose memory stays as it is
-MAPS = "build/maps"
+MAPS = "maps"      # outside build/: the stick's sync leaves build/ behind
 SW_HEAD = 80
 
 
