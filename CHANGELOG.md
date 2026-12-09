@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.170 (2026-12-09)
+
+- Saving comes back after a failed save. When a save to the stick
+  failed, the linux brick stopped saving until a restart, even once the
+  stick answered again. Now a disk brick that reports the same disk
+  again (the same size, while no disk is in use) brings the saves back,
+  as it already did after the disk brick broke. Found on the Dell: a
+  power test put the stick's USB link to sleep, a save failed, and
+  `tools/swap usb` alone could not bring saving back.
+
 ## 0.0.169 (2026-12-09)
 
 - Clocks show local time. SlopOS had no `/etc/localtime`, so the

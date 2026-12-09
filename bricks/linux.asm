@@ -10826,15 +10826,24 @@ lx_drive:
         mov [lx_downer + rcx * 8 - 8], rax
         ret
 
-; lx_dback: a DRIVE after start, from a disk brick the base started again. If it is the
-; disk the files were saved to, save every file to it again, then go on saving.
+; lx_dback: a DRIVE after start, from a disk brick the base started again or swapped in.
+; If it is the disk the files were saved to, save every file to it again, then go on
+; saving. That is the disk whose brick broke, or, after a save failed, a disk of the
+; same size while none is in use.
 lx_dback:
         mov ecx, [rdi + 4]
         test ecx, ecx
         jz linux.ret
         cmp ecx, [lx_dlost]
+        je .back
+        cmp byte [lx_dfail], 0
+        je linux.ret
+        cmp dword [lx_ddrive], 0
         jne linux.ret
-        mov dword [lx_dlost], 0
+        mov rax, [rdi + 8]
+        cmp rax, [lx_dsize]
+        jne linux.ret
+.back:  mov dword [lx_dlost], 0
         mov [lx_ddrive], ecx
         mov eax, [rdi + 24]
         mov [lx_downer + rcx * 8 - 8], rax
