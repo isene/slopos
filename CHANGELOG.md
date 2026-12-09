@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.0.157 (2026-12-09)
+
+- SlopOS can install itself. `make install`, run inside SlopOS, builds
+  a new SlopOS and puts it on the stick's boot partition. The old one
+  stays as `PREV.EFI`, so a bad build is one file rename away.
+  - `/dev/boot` reads and writes the boot partition, 512 bytes at a
+    time, and nothing outside it.
+  - `tools/fatput` puts one file into a FAT32 partition in place. It
+    writes the new file into free room first and changes the folder
+    entry last, so a stop halfway leaves the old file working.
+    `tools/fatput --test` checks it on a made-up partition.
+- Files programs make now have a time of change. `ls -l`, `stat` and
+  `utimensat` see it; they all said 1970 before. pointer uses that
+  time to hand bare the folder it ended in, so on SlopOS it always
+  went back to the folder it started in.
+- New files to measure and tune power with (every program may use
+  them, since a SlopOS program is root):
+  `/dev/mem` (memory by its address), `/dev/msr` (CPU settings: the
+  file position is the setting's number), `/dev/port` (I/O ports) and
+  `/dev/pci` (PCI settings: the position is bus, device, function and
+  offset, as `bus << 16 | dev << 11 | fn << 8 | offset`).
+
 ## 0.0.156 (2026-12-09)
 
 - The cores SlopOS does not use now sleep. The firmware left them in

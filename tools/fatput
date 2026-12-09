@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""fatput: put one file into a FAT32 file system, in place, on a device or an image.
+
+    fatput [--keep OLD] DEVICE PATH FILE
+    fatput --test
+
+Writes FILE as PATH, for example EFI/BOOT/BOOTX64.EFI. Names are 8.3 names and the
+folders must be there. With --keep, the file PATH had before becomes OLD, a name in
+the same folder, and the OLD from before is dropped: the new SlopOS goes in and the
+last one stays as a way back. On SlopOS, DEVICE is /dev/boot (`make install`).
+
+The order keeps the old file whole until the end: the new bytes go to free clusters,
+then the cluster table, then the folder entries switch, and only then are the old
+clusters freed. A cut in between leaves the old file, at worst with clusters lost.
+
+--test makes a small FAT32 image, puts files in it and reads them back.
+"""
+
+import errno
+import os
+import struct
+import sys
+import tempfile
+import time
+
+SECTOR = 512
+CHUNK = 65536  # /dev/boot takes at most this much a call
+EOC = 0x0FFFFFFF
+
+
+class Dev:
+    """Sector reads and writes, in pieces /dev/boot takes; it says EAGAIN during a save."""
+
+    def __init__(self, path: str) -> None:
+        self.fd = os.open(path, os.O_RDWR)
+
+    def io(self, off: int, data: bytes | None, n: int = 0) -> bytes:
+        out = bytearray()
+        size = n if data is None else len(data)
+        assert off % SECTOR == 0 and size % SECTOR == 0
+        done = 0
+        while done < size:
+            k = min(CHUNK, size - done)
+            while True:
+                try:
+                    if data is None:
+                        got = os.pread(self.fd, k, off + done)
+                        if len(got) != k:
+                            raise OSError(errno.EIO, "short read")
+                        out += got
+                    else:
+                        os.pwrite(self.fd, data[done : done + k], off + done)
+                    break
+                except BlockingIOError:
+                    time.sleep(0.05)
+            done += k
+        return bytes(out)
+
+    def read(self, sector: int, count: int) -> bytes:
+        return self.io(sector * SECTOR, None, count * SECTOR)
+
+    def write(self, sector: int, data: bytes) -> None:
+        self.io(sector * SECTOR, data)
+
+
+def short_name(name: str) -> bytes:
+    base, _, ext = name.upper().partition(".")
+    if not base or len(base) > 8 or len(ext) > 3:
+        sys.exit(f"fatput: {name} is no 8.3 name")
+    return base.ljust(8).encode() + ext.ljust(3).encode()
+
+
+class Fat:
+    def __init__(self, dev: Dev) -> None:
+        self.dev = dev
+        bs = dev.read(0, 1)
+        u16 = lambda o: struct.unpack_from("<H", bs, o)[0]
+        u32 = lambda o: struct.unpack_from("<I", bs, o)[0]
+        if u16(11) != SECTOR or u16(510) != 0xAA55 or u32(36) == 0:
+            sys.exit("fatput: no FAT32 file system there")
+        self.spc = bs[13]
+        self.rsv = u16(14)
+        self.nfat = bs[16]
+        self.fatsz = u32(36)
+        self.root = u32(44)
+        self.fsinfo = u16(48)
+        total = u16(19) or u32(32)
+        self.data0 = self.rsv + self.nfat * self.fatsz
+        self.nclus = (total - self.data0) // self.spc
+        self.csize = self.spc * SECTOR
+        raw = dev.read(self.rsv, self.fatsz)
+        self.fat = list(struct.unpack(f"<{self.fatsz * SECTOR // 4}I", raw))
+        self.dirty: set[int] = set()
+
+    def get(self, c: int) -> int:
+        return self.fat[c] & 0x0FFFFFFF
+
+    def set(self, c: int, v: int) -> None:
+        self.fat[c] = (self.fat[c] & 0xF0000000) | v
+        self.dirty.add(c * 4 // SECTOR)
+
+    def chain(self, c: int) -> list[int]:
+        out = []
+        while 2 <= c < self.nclus + 2 and len(out) <= self.nclus:
+            out.append(c)
+            c = self.get(c)
+        return out
+
+    def sector(self, c: int) -> int:
+        return self.data0 + (c - 2) * self.spc
+
+    def free(self, k: int) -> list[int]:
+        """k free clusters, one run if there is one."""
+        run, start = 0, 2
+        for c in range(2, self.nclus + 2):
+            if self.get(c) == 0:
+                if run == 0:
+                    start = c
+                run += 1
+                if run == k:
+                    return list(range(start, start + k))
+            else:
+                run = 0
+        got = [c for c in range(2, self.nclus + 2) if self.get(c) == 0][:k]
+        if len(got) < k:
+            sys.exit("fatput: the file system is full")
+        return got
+
+    def write_data(self, clusters: list[int], data: bytes) -> None:
+        data = data.ljust(len(clusters) * self.csize, b"\0")
+        i = 0
+        while i < len(clusters):
+            j = i + 1
+            while j < len(clusters) and clusters[j] == clusters[j - 1] + 1:
+                j += 1
+            self.dev.write(self.sector(clusters[i]), data[i * self.csize : j * self.csize])
+            i = j
+
+    def read_file(self, first: int, size: int) -> bytes:
+        out = bytearray()
+        for c in self.chain(first):
+            out += self.dev.read(self.sector(c), self.spc)
+        return bytes(out[:size])
+
+    def flush(self) -> None:
+        raw = struct.pack(f"<{len(self.fat)}I", *self.fat)
+        for s in sorted(self.dirty):
+            piece = raw[s * SECTOR : (s + 1) * SECTOR]
+            for f in range(self.nfat):
+                self.dev.write(self.rsv + f * self.fatsz + s, piece)
+        self.dirty.clear()
+        if self.fsinfo:  # the free count is now unknown, which is allowed
+            info = bytearray(self.dev.read(self.fsinfo, 1))
+            if info[:4] == b"RRaA":
+                info[0x1E8:0x1F0] = b"\xff" * 8
+                self.dev.write(self.fsinfo, bytes(info))
+
+    def folder(self, path: list[str]) -> int:
+        c = self.root
+        for name in path:
+            hit = self.find(c, short_name(name))
+            if hit is None or not hit[2][11] & 0x10:
+                sys.exit(f"fatput: no folder {name}")
+            c = first_cluster(hit[2])
+        return c
+
+    def entries(self, c: int):
+        """(sector, offset, entry) for each slot of folder c, free ones too."""
+        for cl in self.chain(c):
+            sec = self.sector(cl)
+            raw = self.dev.read(sec, self.spc)
+            for o in range(0, len(raw), 32):
+                yield sec + o // SECTOR, o % SECTOR, raw[o : o + 32]
+
+    def find(self, c: int, name: bytes):
+        for hit in self.entries(c):
+            e = hit[2]
+            if e[0] == 0:
+                return None
+            if e[0] != 0xE5 and e[11] != 0x0F and e[:11] == name:
+                return hit
+        return None
+
+    def slot(self, c: int):
+        for hit in self.entries(c):
+            if hit[2][0] in (0, 0xE5):
+                return hit
+        sys.exit("fatput: the folder is full")
+
+    def put_entry(self, sec: int, off: int, e: bytes) -> None:
+        raw = bytearray(self.dev.read(sec, 1))
+        raw[off : off + 32] = e
+        self.dev.write(sec, bytes(raw))
+
+
+def first_cluster(e: bytes) -> int:
+    hi, lo = struct.unpack_from("<H", e, 20)[0], struct.unpack_from("<H", e, 26)[0]
+    return hi << 16 | lo
+
+
+def with_file(e: bytes, name: bytes, first: int, size: int) -> bytes:
+    t = time.localtime()
+    dtime = t.tm_hour << 11 | t.tm_min << 5 | t.tm_sec // 2
+    ddate = (t.tm_year - 1980) << 9 | t.tm_mon << 5 | t.tm_mday
+    e = bytearray(e)
+    e[:11] = name
+    struct.pack_into("<H", e, 20, first >> 16)
+    struct.pack_into("<HH", e, 22, dtime, ddate)
+    struct.pack_into("<HI", e, 26, first & 0xFFFF, size)
+    return bytes(e)
+
+
+def put(device: str, path: str, data: bytes, keep: str | None = None) -> None:
+    fat = Fat(Dev(device))
+    *dirs, name = path.strip("/").split("/")
+    folder = fat.folder(dirs)
+    target = short_name(name)
+    old = fat.find(folder, target)
+
+    new = fat.free(-(-len(data) // fat.csize)) if data else []
+    fat.write_data(new, data)
+    for a, b in zip(new, new[1:] + [EOC]):
+        fat.set(a, b)
+    fat.flush()
+
+    drop: list[int] = []
+    if old is not None and keep:
+        ksec, koff, ke = fat.find(folder, short_name(keep)) or (*fat.slot(folder)[:2], None)
+        if ke is not None:
+            drop = fat.chain(first_cluster(ke))
+        oe = old[2]
+        size = struct.unpack_from("<I", oe, 28)[0]
+        fat.put_entry(ksec, koff, with_file(oe, short_name(keep), first_cluster(oe), size))
+    elif old is not None:
+        drop = fat.chain(first_cluster(old[2]))
+    sec, off, e = old if old is not None else fat.slot(folder)
+    if old is None:
+        e = bytes(32)
+    fat.put_entry(sec, off, with_file(e, target, new[0] if new else 0, len(data)))
+
+    for c in drop:
+        fat.set(c, 0)
+    fat.flush()
+
+
+def selftest() -> None:
+    """A 40 MiB FAT32 image with 512-byte clusters, as mkstick makes them."""
+    sectors, rsv, nfat = 40 * 2048, 32, 2
+    fatsz = -(-(sectors // 1 + 2) * 4 // SECTOR)
+    with tempfile.NamedTemporaryFile(delete=False) as f:
+        img = f.name
+        f.truncate(sectors * SECTOR)
+    bs = bytearray(SECTOR)
+    struct.pack_into("<HBHBHHBHHHII", bs, 11, SECTOR, 1, rsv, nfat, 0, 0, 0xF8, 0, 63, 255, 0, sectors)
+    struct.pack_into("<IHHIHH", bs, 36, fatsz, 0, 0, 2, 1, 6)
+    bs[82:90] = b"FAT32   "
+    bs[510:512] = b"\x55\xaa"
+    info = bytearray(SECTOR)
+    info[:4], info[484:488] = b"RRaA", b"rrAa"
+    info[510:512] = b"\x55\xaa"
+    dev = Dev(img)
+    dev.write(0, bytes(bs))
+    dev.write(1, bytes(info))
+    fat0 = struct.pack("<III", 0x0FFFFFF8, 0x0FFFFFFF, EOC).ljust(SECTOR, b"\0")
+    for i in range(nfat):
+        dev.write(rsv + i * fatsz, fat0)
+
+    def dirent(name: bytes, c: int) -> bytes:
+        e = bytearray(with_file(bytes(32), name, c, 0))
+        e[11] = 0x10
+        return bytes(e)
+
+    def mkdir(parent: int, name: str) -> None:
+        fat = Fat(Dev(img))
+        (c,) = fat.free(1)
+        fat.set(c, EOC)
+        fat.flush()
+        up = 0 if parent == fat.root else parent
+        fat.write_data([c], dirent(b".          ", c) + dirent(b"..         ", up))
+        sec, off, _ = fat.slot(parent)
+        fat.put_entry(sec, off, dirent(short_name(name), c))
+
+    mkdir(2, "EFI")
+    mkdir(Fat(Dev(img)).folder(["EFI"]), "BOOT")
+    a, b, c = os.urandom(70000), os.urandom(123457), os.urandom(512)
+    put(img, "EFI/BOOT/BOOTX64.EFI", a)
+    put(img, "EFI/BOOT/BOOTX64.EFI", b, "PREV.EFI")
+    put(img, "EFI/BOOT/BOOTX64.EFI", c, "PREV.EFI")
+    fat = Fat(Dev(img))
+    boot = fat.folder(["EFI", "BOOT"])
+
+    def read(n: str) -> bytes:
+        e = fat.find(boot, short_name(n))[2]
+        return fat.read_file(first_cluster(e), struct.unpack_from("<I", e, 28)[0])
+
+    used = sum(1 for k in range(2, fat.nclus + 2) if fat.get(k))
+    want = 3 + -(-len(b) // SECTOR) + -(-len(c) // SECTOR)
+    copies = {dev.read(rsv + i * fatsz, fatsz) for i in range(nfat)}
+    os.unlink(img)
+    ok = read("BOOTX64.EFI") == c and read("PREV.EFI") == b and used == want and len(copies) == 1
+    print(f"fatput test: {'passed' if ok else 'FAILED'} ({used} clusters in use, {want} wanted)")
+    sys.exit(0 if ok else 1)
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if args == ["--test"]:
+        selftest()
+    keep = None
+    if args[:1] == ["--keep"] and len(args) > 1:
+        keep, args = args[1], args[2:]
+    if len(args) != 3:
+        sys.exit(__doc__.split("\n\n")[1])
+    device, path, file = args
+    with open(file, "rb") as f:
+        data = f.read()
+    put(device, path, data, keep)
+    print(f"fatput: {file} is {path} on {device}" + (f", the old one {keep}" if keep else ""))
+
+
+if __name__ == "__main__":
+    main()

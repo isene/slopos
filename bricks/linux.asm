@@ -45,6 +45,8 @@ lx_ram   equ 0xFFFFFF0000000000 ; of their own, given memory 2 MiB at a time as 
 LX_RAMHI equ lx_ram >> 32       ; An address is in there when its high half is this
 LX_PCS   equ LX_RAM >> 21       ; the 2 MiB pieces it has
 RAM_HDR  equ 280                ; such a file's entry: 24 bytes, a 256-byte path, then its bytes
+RAM_MT   equ 24 + 248           ; its time of change (seconds since 1970) in the path's last
+                                ; 8 bytes, while the path leaves them free (lx_stamp)
 DK_SECTORS equ (LX_RAM >> 9) + 4096     ; a disk for the files: a 2 MiB head, then all of lx_ram
 DK_REG   equ LX_RAM >> 9            ; the sectors of one copy of lx_ram
 DK_SECTORS2 equ (LX_RAM >> 8) + 4096    ; room for the head and two copies: saves a cut cannot tear
@@ -5854,8 +5856,8 @@ lx_open:                        ; open(path, flags, mode)
         jmp .pk
 .bq:    cmp ecx, 16             ; the battery's files are there only on a laptop
         jb .pk                  ; whose battery lx_batfind could read
-        cmp ecx, 23             ; /proc/power is there always
-        je .pk
+        cmp ecx, 23             ; /proc/power and the hardware files are there always
+        jae .pk
         cmp byte [lx_bat], 0
         je lx_enoent
 .pk:
@@ -6164,8 +6166,12 @@ lx_move:
         mov [rdi + 16], eax
         mov dword [rdi + 20], RAM_HDR
         mov r12, rdi
+        add rdi, 24             ; the path's room, zeroed first: a deleted file's long
+        mov ecx, 256 / 8        ; name could be left past the new one's end, where the
+        xor eax, eax            ; time goes
+        rep stosq
+        lea rdi, [r12 + 24]
         lea rsi, [rbx + 24]
-        add rdi, 24
 .p:     lodsb
         stosb
         test al, al
@@ -6175,6 +6181,8 @@ lx_move:
         add rsi, rbx
         lea rdi, [r12 + RAM_HDR]
         rep movsb
+        mov rcx, r12            ; made or grown: it changed now
+        call lx_stamp
         mov byte [rbx + 24], 0
         lea rax, [lx_ofiles]
         mov ecx, LX_FILES
@@ -6350,7 +6358,9 @@ lx_fwrite:                      ; a file: rax = it, rsi = buf, rdx = n
         cmp rcx, [r9 + 8]
         jbe .out
         mov [r9 + 8], rcx       ; it grew
-.out:   pop rbx
+.out:   mov rcx, r9
+        call lx_stamp
+        pop rbx
         ret
 .dir:   pop rbx
         jmp lx_eisdir
@@ -6515,24 +6525,79 @@ lx_readlinkat:                  ; readlinkat(folder, path, buf, size)
 
 ; A file keeps no times here, so setting them changes nothing; the call still says
 ; whether the file is there (Claude Code's lock files give up on an error).
-lx_utime:                       ; utime(path, times), utimes(path, times)
+lx_utime:                       ; utime(path, times), utimes(path, times): now, whatever
+        xor esi, esi            ; times says
+lx_utimeat:                     ; rdi = a path, rsi = struct timespec[2] or 0 for now
+        push rsi
         call lx_find
+        pop rsi
         test rax, rax
         jz lx_enoent
+lx_utimes:                      ; rax = a file's entry: its time of change from rsi
+        mov rcx, rax
+        test rsi, rsi
+        jz .now
+        mov rax, [rsi + 24]     ; the change time's nanoseconds
+        cmp rax, 0x3FFFFFFE     ; UTIME_OMIT
+        je lx_zero
+        cmp rax, 0x3FFFFFFF     ; UTIME_NOW
+        je .now
+        mov rax, [rsi + 16]
+        call lx_stampat
+        jmp lx_zero
+.now:   call lx_stamp
         jmp lx_zero
 lx_utimensat:                   ; utimensat(folder, path, times, flags)
-        test rsi, rsi
+        test rdx, rdx
+        jz .tok
+        UPTR rdx, lx_efault
+.tok:   test rsi, rsi
         jz .fd                  ; no path: the file open on the fd
+        push rdx
         lea r11, [lx_atb]
         call lx_atpath
+        pop rdx
         jc .r
         mov rdi, rsi
-        jmp lx_utime
+        mov rsi, rdx
+        jmp lx_utimeat
 .fd:    call lx_fd
         test rax, rax
         jz lx_ebadf
-        jmp lx_zero
+        cmp dword [rax + F_TYPE], FT_FILE
+        jne lx_zero
+        mov rsi, rdx
+        mov rax, [rax + F_A]
+        jmp lx_utimes
 .r:     ret
+
+; lx_stamp: file entry rcx changed now. lx_stampat: its time of change is rax, seconds
+; since 1970. Only a file made while SO runs keeps one (RAM_MT). Keep all registers.
+lx_stamp:
+        push rax
+        push rdx
+        push rcx
+        mov rax, [lx_now]
+        xor edx, edx
+        mov ecx, 1000
+        div rcx
+        add rax, [lx_epoch]
+        pop rcx
+        pop rdx
+        call lx_stampat
+        pop rax
+        ret
+lx_stampat:
+        push rdx
+        mov rdx, rcx
+        shr rdx, 32
+        cmp edx, LX_RAMHI
+        jne .r
+        cmp byte [rcx + RAM_MT - 1], 0
+        jne .r
+        mov [rcx + RAM_MT], rax
+.r:     pop rdx
+        ret
 
 lx_faccessat:                   ; faccessat(folder, path, mode)
         lea r11, [lx_atb]
@@ -6652,6 +6717,16 @@ lx_fill:                        ; rdx = the entry (0: eax = the mode), rsi = str
         add rcx, 511
         shr rcx, 9
         mov [rsi + 64], rcx             ; 512-byte blocks
+        mov rcx, rdx                    ; a file made while SO runs has its time
+        shr rcx, 32
+        cmp ecx, LX_RAMHI
+        jne .mode
+        cmp byte [rdx + RAM_MT - 1], 0
+        jne .mode
+        mov rcx, [rdx + RAM_MT]
+        mov [rsi + 72], rcx             ; read, changed, its entry changed: all one
+        mov [rsi + 88], rcx
+        mov [rsi + 104], rcx
 .mode:  mov [rsi + 24], eax
         xor eax, eax
         ret
@@ -6995,34 +7070,27 @@ lx_count:
         mov rax, rdx
         ret
 
-lx_pread:                       ; pread(fd, buf, n, offset): files only
-        call lx_fd
+lx_pread:                       ; pread(fd, buf, n, offset): files and hardware files
+        lea r11, [lx_rtab]
+        jmp lx_pio
+lx_pwrite:                      ; pwrite(fd, buf, n, offset)
+        lea r11, [lx_wtab]
+lx_pio: call lx_fd
         test rax, rax
         jz lx_ebadf
-        cmp dword [rax + F_TYPE], FT_FILE
+        mov ecx, [rax + F_TYPE]
+        cmp ecx, FT_FILE
+        je .ok
+        cmp ecx, FT_PROC
         jne lx_einval
-        test r10, r10           ; a place before the file's start read the brick's own
+        cmp dword [rax + F_A], HW_MEM
+        jb lx_einval
+.ok:    test r10, r10           ; a place before the file's start read the brick's own
         js lx_einval            ; memory, from before the file
         push qword [rax + F_POS]
         push rax
         mov [rax + F_POS], r10
-        call lx_fread
-        pop rcx
-        pop qword [rcx + F_POS]
-        ret
-
-lx_pwrite:                      ; pwrite(fd, buf, n, offset): files only
-        call lx_fd
-        test rax, rax
-        jz lx_ebadf
-        cmp dword [rax + F_TYPE], FT_FILE
-        jne lx_einval
-        test r10, r10           ; a place before the file's start read the brick's own
-        js lx_einval            ; memory, from before the file
-        push qword [rax + F_POS]
-        push rax
-        mov [rax + F_POS], r10
-        call lx_fwrite
+        call [r11 + rcx * 8]
         pop rcx
         pop qword [rcx + F_POS]
         ret
@@ -7784,9 +7852,349 @@ lx_fread:                       ; a built-in file: rax = it, rsi = buf, rdx = n
 .dir:   mov rax, -21            ; EISDIR
         ret
 
+; ---- Hardware files: /dev/mem, /dev/msr, /dev/port, /dev/pci, /dev/boot ----
+; For trying power settings from a program (the power lab) and for `make install`. The
+; place pread and pwrite give is an address: physical memory and device registers in
+; /dev/mem, a register number in /dev/msr, a port in /dev/port, a byte of the boot part
+; in /dev/boot, and in /dev/pci bus << 16 | slot << 11 | function << 8 | the setting (the
+; first 256 bytes of each; the rest is in /dev/mem). A read or write of 1, 2, 4 or 8
+; bytes at an address that size divides is one access that wide, as device registers
+; want; /dev/mem copies other sizes a byte at a time. Every program may use them, as root may on Linux.
+HW_MEM   equ 24                 ; the /proc numbers (F_A) of these files
+HW_MSR   equ 25
+HW_PORT  equ 26
+HW_BOOT  equ 27
+HW_PCI   equ 28
+HW_IO    equ 0xFFFF820000000000 ; where /dev/mem shows a GiB, uncached (PML4 slot 260)
+LX_BOOTB equ 65536              ; /dev/boot: the most one call reads or writes
+
+; lx_hwio: a read (r9d = 0) or write (r9d = 1) of hardware file rax: rdx bytes at the
+; program's rsi, at the file's place, which then moves on by what was done.
+lx_hwread:
+        xor r9d, r9d
+        jmp lx_hwio
+lx_hwwrite:
+        mov r9d, 1
+lx_hwio:
+        push rbx
+        mov rbx, rax
+        mov r8, [rax + F_POS]   ; the address
+        mov ecx, [rax + F_A]
+        cmp ecx, HW_BOOT
+        je .boot
+        cmp ecx, HW_PORT
+        je .port
+        cmp ecx, HW_MSR
+        je .msr
+        cmp ecx, HW_PCI
+        je .pci
+        test rdx, rdx           ; /dev/mem
+        jz .zero
+        cmp rdx, 0x100000       ; a MiB at most, all in one GiB of a real address
+        ja .inval
+        mov rax, r8
+        shr rax, 46
+        jnz .inval
+        lea rcx, [r8 + rdx - 1]
+        xor rcx, r8
+        shr rcx, 30
+        jnz .inval
+        mov rax, r8
+        call lx_hwmap           ; rax = where the address shows
+        mov rdi, rax            ; a write: to the address, from the program
+        test r9d, r9d
+        jnz .one
+        mov rdi, rsi            ; a read: from the address, to the program
+        mov rsi, rax
+.one:   cmp rdx, 8              ; 1, 2, 4 or 8 bytes at an address they divide: one
+        ja .bytes               ; access that wide
+        lea rcx, [rdx - 1]
+        test rdx, rcx
+        jnz .bytes
+        test r8, rcx
+        jnz .bytes
+        cmp edx, 2
+        jb .b1
+        je .b2
+        cmp edx, 4
+        je .b4
+        mov rax, [rsi]
+        mov [rdi], rax
+        jmp .did
+.b4:    mov eax, [rsi]
+        mov [rdi], eax
+        jmp .did
+.b2:    mov ax, [rsi]
+        mov [rdi], ax
+        jmp .did
+.b1:    mov al, [rsi]
+        mov [rdi], al
+        jmp .did
+.bytes: mov rcx, rdx
+        cld
+        rep movsb
+.did:   add [rbx + F_POS], rdx
+        mov rax, rdx
+        pop rbx
+        ret
+.zero:  xor eax, eax
+        pop rbx
+        ret
+.inval: mov rax, -22            ; EINVAL
+        pop rbx
+        ret
+.msr:   cmp rdx, 8              ; /dev/msr: 8 bytes, a register this CPU has
+        jne .inval
+        mov rax, r8
+        shr rax, 32
+        jnz .inval
+        mov ecx, r8d
+        test r9d, r9d
+        jnz .wrmsr
+        lea rax, [.eio]
+        mov [lx_msrfix], rax
+        rdmsr
+        mov qword [lx_msrfix], 0
+        mov [rsi], eax
+        mov [rsi + 4], edx
+        mov edx, 8
+        jmp .did
+.wrmsr: mov eax, [rsi]
+        mov edx, [rsi + 4]
+        lea r10, [.eio]
+        mov [lx_msrfix], r10
+        wrmsr
+        mov qword [lx_msrfix], 0
+        mov edx, 8
+        jmp .did
+.eio:   mov rax, -5             ; EIO: the CPU has no such register, or refused the value
+        pop rbx
+        ret
+.pci:   cmp r8, 0xFFFFFF        ; /dev/pci: 1, 2 or 4 bytes at a place they divide; both
+        ja .inval               ; ports in one call, so no brick comes in between
+        cmp rdx, 4
+        ja .inval
+        lea rcx, [rdx - 1]
+        test rdx, rcx
+        jnz .inval
+        test r8, rcx
+        jnz .inval
+        mov r10, rdx
+        mov eax, r8d
+        and eax, 0xFFFFFC
+        bts eax, 31
+        mov edx, 0xCF8
+        out dx, eax
+        mov edx, r8d
+        and edx, 3
+        add edx, 0xCFC
+        jmp .pw
+.port:  cmp r8, 0xFFFC          ; /dev/port: 1, 2 or 4 bytes
+        ja .inval
+        mov r10, rdx
+        mov edx, r8d            ; the port
+.pw:    cmp r10, 1
+        je .p1
+        cmp r10, 2
+        je .p2
+        cmp r10, 4
+        jne .inval
+        test r9d, r9d
+        jnz .o4
+        in eax, dx
+        mov [rsi], eax
+        jmp .pd
+.o4:    mov eax, [rsi]
+        out dx, eax
+        jmp .pd
+.p2:    test r9d, r9d
+        jnz .o2
+        in ax, dx
+        mov [rsi], ax
+        jmp .pd
+.o2:    mov ax, [rsi]
+        out dx, ax
+        jmp .pd
+.p1:    test r9d, r9d
+        jnz .o1
+        in al, dx
+        mov [rsi], al
+        jmp .pd
+.o1:    mov al, [rsi]
+        out dx, al
+.pd:    mov rdx, r10
+        jmp .did
+.boot:  call lx_bootio          ; rax = the bytes, or an error
+        test rax, rax
+        js .r
+        add [rbx + F_POS], rax
+.r:     pop rbx
+        ret
+
+; lx_hwmap: rax = a physical address. rax = where it shows, uncached, at HW_IO, which
+; shows that address's GiB until the next call. Changes rcx.
+lx_hwmap:
+        mov rcx, rax
+        and rcx, -0x40000000
+        or rcx, 0x9B            ; present, writable, uncached, 1 GiB
+        cmp [lx_hwpdpt], rcx
+        je .on
+        mov [lx_hwpdpt], rcx
+        cmp qword [pml4 + 260 * 8], 0
+        jne .inv
+        push rax
+        lea rax, [lx_hwpdpt]
+        call phys
+        or rax, 3
+        mov [pml4 + 260 * 8], rax
+        pop rax
+.inv:   mov rcx, HW_IO
+        invlpg [rcx]
+.on:    and eax, 0x3FFFFFFF
+        mov rcx, HW_IO
+        add rax, rcx
+        ret
+
+; lx_bootio: /dev/boot, the first part (partition) of the disk the files are on, when
+; that disk has a DOS partition table and the part is EFI or FAT32: on a stick, SlopOS
+; and \files. Whole sectors only, LX_BOOTB bytes at most. r9d = 0 to read, 1 to write;
+; rsi = the program's buffer, rdx = bytes, r8 = the place in the part. The call waits
+; for the disk: rax = the bytes, EAGAIN while a save has the disk.
+lx_bootio:
+        test rdx, rdx
+        jz lx_zero
+        mov rax, rdx
+        or rax, r8
+        test eax, 511
+        jnz lx_einval
+        cmp rdx, LX_BOOTB
+        ja lx_einval
+        cmp dword [lx_ddrive], 0
+        je .eio
+        cmp qword [lx_dnext], 0
+        je .eio                 ; the disk went
+        cmp byte [lx_fbusy], 0
+        jne lx_eagain
+        cmp byte [lx_vbusy], 0
+        jne lx_eagain
+        cmp qword [lx_dwhen], 0
+        jne lx_eagain
+        push r12
+        push r13
+        push r14
+        push r15
+        mov r12, rsi
+        mov r13, rdx
+        mov r14, r8
+        mov r15d, r9d
+        mov byte [lx_fbusy], 1  ; no save starts meanwhile
+        cmp qword [lx_bp1n], 0
+        jne .have
+        xor eax, eax            ; first the partition table, in sector 0
+        xor edx, edx
+        mov r8d, 512
+        call lx_bask
+        jnz .fail
+        cmp word [lx_bbk + 510], 0xAA55
+        jne .none
+        mov al, [lx_bbk + 446 + 4]      ; the first part's type
+        cmp al, 0xEF
+        je .fat
+        cmp al, 0x0C
+        je .fat
+        cmp al, 0x0B
+        jne .none
+.fat:   mov eax, [lx_bbk + 446 + 8]
+        mov [lx_bp1], rax
+        mov eax, [lx_bbk + 446 + 12]
+        mov [lx_bp1n], rax
+        test eax, eax
+        jz .none
+.have:  mov rax, r14
+        shr rax, 9              ; the first sector in the part
+        mov rcx, r13
+        shr rcx, 9
+        add rcx, rax
+        cmp rcx, [lx_bp1n]
+        ja .past
+        add rax, [lx_bp1]
+        mov rdx, rax            ; the sector on the disk
+        test r15d, r15d
+        jz .ask
+        mov rsi, r12            ; a write: the program's bytes first
+        lea rdi, [lx_bbk]
+        mov rcx, r13
+        cld
+        rep movsb
+.ask:   mov eax, r15d
+        mov r8, r13
+        call lx_bask
+        jnz .fail
+        test r15d, r15d
+        jnz .done
+        lea rsi, [lx_bbk]
+        mov rdi, r12
+        mov rcx, r13
+        cld
+        rep movsb
+.done:  mov rax, r13
+.out:   mov byte [lx_fbusy], 0
+        pop r15
+        pop r14
+        pop r13
+        pop r12
+        ret
+.fail:  mov rax, -5             ; EIO
+        jmp .out
+.none:  mov rax, -19            ; ENODEV: no such part
+        jmp .out
+.past:  mov rax, -22            ; EINVAL: past its end
+        jmp .out
+.eio:   mov rax, -5
+        ret
+
+; lx_bask: ask the files' disk itself, past the crypt brick, and wait: eax = 0 to read,
+; 1 to write; rdx = the sector on the disk, r8 = bytes, lx_bbk the memory. ZF = 1 if
+; it went well.
+lx_bask:
+        push rax
+        lea rax, [lx_bbk]
+        call phys
+        mov rcx, rax            ; b = the memory, the disk's until DONE
+        pop rax
+        mov byte [lx_bgot], 0
+        mov byte [lx_braw], 1
+        lea r9, [lx_bdone]
+        mov [lx_dwhen], r9
+        mov esi, [lx_ddrive]
+        add esi, esi
+        or esi, eax             ; n = the disk * 2, plus 1 to write
+        mov edi, DISK
+        call send
+        test eax, eax
+        jnz .no
+.w:     cmp byte [lx_bgot], 0
+        jne .got
+        call lx_sleep
+        jmp .w
+.got:   cmp dword [lx_bst], 0
+        ret
+.no:    mov byte [lx_braw], 0   ; the queue was full
+        mov qword [lx_dwhen], 0
+        or eax, 1               ; ZF = 0
+        ret
+; lx_bdone: the disk did /dev/boot's sectors (eax = 0 if it went well).
+lx_bdone:
+        mov byte [lx_braw], 0
+        mov [lx_bst], eax
+        mov byte [lx_bgot], 1
+        jmp lx_wake
+
 ; /proc/meminfo, stat, loadavg and uptime: written afresh at each read, then read
 ; like a file. What the cpu and mem segments of the desktop's bar read.
 lx_procread:
+        cmp dword [rax + F_A], HW_MEM
+        jae lx_hwread
         push rbx
         push r12
         push r13
@@ -8024,6 +8432,8 @@ nl_pid: sub rax, lx_ofiles
 ; lx_procwrite: a write to a /proc file. Only a netlink socket takes one: a request,
 ; whose type and number lx_pnl answers from the start.
 lx_procwrite:
+        cmp dword [rax + F_A], HW_MEM
+        jae lx_hwwrite
 %ifdef DESK
         cmp dword [rax + F_A], 22
         je lx_vwrite
@@ -10383,6 +10793,8 @@ lx_dask:
 ; lx_done: a disk did what it was asked (n = 0 if it went well, a = which disk). A
 ; failure nobody waited for means the disk went (a stick pulled out): no more saves.
 lx_done:
+        cmp byte [lx_braw], 0   ; /dev/boot asked the disk itself
+        jne .go
         cmp byte [lx_dcr], 0    ; a ciphered place: the crypt brick asked the disk, and
         jne linux.ret           ; its VDONE is the answer
 .go:    mov eax, [rdi + 8]
@@ -14821,6 +15233,11 @@ lx_uname_f:
         LXDEV FT_RAND, "/dev/random"
         LXDEV FT_RAND + 256, "/dev/zero"
         LXDEV FT_DSP, "/dev/dsp"
+        LXDEV FT_PROC + HW_MEM * 256, "/dev/mem"
+        LXDEV FT_PROC + HW_MSR * 256, "/dev/msr"
+        LXDEV FT_PROC + HW_PORT * 256, "/dev/port"
+        LXDEV FT_PROC + HW_BOOT * 256, "/dev/boot"
+        LXDEV FT_PROC + HW_PCI * 256, "/dev/pci"
         LXDEV FT_TTY, "/dev/tty"
         LXDEV FT_PTM, "/dev/ptmx"
         LXDEV FT_DUP, "/dev/stdin"
@@ -15100,8 +15517,15 @@ lx_line:        resb 128        ; a message being put together
 lx_ftxt:        resb 64         ; a crash line's text
 lx_fcr2:        resq 1          ; what a page fault touched
 lx_msrfix:      resq 1          ; where to go on if the next rdmsr faults, 0 for nowhere
+lx_bp1:         resq 1          ; /dev/boot's first sector on the disk
+lx_bp1n:        resq 1          ; and its sectors, 0 until the partition table is read
+lx_bst:         resd 1          ; what the disk said to /dev/boot: 0 if it went well
+lx_braw:        resb 1          ; /dev/boot waits for a DONE, past the crypt brick
+lx_bgot:        resb 1          ; and it came
         alignb 4096
-lx_ntx:         resb NET_TXBUFS * 2048  ; frames out, lent to the card with WIRE
+lx_hwpdpt:      resq 512        ; /dev/mem's window (lx_hwmap): one entry used
+lx_bbk:         resb LX_BOOTB   ; /dev/boot's sectors, lent to the disk
+lx_ntx:        resb NET_TXBUFS * 2048  ; frames out, lent to the card with WIRE
 lx_lobuf:       resb LX_LOS * 2048      ; frames inside this machine (net_lo)
 lx_pds:         resb LX_PROCS * 4096    ; each program's table of page directories
 lx_args:        resb LX_ARGS    ; dd words, dd settings, then the strings

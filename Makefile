@@ -143,7 +143,16 @@ web: slopos-desk.efi build/vars.fd build/webfiles $(DISK)
 	cp build/webfiles build/web/files
 	$(QEMU) -serial stdio
 
+# On SlopOS: build the desk image and put it on the stick SlopOS started from, as
+# EFI/BOOT/BOOTX64.EFI. The one before stays as EFI/BOOT/PREV.EFI. gluon comes from the
+# running system, since build/ stays on Linux.
+install:
+	@[ -f build/gluon ] || [ ! -f /bin/gluon ] || { mkdir -p build; cp /bin/gluon build/gluon; }
+	rm -f slopos-desk.efi   # always fresh: files copied from Linux carry no times
+	$(MAKE) -s slopos-desk.efi
+	tools/fatput --keep PREV.EFI /dev/boot EFI/BOOT/BOOTX64.EFI slopos-desk.efi
+
 clean:
 	rm -rf slopos.efi slopos-bare.efi slopos-desk.efi build
 
-.PHONY: test run window bare desk web clean userland gluon homefiles
+.PHONY: test run window bare desk web clean userland gluon homefiles install
