@@ -10,6 +10,7 @@ segment time     +16 #eeeeee @clock          60
 segment moon     #a5a5f3 /bin/bits-moonphase 1900
 segment cpu      #aaaaaa /bin/bits-cpu 4
 segment mem      #aaaaaa /bin/bits-mem 10
+segment disk     #555555 /bin/bits-disk /home 60
 segment bat      #aaaaaa /bin/bits-battery 30
 blocks     = 1
 bold       = 1

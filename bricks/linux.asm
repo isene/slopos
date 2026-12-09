@@ -15304,6 +15304,7 @@ lx_uname_f:
         LXF EXE, "/bin/bits-cpu", "programs/bits-cpu"
         LXF EXE, "/bin/bits-mem", "programs/bits-mem"
         LXF EXE, "/bin/bits-battery", "programs/bits-battery"
+        LXF EXE, "/bin/bits-disk", "programs/bits-disk"
 %ifdef GLUON
         LXF EXE, "/bin/gluon", "build/gluon"    ; mail, calendar and tasks: make gluon
 %endif

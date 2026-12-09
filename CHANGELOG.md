@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.164 (2026-12-09)
+
+- The strip shows how full the disk is: the `disk` part from
+  chasm-bits, as on the Linux desktop. It runs once a minute.
+
 ## 0.0.163 (2026-12-09)
 
 - The wallpaper gets its text. astro writes it with DejaVu Sans and
