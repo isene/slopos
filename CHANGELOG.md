@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.163 (2026-12-09)
+
+- The wallpaper gets its text. astro writes it with DejaVu Sans and
+  DejaVu Sans Bold, and SlopOS had only DejaVu Sans Mono. Both fonts
+  now come from the Linux that builds SlopOS, through `files.list`.
+
 ## 0.0.162 (2026-12-09)
 
 - A brick can be swapped while SlopOS runs, with no restart:

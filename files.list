@@ -8,4 +8,6 @@
 /usr/bin/ssh             logs in to another machine: ssh user@host
 /usr/bin/ssh-keygen      makes a key pair for ssh
 /etc/fonts/fonts.conf
+/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf        the wallpaper's text (astro)
+/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf   its headings
 build/ca-certificates.crt => /etc/ssl/certs/ca-certificates.crt   the roots TLS trusts: Mozilla's alone
