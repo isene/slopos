@@ -5,7 +5,7 @@ set -u
 cd "$(dirname "$0")/.."
 V=$(grep -o '"[0-9.]*"' types.inc | head -1 | tr -d '"')     # SlopOS's version, as uname -r says it
 nasm -f bin slopos.asm -o slopos.efi || exit 1
-make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/lo build/many build/flood build/unix build/nlink build/crange build/elfs build/aplay build/greet-session build/greet-auth || exit 1
+make -s build/testfiles build/bigmem build/share build/net build/tone build/wall build/churn build/sig build/orphan build/poll build/excl build/alarm build/atcalls build/segv build/edge build/modes build/creds build/chld build/ptyname build/aslr build/secc build/lo build/many build/flood build/unix build/nlink build/crange build/mremap build/elfs build/aplay build/greet-session build/greet-auth || exit 1
 OVMF=/usr/share/OVMF
 T=$(mktemp -d /tmp/slopos-test.XXXX)
 nasm -f bin -dTEST slopos.asm -o "$T/test.efi" || exit 1
@@ -470,6 +470,12 @@ seen "nlink: yyy" && ok "netlink lists the links and their addresses, as Go's ne
 type_line "crange"
 seen "crange: yyy" && ok "close_range closes a range of fds or marks them close-on-exec, as glibc's posix_spawn asks" \
     || bad "close_range closes a range of fds or marks them close-on-exec, as glibc's posix_spawn asks"
+type_line "mremap"
+seen "mremap: yyy" && ok "mremap moves memory with what is in it, to a named place too, as Bun asks for its compiled code" \
+    || bad "mremap moves memory with what is in it, to a named place too, as Bun asks for its compiled code"
+type_line "dash -c 'echo MMA \$(cat /proc/sys/vm/mmap_min_addr)'"
+has "MMA 65536" && ok "/proc/sys/vm/mmap_min_addr says the lowest pages stay empty" \
+    || bad "/proc/sys/vm/mmap_min_addr says the lowest pages stay empty"
 type_line "many"
 seen "many: yy" && ok "50 pipes and 12 TCP connections stay open at once, and each carries its own bytes" \
     || bad "50 pipes and 12 TCP connections stay open at once, and each carries its own bytes"

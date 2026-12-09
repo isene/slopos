@@ -1768,6 +1768,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 21, lx_access, 1
         LXSYS 22, lx_pipe, 1
         LXSYS 24, lx_yield     ; sched_yield
+        LXSYS 25, lx_mremap
         LXSYS 28, lx_madvise
         LXSYS 32, lx_dup
         LXSYS 33, lx_dup2
@@ -2487,6 +2488,75 @@ lx_munmap:                      ; munmap(addr, n): whole 2 MiB pieces go back to
         mov [rcx + P_BRK], rdi
         call lx_clear           ; zeroed again, as the next mmap expects it
         jmp lx_zero
+
+; lx_mremap: mremap(old, old n, new n, flags, new address). Memory moves by a copy to
+; fresh room: at the address given (MREMAP_FIXED), else where mmap would put it. The
+; old room's whole 2 MiB pieces go back to the machine. Room that does not grow stays
+; where it is, unless the call names a place (MREMAP_FIXED) or asks for a move
+; (MREMAP_DONTUNMAP). Room that grows but may not move (no MREMAP_MAYMOVE) gets ENOMEM.
+; Bun moves its compiled code this way before it runs it.
+lx_mremap:
+        test edi, 0xFFF
+        jnz lx_einval
+        lea rsi, [rsi + 0xFFF]
+        and rsi, -0x1000        ; whole pages
+        lea rdx, [rdx + 0xFFF]
+        and rdx, -0x1000
+        jz lx_einval
+        test r10d, 2 | 4        ; MREMAP_FIXED, MREMAP_DONTUNMAP: it moves
+        jnz .move
+        mov rax, rdi
+        cmp rdx, rsi
+        jbe .stay               ; no larger: it stays
+.move:  test r10d, 1            ; MREMAP_MAYMOVE
+        jz lx_take.no
+        mov rax, LX_TOP
+        cmp rdx, rax
+        ja lx_take.no
+        cmp rdi, LX_VIRT        ; the old room lies in the program's own
+        jb lx_einval
+        mov rax, rdi
+        add rax, rsi
+        jc lx_einval
+        mov rcx, LX_STK
+        cmp rax, rcx
+        ja lx_einval
+        push rdi                ; [rsp + 16] the old address
+        push rsi                ; [rsp + 8] its length
+        push rdx                ; [rsp] the new length
+        test r10d, 2            ; MREMAP_FIXED
+        jz .any
+        mov rcx, r8             ; the two rooms may not overlap
+        add rcx, rdx
+        jc .inv
+        cmp r8, rax
+        jae .fix
+        cmp rcx, rdi
+        ja .inv
+.fix:   mov rdi, r8
+        mov rsi, rdx
+        mov r10d, 0x32          ; MAP_FIXED | MAP_ANONYMOUS | MAP_PRIVATE
+        call lx_mfixed
+        jmp .got
+.any:   mov rsi, rdx
+        call lx_take
+.got:   cmp rax, -4096
+        ja .r
+        mov rcx, [rsp]
+        cmp rcx, [rsp + 8]
+        cmova rcx, [rsp + 8]    ; the shorter of the two lengths
+        mov rsi, [rsp + 16]
+        mov rdi, rax
+        rep movsb
+        push rax
+        mov rdi, [rsp + 24]
+        mov rsi, [rsp + 16]
+        call lx_drop
+        pop rax
+.r:     add rsp, 24
+.stay:  ret
+.inv:   add rsp, 24
+        jmp lx_einval
 
 ; ---- Programs ----
 
@@ -15327,6 +15397,7 @@ lx_uname_f:
         LXF EXE, "/bin/unix", "build/unix"      ; a test of Unix socket names
         LXF EXE, "/bin/nlink", "build/nlink"    ; a test of netlink
         LXF EXE, "/bin/crange", "build/crange"  ; a test of close_range
+        LXF EXE, "/bin/mremap", "build/mremap"  ; a test of mremap
         LXF EXE, "/bin/elfs", "build/elfs"      ; a test of program files that lie
 %endif
 %ifdef DESK
@@ -15374,6 +15445,9 @@ lx_uname_f:
         LXF DIR, "/proc"                ; glibc finds the main thread's stack here
         LXF DIR, "/proc/self"
         LXTXT "/proc/self/maps", {"ffe000000-1000000000 rw-p 00000000 00:00 0 [stack]", 10}
+        LXF DIR, "/proc/sys"            ; Bun's compiled code asks where a program may map:
+        LXF DIR, "/proc/sys/vm"         ; without the answer Claude Code does not start
+        LXTXT "/proc/sys/vm/mmap_min_addr", {"65536", 10}
         LXDEV FT_PROC + 0 * 256, "/proc/meminfo"
         LXDEV FT_PROC + 1 * 256, "/proc/stat"
         LXDEV FT_PROC + 2 * 256, "/proc/loadavg"

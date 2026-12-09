@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.171 (2026-12-10)
+
+- Claude Code 2.1.341 starts. It updated itself on SlopOS and then
+  ended with "can't run this executable's compiled code". Its new Bun
+  runs code compiled ahead of time and asks two things first:
+  - `/proc/sys/vm/mmap_min_addr`, to see that the lowest pages stay
+    empty. SlopOS now has the file; its first 2 MiB were always empty.
+  - `mremap`, to move that code to a new place. SlopOS now has the
+    call: memory moves by a copy, to a named place too.
+
 ## 0.0.170 (2026-12-09)
 
 - Saving comes back after a failed save. When a save to the stick
