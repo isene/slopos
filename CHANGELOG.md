@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.166 (2026-12-09)
+
+- The quiet brick puts more unused cards to sleep at boot: a camera's
+  image processor, Intel's GNA and NPU, a card reader, HD audio and
+  any sound card but QEMU's AC97, a USB4 host's two parts, and each
+  xHCI but the one the usb brick drives. On the Dell, measured live,
+  the whole board drew 7.3 W with them asleep and 8.0 W awake.
+- PCI bridges stay awake: asleep, they cut the board by 0.4 W but
+  raised the CPU chip by 0.9 W, which points to something busy.
+
 ## 0.0.165 (2026-12-09)
 
 - Python's `subprocess` starts programs again. It asks glibc to close

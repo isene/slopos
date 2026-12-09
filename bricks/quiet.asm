@@ -1,7 +1,9 @@
 ; quiet: cards that no brick drives still draw power. At START it puts each such card
 ; to sleep (D3hot, the deepest sleep a card enters by itself): a display card that does
 ; not show the screen (a laptop's second GPU), a network card neither the net nor the
-; wifi brick drives, and an NVMe disk (UEFI has read the files by then). It looks at
+; wifi brick drives, an NVMe disk (UEFI has read the files by then), and the kinds in
+; qt_cls: a camera's and an AI chip, a card reader, a sound card, a USB4 host, and each
+; xHCI but the one the usb brick drives. It looks at
 ; bus 0 and the buses under its bridges. Two TICKs later it reads each card back and
 ; says which sleep, which card shows the screen, and which have no power switch. After
 ; that it does nothing. The Intel graphics of Meteor Lake and Arrow Lake show the screen and
@@ -130,9 +132,29 @@ qt_maybe:
         cmp al, 3
         je .display
         mov eax, r10d
-        shr eax, 8
-        cmp eax, 0x0108         ; an NVMe disk
+        shr eax, 8              ; class and subclass
+        lea rdi, [qt_cls]
+        mov ecx, qt_cls_n
+        cld
+        repne scasw
+        je qt_sleep             ; a kind of card no brick drives
+        cmp eax, 0x0401         ; sound: the sound brick drives QEMU's AC97 alone
+        je .sound
+        cmp r10d, 0x0C0340      ; a USB4 (Thunderbolt) host: no brick drives it
         je qt_sleep
+        cmp r10d, 0x0C0330      ; xHCI: the usb brick drives the first on bus 0 with a
+        je .xhci                ; function 0, as it looks in that order
+        ret
+.sound: cmp r8d, 0x24158086
+        jne qt_sleep
+        ret
+.xhci:  cmp ebx, 32
+        jae qt_sleep
+        test r12d, r12d
+        jnz qt_sleep
+        cmp byte [qt_xhci], 0
+        jne qt_sleep
+        mov byte [qt_xhci], 1
         ret
 .net:   cmp r8w, 0x1AF4         ; QEMU's virtio card: the net brick drives it
         je .drv
@@ -958,6 +980,16 @@ qt_noswitch:    db " has no power switch", 0
 qt_rc6m:        db "quiet: graphics RC6 on in ", 0
 qt_rc6n:        db " of 2 GTs; its counter moved 0x", 0
 qt_rc6s:        db " in 7 s (0 = never rested)", 0
+; Kinds of card (class, subclass) no brick drives, each awake for nothing. On the Dell,
+; with these, a USB4 host's two parts, the second xHCI and the sound card asleep, the
+; whole board drew 7.3 W, not 8.0 W.
+qt_cls:         dw 0x0108       ; an NVMe disk (UEFI has read the files by then)
+                dw 0x0403       ; HD audio
+                dw 0x0480       ; a camera's image processor (Intel IPU)
+                dw 0x0880       ; Intel's GNA
+                dw 0x1200       ; an AI accelerator (Intel NPU)
+                dw 0xFF00       ; a card reader, among others
+qt_cls_n        equ ($ - qt_cls) / 2
 qt_apm:         db "quiet: ", 0
 qt_hwpm:        db "quiet: the CPU picks its own speed, saving power", 10
 qt_hwpm_n       equ $ - qt_hwpm
@@ -976,6 +1008,7 @@ qt_app: resd 1                  ; the page they run in
 qt_wait: resb 1                 ; TICKs until the read-back, 0 once done
 qt_gts: resb 1                  ; Intel GTs that took RC6
 qt_nv:  resb 1                  ; the NVIDIA power-off step (qt_nvstep), 0 when none
+qt_xhci: resb 1                 ; 1 once the xHCI the usb brick drives was seen
 qt_nvn: resb 1                  ; TICKs until that step
 qt_nvt: resb 1                  ; TICKs left to wait for the link
 qt_nvi: resd 1                  ; the NVIDIA card's place in qt_list, plus 1, or 0
