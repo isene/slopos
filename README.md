@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.158-blue)
+![Version](https://img.shields.io/badge/version-0.0.159-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -368,7 +368,7 @@ weather fetched over https. Fe2O3 programs are
 Rust, so the brick runs them as static musl builds, made with
 
 ```
-RUSTFLAGS="-C relocation-model=static -C target-feature=+crt-static" \
+RUSTFLAGS="-C relocation-model=static -C target-feature=+crt-static --remap-path-prefix=$HOME=/build" \
     cargo build --release --target x86_64-unknown-linux-musl
 ```
 

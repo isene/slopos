@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.159 (2026-12-09)
+
+- pointer shows pictures sharp in glass. SlopOS's pointer was built
+  before its picture library (glow 0.1.54) stopped needing
+  ImageMagick, which SlopOS does not have, so it drew each picture
+  as coarse colour blocks. pointer is rebuilt with today's glow.
+
 ## 0.0.158 (2026-12-09)
 
 - 0.0.157 was built inside SlopOS and never run. Run now, in the test
