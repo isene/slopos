@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.0.162 (2026-12-09)
+
+- A brick can be swapped while SlopOS runs, with no restart:
+  `tools/swap BRICK` builds `bricks/BRICK.asm` and writes it to the
+  new file `/dev/brick`. The base takes it in between two messages
+  and says "base: brick quiet swapped in".
+  - Ten bricks start afresh, as after a crash. linux and crypt keep
+    their memory as it was, so programs and the ciphered files' keys
+    go on; they get the new message SWAP. A program asleep in a system
+    call finishes it in the old code.
+  - Each brick has 16 KiB of spare memory to grow into. A new linux
+    or crypt must keep its variables where they were: new ones go at
+    the end of its `.bss`. `tools/swap` checks this.
+  - `tools/swap` needs the map of the running build, which
+    `make install` keeps in `build/maps/`. Swapped bricks use a 2 MiB
+    room; once full, restart SlopOS.
+- Any program may swap a brick, as it may write `/dev/mem`. Both must
+  be locked before SlopOS is a daily system.
+
 ## 0.0.161 (2026-12-09)
 
 - A busy core no longer makes the laptop draw 17 W. The firmware

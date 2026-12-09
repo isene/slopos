@@ -110,6 +110,7 @@ bare: slopos-bare.efi build/vars.fd build/files $(DISK)
 	$(QEMU) -nographic
 
 slopos-desk.efi: slopos.asm types.inc bricks.inc bricks/*.asm font.inc programs/* README.md $(ASMTOOLS) build/greet-session build/greet-auth build/slop-greet $(wildcard build/gluon)
+	@mkdir -p build
 	nasm -f bin -dDESK $(if $(wildcard build/gluon),-dGLUON) slopos.asm -o $@
 	@$(FITS)
 
@@ -151,6 +152,7 @@ install:
 	rm -f slopos-desk.efi   # always fresh: files copied from Linux carry no times
 	$(MAKE) -s slopos-desk.efi
 	tools/fatput --keep PREV.EFI /dev/boot EFI/BOOT/BOOTX64.EFI slopos-desk.efi
+	tools/swap --save-map   # so tools/swap can build bricks for it once it runs
 
 clean:
 	rm -rf slopos.efi slopos-bare.efi slopos-desk.efi build

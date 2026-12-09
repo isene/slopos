@@ -269,10 +269,46 @@ linux_sends equ bit(TEXT) | bit(RESUME) | bit(DRIVE) | bit(DISK) | bit(SOUND) | 
 linux_lines equ 0
 linux:  mov eax, [rdi]
         cmp eax, VDONE
-        ja .ret
+        ja .hi
         lea rcx, [lx_on]
         jmp [rcx + rax * 8]
+.hi:    cmp eax, SWAP
+        je lx_swap
 .ret:   ret
+
+; lx_swap: a new linux brick took over, with the old one's memory (tools/swap). Point
+; the base's hooks, the system call table and the CPU's system call entry at this code.
+; A program asleep in a system call finishes it in the old code, which stays.
+lx_swap:
+        mov eax, [current]
+        lea rcx, [lx_caught]
+        mov [catchers + rax * 8], rcx
+        lea rax, [lx_pf]
+        mov [pf_hook], rax
+        lea rax, [lx_preempt]
+        mov [tick_hook], rax
+        call lx_ctfill
+        mov ecx, 0xC0000082     ; LSTAR
+        lea rax, [lx_syscall]
+        mov rdx, rax
+        shr rdx, 32
+        wrmsr
+        ret
+
+; lx_ctfill: the system call table, by number, from lx_calls
+lx_ctfill:
+        lea rsi, [lx_calls]
+.sy:    mov eax, [rsi]
+        cmp eax, -1
+        je .r
+        movzx ecx, ax
+        shr eax, 16
+        mov [lx_cmask + rcx], al
+        mov rdx, [rsi + 4]
+        mov [lx_ctab + rcx * 8], rdx
+        add rsi, 12
+        jmp .sy
+.r:     ret
 lx_on:  dq lx_start, lx_key, linux.ret, linux.ret, linux.ret, lx_fault, lx_run
         dq lx_size, lx_tick, lx_scan, linux.ret, lx_mouse, lx_done, linux.ret, lx_drive
         dq linux.ret, lx_room, lx_frame, linux.ret, lx_sent, linux.ret, linux.ret, lx_vdone
@@ -610,18 +646,7 @@ lx_start:
         mov [pf_hook], rax
         lea rax, [lx_preempt]   ; and a program that runs through a tick lets others run
         mov [tick_hook], rax
-        lea rsi, [lx_calls]     ; the system calls, by number
-.sy:    mov eax, [rsi]
-        cmp eax, -1
-        je .sydone
-        movzx ecx, ax
-        shr eax, 16
-        mov [lx_cmask + rcx], al
-        mov rdx, [rsi + 4]
-        mov [lx_ctab + rcx * 8], rdx
-        add rsi, 12
-        jmp .sy
-.sydone:
+        call lx_ctfill          ; the system calls, by number
         lea rax, [lx_rampd]     ; lx_ram: a page directory for each GiB, under one
         lea rcx, [image]        ; table of its own
         sub rax, rcx
@@ -7873,6 +7898,8 @@ HW_MSR   equ 25
 HW_PORT  equ 26
 HW_BOOT  equ 27
 HW_PCI   equ 28
+HW_BRICK equ 29                 ; /dev/brick: tools/swap writes a new brick here
+LX_SWTXT equ 51                 ; what a read of /dev/brick gives: three hex numbers
 HW_IO    equ 0xFFFF820000000000 ; where /dev/mem shows a GiB, uncached (PML4 slot 260)
 LX_BOOTB equ 65536              ; /dev/boot: the most one call reads or writes
 
@@ -7896,6 +7923,8 @@ lx_hwio:
         je .msr
         cmp ecx, HW_PCI
         je .pci
+        cmp ecx, HW_BRICK
+        je .brick
         test rdx, rdx           ; /dev/mem
         jz .zero
         cmp rdx, 0x100000       ; a MiB at most, all in one GiB of a real address
@@ -8031,6 +8060,49 @@ lx_hwio:
 .o1:    mov al, [rsi]
         out dx, al
 .pd:    mov rdx, r10
+        jmp .did
+.brick: test r9d, r9d           ; /dev/brick: a write is a brick tools/swap built,
+        jz .bread               ; all of it in one call
+        push rdx
+        call brick_swap
+        pop rdx
+        test eax, eax
+        jz .did
+        movsx rax, eax
+        pop rbx
+        ret
+.bread: push rsi                ; a read: this build's stamp, where the next brick
+        push rdx                ; goes, and the room left, in hex
+        lea rdi, [lx_swtxt]
+        mov rax, BUILD_STAMP
+        mov ecx, 16
+        call lx_hex
+        mov al, ' '
+        stosb
+        lea rax, [swap_room]
+        add rax, [swap_used]
+        mov ecx, 16
+        call lx_hex
+        mov al, ' '
+        stosb
+        mov eax, SWAP_ROOM
+        sub rax, [swap_used]
+        mov ecx, 16
+        call lx_hex
+        mov al, 10
+        stosb
+        pop rdx
+        pop rdi                 ; the program's buffer
+        mov ecx, LX_SWTXT
+        sub rcx, r8             ; what is left past the place
+        jbe .zero
+        cmp rdx, rcx
+        cmova rdx, rcx
+        lea rsi, [lx_swtxt]
+        add rsi, r8
+        mov rcx, rdx
+        cld
+        rep movsb
         jmp .did
 .boot:  call lx_bootio          ; rax = the bytes, or an error
         test rax, rax
@@ -14954,6 +15026,7 @@ lx_mode:
         ret
 
 ; ---- Data ----
+%ifndef SWAPPED                 ; tools/swap: a new linux brick keeps the old one's data
         align 4096, db 0        ; the one part of the image the base leaves writable
 lx_data:
 
@@ -15246,6 +15319,7 @@ lx_uname_f:
         LXDEV FT_PROC + HW_PORT * 256, "/dev/port"
         LXDEV FT_PROC + HW_BOOT * 256, "/dev/boot"
         LXDEV FT_PROC + HW_PCI * 256, "/dev/pci"
+        LXDEV FT_PROC + HW_BRICK * 256, "/dev/brick"
         LXDEV FT_TTY, "/dev/tty"
         LXDEV FT_PTM, "/dev/ptmx"
         LXDEV FT_DUP, "/dev/stdin"
@@ -15340,6 +15414,7 @@ lx_fend: dq lx_ram - lx_fend    ; then the files from the boot disk, then the fi
         dq 0, 0, 0              ; with no name of its own
         align 4096, db 0
 lx_data_end:
+%endif
 
 section .bss
         alignb 64
@@ -15529,6 +15604,7 @@ lx_bp1:         resq 1          ; /dev/boot's first sector on the disk
 lx_bp1n:        resq 1          ; and its sectors, 0 until the partition table is read
 lx_bst:         resd 1          ; what the disk said to /dev/boot: 0 if it went well
 lx_braw:        resb 1          ; /dev/boot waits for a DONE, past the crypt brick
+lx_swtxt:       resb 64         ; what a read of /dev/brick gives
 lx_bgot:        resb 1          ; and it came
         alignb 4096
 lx_hwpdpt:      resq 512        ; /dev/mem's window (lx_hwmap): one entry used

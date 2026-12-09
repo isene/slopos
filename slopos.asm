@@ -17,10 +17,18 @@ KLOG     equ 4096               ; bytes of the log of what the base and the bric
 MM_MAX  equ 65536               ; room for UEFI's memory map
 
 %include "types.inc"
+SWAP_ROOM  equ 0x200000         ; room for bricks swapped in while SlopOS runs (tools/swap)
+SWAP_SLACK equ 16384            ; memory each brick has past its own, so one swapped in may grow
+SW_HEAD    equ 80               ; the header a swapped-in brick starts with (brick_swap)
+BUILD_STAMP equ __?UTC_DATE_NUM?__ * 1000000 + __?UTC_TIME_NUM?__ ; this build, for tools/swap
+%ifdef DESK
+[map symbols build/desk.map]    ; the addresses tools/swap builds a brick against
+%endif
 
 %assign NBRICKS 0               ; count the bricks
 %macro BRICK 1-2 0
   %assign %1_id NBRICKS         ; its number, for a brick that must know another's
+%1_no equ NBRICKS               ; the same, in the map for tools/swap
   %assign NBRICKS NBRICKS + 1
 %endmacro
 %include "bricks.inc"
@@ -345,6 +353,8 @@ mw_txt_end:
 ; ---- The loop: take the oldest message and hand it to every brick ----
 bus_loop:
         cli
+        cmp dword [swap_due], 0 ; a brick waits to be swapped in
+        jne swap_apply
         mov eax, [q_head]
         cmp eax, [q_tail]
         jne .take
@@ -402,6 +412,80 @@ bus_loop:
         jmp bus_loop
 .say:   call refuse_say
         jmp .on
+
+; swap_apply: brick swap_due - 1 takes over, as brick_swap took it in: its entry and its
+; manifest from the header, then START with its memory back to zeros, or SWAP with its
+; memory as it was, for it alone. Between two messages, so no brick runs.
+swap_apply:
+        mov ebx, [swap_due]
+        dec ebx
+        mov dword [swap_due], 0
+        mov rsi, [swap_hdr]
+        mov rax, cr0            ; the tables are read-only, as the code is
+        btr rax, 16
+        mov cr0, rax
+        mov rax, [rsi + 32]
+        mov [bricks + rbx * 8], rax
+        mov eax, ebx
+        shl eax, 4
+        mov ecx, [rsi + 56]
+        mov [manifests + rax], ecx
+        mov ecx, [rsi + 60]
+        mov [manifests + rax + 4], ecx
+        mov ecx, [rsi + 64]
+        mov [manifests + rax + 8], ecx
+        mov rax, cr0
+        bts rax, 16
+        mov cr0, rax
+        mov byte [unplugged + rbx], 0
+        mov byte [restarts + rbx], 0
+        call swap_say
+        mov [current], ebx
+        mov dword [wd_ticks], 0
+        call wall
+        sti
+        mov rsi, [swap_hdr]
+        lea rdi, [swap_msg]
+        test byte [rsi + 20], 1 ; its memory kept
+        jnz .go
+        mov qword [catchers + rbx * 8], 0
+        mov rdi, [brick_mem + rbx * 8]
+        mov rcx, [brick_mem + rbx * 8 + 8]
+        sub rcx, rdi
+        xor eax, eax
+        cld
+        rep stosb
+        lea rdi, [start_msg]
+.go:    mov dword [msg], 31     ; no brick hears 31: should the new brick break, the
+        call [bricks + rbx * 8] ; fault path hands the bricks after it nothing old
+        mov dword [current], -1
+        jmp bus_loop
+
+; swap_say: "base: brick NAME swapped in", for brick ebx. Keeps rbx.
+swap_say:
+        lea rsi, [brick_names]
+        mov ecx, ebx
+.f:     movzx eax, byte [rsi]
+        jrcxz .got
+        lea rsi, [rsi + rax + 1]
+        dec ecx
+        jmp .f
+.got:   lea rdi, [sw_line]
+        push rsi
+        lea rsi, [sw_text]
+        mov ecx, 12
+        rep movsb
+        pop rsi
+        movzx ecx, byte [rsi]
+        inc rsi
+        rep movsb
+        lea rsi, [sw_text + 12]
+        mov ecx, 12
+        rep movsb
+        lea rsi, [sw_line]
+        mov rdx, rdi
+        sub rdx, rsi
+        jmp print
 
 ; wall: brick ebx may write its own memory and no other brick's; the one that could
 ; before is read-only again. A stray write into another brick's memory then breaks the
@@ -496,6 +580,62 @@ wall_set:
 .r:     ret
 
 ; ---- What the base offers bricks ----
+
+; brick_swap: take in a brick tools/swap built against this very build: rsi = its bytes
+; (a header of SW_HEAD bytes, then its code), rdx = how many. They go to the swap room
+; now, at the place they were built for; the bus loop lets the brick take over before
+; the next message (swap_apply). Its memory stays where the old one's is.
+; eax = 0, -EINVAL (built for another build or place, or too big), -ENOSPC (the room is
+; full: start SlopOS again), or -EBUSY (a swap waits still). Changes rcx rdx rsi rdi r8.
+brick_swap:
+        cmp dword [swap_due], 0
+        jne .busy
+        cmp rdx, SW_HEAD
+        jb .inval
+        mov rax, 'SLOPBRIK'
+        cmp [rsi], rax
+        jne .inval
+        mov rax, BUILD_STAMP
+        cmp [rsi + 8], rax
+        jne .inval
+        mov eax, [rsi + 16]     ; which brick
+        cmp eax, NBRICKS
+        jae .inval
+        lea rdi, [swap_room]
+        add rdi, [swap_used]
+        cmp [rsi + 24], rdi     ; built for this place
+        jne .inval
+        mov rcx, SWAP_ROOM
+        sub rcx, [swap_used]
+        cmp rdx, rcx
+        ja .full
+        mov rcx, [rsi + 32]     ; its entry, inside what it brings
+        sub rcx, rdi
+        cmp rcx, rdx
+        jae .inval
+        mov r8, [rsi + 48]      ; its memory starts where the old one's does
+        cmp r8, [brick_mem + rax * 8]
+        jne .inval
+        mov r8, [rsi + 40]      ; and ends before the next brick's
+        cmp r8, [brick_mem + rax * 8 + 8]
+        ja .inval
+        mov [swap_hdr], rdi
+        mov rcx, rdx
+        cld
+        rep movsb
+        add rdx, 4095
+        and rdx, -4096
+        add [swap_used], rdx
+        inc eax
+        mov [swap_due], eax
+        xor eax, eax
+        ret
+.busy:  mov eax, -16
+        ret
+.full:  mov eax, -28
+        ret
+.inval: mov eax, -22
+        ret
 
 ; send: put a message on the queue for the bricks that hear its type. A brick may send
 ; only the types its manifest names; the base refuses the rest and says so.
@@ -1412,6 +1552,9 @@ gdtr:   dw 55
 idtr:   dw 48 * 16 - 1
         dq idt
 start_msg:      times 32 db 0   ; START, as the base hands it to a brick started again
+swap_msg:       dd SWAP         ; SWAP, to a brick swapped in with its memory kept
+                times 28 db 0
+sw_text:        db "base: brick  swapped in", 10
 base_broke:
         db 13, 10, "SlopOS: the base broke: CPU fault 0x"
 base_at:
@@ -1466,6 +1609,11 @@ section .bss align=0x200000     ; aligned as the image is, so alignb below is to
 %1_mem:
 section .text
   %include _file
+%1_text_end:                    ; for tools/swap: where its code ends
+section .bss
+        alignb 4096
+        resb SWAP_SLACK         ; room to grow, for a brick swapped in
+section .text
 %ifidn %1, linux
   %define AFTER_BIG
 %endif
@@ -1543,6 +1691,12 @@ mw_line:        resb 48         ; what mw_say says
 tss:            resb 104
 fault_rax:      resq 1          ; rax and rcx when the last fault came
 fault_rcx:      resq 1
+swap_used:      resq 1          ; bytes of the swap room in use
+swap_hdr:       resq 1          ; the header of the brick that waits to take over
+swap_due:       resd 1          ; that brick plus 1, 0 for none
+sw_line:        resb 48         ; what swap_say says
+        alignb 4096
+swap_room:      resb SWAP_ROOM  ; bricks swapped in, one after the other until a restart
         alignb 4096
 pml4:           resq 512        ; our page tables
 pdpt_low:       resq 512
