@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.160 (2026-12-09)
+
+- `tools/powerlab` writes down how SlopOS leaves the hardware: each
+  PCI card's sleep state and link power saving, the CPU's power
+  settings, and the power registers of an Intel screen chip. The
+  lines are shaped as a Linux dump of the same values, so `diff`
+  lists what Linux does and SlopOS does not. It only reads.
+- `dd` takes `iflag=skip_bytes`, as Linux's dd: `skip=` then counts
+  bytes. A CPU setting is at the place of its number in `/dev/msr`,
+  and most numbers are no multiple of 8.
+- Why: on the same Dell, idle, Linux draws 3 W with the chip in its
+  deepest sleep 80% of the time. SlopOS draws 8 to 9 W and the chip
+  never sleeps deeper than its second level.
+
 ## 0.0.159 (2026-12-09)
 
 - pointer shows pictures sharp in glass. SlopOS's pointer was built

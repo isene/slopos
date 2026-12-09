@@ -321,6 +321,9 @@ type_line "dash -c 'echo PCI\$(dd if=/dev/pci bs=4 count=1 status=none | od -An 
 has "PCI 12378086" && has "TSC " && ! lines | grep -qF "TSC 0000000000000000" && has "MSR 1" \
     && ok "/dev/pci and /dev/msr read hardware settings; a register the CPU lacks is an error, not a crash" \
     || bad "/dev/pci and /dev/msr read hardware settings; a register the CPU lacks is an error, not a crash"
+type_line "dash -c 'echo abcdefgh > /tmp/sb; echo SB \$(dd if=/tmp/sb bs=4 iflag=skip_bytes skip=3 count=1 status=none)'"
+has "SB defg" && ok "dd iflag=skip_bytes skips bytes, not blocks" \
+    || bad "dd iflag=skip_bytes skips bytes, not blocks"
 type_line "sh -c 'echo sh is \$0; cat /proc/self/stat'"
 has "sh is sh" && seen_re "[1-9][0-9]* \(cat\) R [1-9][0-9]* .*" \
     && ok "/bin/sh is dash, and /proc/self/stat names the program that reads it" \

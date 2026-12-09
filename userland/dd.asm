@@ -1,6 +1,7 @@
 ; dd: copies bytes from if= (or what comes in) to of= (or the screen), bs= bytes at a time
 ; (512 when not given, at most 1M), count= blocks, after skipping skip= blocks of the input,
-; as Linux's dd. Then it says on stderr how many blocks went in and out, unless status=none.
+; as Linux's dd. With iflag=skip_bytes, skip= counts bytes. Then it says on stderr how many
+; blocks went in and out, unless status=none.
 ; Numbers may end in c (1), w (2), b (512), k or K (1024), M or G.
 ; Build: nasm -f elf64 dd.asm -o dd.o && ld dd.o -o dd
 default rel
@@ -43,7 +44,10 @@ _start:
         mov [outfd], eax
 
 .skip:  mov r14, [skip]
+        cmp byte [sbytes], 0
+        jne .sb
         imul r14, [bs]                  ; bytes to skip
+.sb:
         test r14, r14
         jz .copy
         mov eax, 8                      ; lseek(fd, n, SEEK_CUR) on a file
@@ -209,9 +213,20 @@ option:
         ret
 .sk:    lea rdi, [k_skip]
         call prefix
-        jne .st
+        jne .ifl
         call number
         mov [skip], rax
+        ret
+.ifl:   lea rdi, [k_iflag]              ; iflag=skip_bytes: skip= counts bytes, not blocks
+        call prefix
+        jne .st
+        mov rsi, rax
+        lea rdi, [k_sbytes]
+        call prefix
+        jne badopt
+        cmp byte [rax], 0
+        jne badopt
+        mov byte [sbytes], 1
         ret
 .st:    lea rdi, [k_status]
         call prefix
@@ -316,6 +331,8 @@ k_of:     db "of=", 0
 k_bs:     db "bs=", 0
 k_count:  db "count=", 0
 k_skip:   db "skip=", 0
+k_iflag:  db "iflag=", 0
+k_sbytes: db "skip_bytes", 0
 k_status: db "status=", 0
 k_none:   db "none", 0
 sufs:   db 'c'
@@ -345,7 +362,7 @@ m_num:    db "dd: a number is wrong", 10
 m_num_n   equ $ - m_num
 m_bs:     db "dd: bs is at most 1M", 10
 m_bs_n    equ $ - m_bs
-m_opt:    db "usage: dd [if=FILE] [of=FILE] [bs=N] [count=N] [skip=N] [status=none]", 10
+m_opt:    db "usage: dd [if=FILE] [of=FILE] [bs=N] [count=N] [skip=N] [iflag=skip_bytes] [status=none]", 10
 m_opt_n   equ $ - m_opt
 
 section .bss
@@ -360,6 +377,7 @@ outname: resq 1
 infd:    resd 1
 outfd:   resd 1
 quiet:   resb 1
+sbytes:  resb 1
         alignb 8
 num:     resb 24
 line:    resb 512

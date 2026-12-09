@@ -1,0 +1,130 @@
+#!/bin/dash
+# powerlab [FOLDER]: write down how SlopOS leaves the laptop's hardware, to compare with
+# what another system (Linux, say) leaves on the same laptop. It only reads.
+#
+#   devices.txt  a line per PCI card: its sleep state (D0 is awake) and its link's ASPM bits
+#   msr.txt      the CPU's power settings
+#   mmio.txt     the power registers of an Intel screen chip at 00:02.0
+#
+# The lines are shaped as a Linux dump of the same values, so `diff` shows what differs.
+# Run `watts 20` beside it for the watts and how deep the chip sleeps.
+O=${1:-/tmp/powerlab}
+mkdir -p "$O" || exit 1
+
+# rd4 FILE PLACE: the 4 bytes at PLACE as 8 hex digits, or nothing
+rd4() {
+    set -- $(dd if="$1" bs=4 iflag=skip_bytes skip="$2" count=1 status=none 2>/dev/null | od -An -tx4)
+    echo "$1"
+}
+
+# devices.txt
+while IFS=':. ' read -r b s f cls ven dev; do
+    [ -n "$dev" ] || continue
+    base=$(( (0x$b << 16) | (0x$s << 11) | (0x$f << 8) ))
+    c=$(rd4 /dev/pci $((base + 8)))
+    state=D0 aspm=-
+    st=$(rd4 /dev/pci $((base + 4)))
+    if [ $(( (0x${st:-0} >> 20) & 1 )) = 1 ]; then
+        p=$(rd4 /dev/pci $((base + 0x34)))
+        p=$((0x${p:-0} & 0xfc))
+        n=0
+        while [ $p -ge 64 ] && [ $n -lt 48 ]; do
+            h=$(rd4 /dev/pci $((base + p)))
+            id=$((0x${h:-0} & 0xff))
+            if [ $id = 1 ]; then
+                v=$(rd4 /dev/pci $((base + p + 4)))
+                case $((0x${v:-0} & 3)) in 0) state=D0 ;; 1) state=D1 ;; 2) state=D2 ;; 3) state=D3hot ;; esac
+            elif [ $id = 16 ]; then
+                v=$(rd4 /dev/pci $((base + p + 16)))
+                aspm=$((0x${v:-0} & 3))
+            fi
+            p=$(( (0x${h:-0} >> 8) & 0xfc ))
+            n=$((n + 1))
+        done
+    fi
+    printf '0000:%s:%s.%s %s:%s class=%06x %s aspm=%s\n' "$b" "$s" "$f" "$ven" "$dev" $((0x${c:-0} >> 8)) $state $aspm
+done < /proc/pci > "$O/devices.txt"
+
+# msr.txt
+while read -r r name; do
+    set -- $(dd if=/dev/msr bs=8 iflag=skip_bytes skip=$((r)) count=1 status=none 2>/dev/null | od -An -tx8)
+    if [ -n "$1" ]; then v=0x$1; else v=none; fi
+    printf '0x%04x %-24s %s\n' $((r)) "$name" "$v"
+done > "$O/msr.txt" <<'EOF'
+0x1b APIC_BASE
+0x3a FEATURE_CONTROL
+0x8b MICROCODE
+0xce PLATFORM_INFO
+0xe2 PKG_CST_CONFIG_CONTROL
+0xe4 PMG_IO_CAPTURE_BASE
+0x198 PERF_STATUS
+0x199 PERF_CTL
+0x19a CLOCK_MODULATION
+0x1a0 MISC_ENABLE
+0x1a2 TEMPERATURE_TARGET
+0x1aa MISC_PWR_MGMT
+0x1ad TURBO_RATIO_LIMIT
+0x1b0 ENERGY_PERF_BIAS
+0x1fc POWER_CTL
+0x606 RAPL_POWER_UNIT
+0x60a PKGC3_IRTL
+0x60b PKGC6_IRTL
+0x60c PKGC7_IRTL
+0x610 PKG_POWER_LIMIT
+0x633 PKGC8_IRTL
+0x634 PKGC9_IRTL
+0x635 PKGC10_IRTL
+0x770 PM_ENABLE
+0x771 HWP_CAPABILITIES
+0x772 HWP_REQUEST_PKG
+0x774 HWP_REQUEST
+EOF
+
+# mmio.txt: only for an Intel screen chip
+gid=$(rd4 /dev/pci $((2 << 11)))
+case $gid in
+*8086) ;;
+*) echo "powerlab: wrote devices.txt and msr.txt in $O (no Intel screen chip at 00:02.0)"; exit 0 ;;
+esac
+lo=$(rd4 /dev/pci $(( (2 << 11) + 0x10 )))
+hi=$(rd4 /dev/pci $(( (2 << 11) + 0x14 )))
+win=$(( (0x$hi << 32) | (0x$lo & 0xfffffff0) ))
+{
+    while read -r off name; do
+        printf '0x%06x 0x%s  %s\n' $((off)) "$(rd4 /dev/mem $((win + off)))" "$name"
+    done <<'EOF'
+0xa090 RC_CONTROL (GT rest)
+0xa0ac RC idle time
+0x43208 FBC_CTL
+0x60000 HTOTAL A
+0x6000c VTOTAL A
+0x60420 TRANS_VRR_CTL A
+0x70008 TRANSCONF A
+0x70080 CUR_CTL A
+0x70180 PLANE_CTL 1 A
+0x8f004 DMC HTP
+0x8f074 DMC SSP base
+0xc7200 panel power status
+0xc7204 panel power control
+0xc8250 backlight PWM ctl
+0xc8254 backlight PWM freq
+0xc8258 backlight PWM duty
+0x101084 DMC DC5 count
+0x101088 DMC DC6 count
+0x134154 DMC DC5 count (alt)
+0x134158 DMC DC6 count (alt)
+0x138108 RC6 counter
+0x38a090 media RC_CONTROL
+0x518108 media RC6 counter
+EOF
+    for r in "0x45400 0x45540" "0x60800 0x60960"; do
+        set -- $r
+        printf '\nrange %s-%s\n' "$1" "$2"
+        off=$(($1))
+        while [ $off -lt $(($2)) ]; do
+            printf '0x%06x 0x%s\n' $off "$(rd4 /dev/mem $((win + off)))"
+            off=$((off + 4))
+        done
+    done
+} > "$O/mmio.txt"
+echo "powerlab: wrote devices.txt, msr.txt and mmio.txt in $O"
