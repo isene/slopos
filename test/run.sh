@@ -314,6 +314,13 @@ seen_re "P cpu  [0-9]+ 0 [0-9]+ [1-9][0-9]* 0 0 0 0 0 0" \
     && seen_re "P MemTotal: [1-9][0-9]* kB" \
     && ok "SlopOS writes /proc/stat, uptime, loadavg and meminfo" \
     || bad "SlopOS writes /proc/stat, uptime, loadavg and meminfo"
+type_line "dash -c 'echo x > /tmp/mt; n=\$(date +%s); m=\$(stat -c %Y /tmp/mt); echo MT \$((m > n - 5 && m <= n + 5)) \$(stat -c %Y /bin/bare)'"
+has "MT 1 0" && ok "a file a program makes has a time of change, a built-in file has none" \
+    || bad "a file a program makes has a time of change, a built-in file has none"
+type_line "dash -c 'echo PCI\$(dd if=/dev/pci bs=4 count=1 status=none | od -An -tx4); dd if=/dev/msr bs=8 skip=2 count=1 status=none | od -An -tx8 | sed s/^/TSC/; dd if=/dev/msr bs=8 skip=99999 count=1 status=none; echo MSR \$?'"
+has "PCI 12378086" && has "TSC " && ! lines | grep -qF "TSC 0000000000000000" && has "MSR 1" \
+    && ok "/dev/pci and /dev/msr read hardware settings; a register the CPU lacks is an error, not a crash" \
+    || bad "/dev/pci and /dev/msr read hardware settings; a register the CPU lacks is an error, not a crash"
 type_line "sh -c 'echo sh is \$0; cat /proc/self/stat'"
 has "sh is sh" && seen_re "[1-9][0-9]* \(cat\) R [1-9][0-9]* .*" \
     && ok "/bin/sh is dash, and /proc/self/stat names the program that reads it" \

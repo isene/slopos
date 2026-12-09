@@ -1,7 +1,7 @@
 ; stat: what the system knows about each file named, as Linux's stat. -c FORMAT (or
 ; --format=FORMAT, or --printf=FORMAT without the newline) prints only the parts asked for:
 ; %n name, %s size, %b blocks, %F kind, %a mode in octal, %A mode as rwx, %i inode, %h links,
-; %Y %X %Z times (SlopOS keeps none, so 0), %% a percent sign. -L and -t are taken and dropped.
+; %Y %X %Z the time of change (SlopOS keeps one time; 0 for a built-in file), %% a percent sign. -L and -t are taken and dropped.
 ; Build: nasm -f elf64 stat.asm -o stat.o && ld stat.o -o stat
 default rel
 section .text
@@ -153,17 +153,17 @@ part:   cmp al, 'n'
         jne .t
         mov rax, [st + 16]
         jmp putn
-.t:     cmp al, 'Y'                     ; times: none kept
-        je .zero
+.t:     cmp al, 'Y'                     ; the system keeps one time for all three
+        je .time
         cmp al, 'X'
-        je .zero
+        je .time
         cmp al, 'Z'
-        je .zero
+        je .time
         cmp al, 'o'
         jne .a
         mov rax, [st + 56]
         jmp putn
-.zero:  xor eax, eax
+.time:  mov rax, [st + 88]
         jmp putn
 .a:     cmp al, 'a'
         jne .A

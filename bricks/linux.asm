@@ -6764,7 +6764,15 @@ lx_lseek:                       ; lseek(fd, offset, whence)
         mov [rax + F_POS], rsi
         mov rax, rsi
         ret
-.pipe:  cmp dword [rax + F_TYPE], FT_NULL
+.pipe:  cmp dword [rax + F_TYPE], FT_PROC
+        jne .null
+        cmp dword [rax + F_A], HW_MEM
+        jb .null
+        cmp edx, 1              ; a hardware file: its place is an address
+        jb .set
+        je .cur
+        jmp lx_einval
+.null:  cmp dword [rax + F_TYPE], FT_NULL
         je lx_zero              ; /dev/null stays at 0, as on Linux
         mov rax, -29            ; ESPIPE
         ret

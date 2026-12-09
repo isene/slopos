@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.158 (2026-12-09)
+
+- 0.0.157 was built inside SlopOS and never run. Run now, in the test
+  suite and by hand; two things did not work and do now:
+  - `stat -c %Y` printed 0 for every file, since the `stat` tool had
+    the 0 built in. It prints the file's time of change.
+  - `lseek` refused the hardware files, so `dd skip=` read the wrong
+    place in `/dev/msr`, `/dev/mem`, `/dev/port` and `/dev/pci`.
+- Two new tests: a new file's time, and reads of `/dev/pci` and
+  `/dev/msr` (a register the CPU lacks gives an error).
+
 ## 0.0.157 (2026-12-09)
 
 - SlopOS can install itself. `make install`, run inside SlopOS, builds
