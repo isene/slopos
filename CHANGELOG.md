@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.165 (2026-12-09)
+
+- Python's `subprocess` starts programs again. It asks glibc to close
+  the files the new program should not get, and glibc uses the call
+  `close_range` for that. SlopOS had no such call, so glibc tried to
+  read `/proc/self/fd` instead, found nothing, and reported "No such
+  file or directory" for the program. The linux brick now answers
+  `close_range`, and its table of calls reaches 439.
+
 ## 0.0.164 (2026-12-09)
 
 - The strip shows how full the disk is: the `disk` part from

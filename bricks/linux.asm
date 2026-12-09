@@ -1742,7 +1742,7 @@ lx_ustart:
         dd %1 | (%3 << 16)
         dq %2
 %endmacro
-LX_NSYS equ 320                 ; calls 0 to 319
+LX_NSYS equ 440                 ; calls 0 to 439
 lx_calls:                       ; the Linux system calls answered here
         LXSYS 0, lx_read, 2
         LXSYS 1, lx_write, 2
@@ -1895,6 +1895,7 @@ lx_calls:                       ; the Linux system calls answered here
         LXSYS 316, lx_renameat2, 10
         LXSYS 302, lx_prlimit, 12
         LXSYS 271, lx_ppoll, 13
+        LXSYS 436, lx_crange      ; close_range
         dd -1
 
 lx_zero:
@@ -5399,6 +5400,38 @@ lx_close:                       ; close(fd)
         mov qword [rcx + P_FD + rdx * 8], 0
         mov rdi, rax
         call lx_fput
+        xor eax, eax
+        ret
+
+lx_crange:                      ; close_range(first, last, flags): close fds first to
+        cmp edi, esi            ; last, or mark them to close on execve (CLOSE_RANGE_
+        ja lx_einval            ; CLOEXEC, 4). UNSHARE (2) has nothing to do here. Python's
+        test edx, ~6            ; subprocess needs it: glibc's way round it reads
+        jnz lx_einval           ; /proc/self/fd, which SlopOS has not
+        cmp esi, LX_FDS - 1
+        jbe .last
+        mov esi, LX_FDS - 1
+.last:  push rdx                ; [rsp + 16]: the flags
+        push rsi                ; [rsp + 8]: the last fd
+        push rdi                ; [rsp]: this fd
+.fd:    mov edx, [rsp]
+        cmp edx, [rsp + 8]
+        ja .done
+        mov rcx, [lx_cur]
+        mov rcx, [rcx + P_FILES]
+        mov rax, [rcx + P_FD + rdx * 8]
+        test rax, rax
+        jz .next
+        test byte [rsp + 16], 4
+        jz .close
+        mov byte [rcx + P_CLOEX + rdx], 1
+        jmp .next
+.close: mov qword [rcx + P_FD + rdx * 8], 0
+        mov rdi, rax
+        call lx_fput
+.next:  inc dword [rsp]
+        jmp .fd
+.done:  add rsp, 24
         xor eax, eax
         ret
 
@@ -15284,6 +15317,7 @@ lx_uname_f:
         LXF EXE, "/bin/flood", "build/flood"    ; a test of forged SYNs
         LXF EXE, "/bin/unix", "build/unix"      ; a test of Unix socket names
         LXF EXE, "/bin/nlink", "build/nlink"    ; a test of netlink
+        LXF EXE, "/bin/crange", "build/crange"  ; a test of close_range
         LXF EXE, "/bin/elfs", "build/elfs"      ; a test of program files that lie
 %endif
 %ifdef DESK
