@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.168 (2026-12-09)
+
+- The CPU chip rests deeper: package C6 about 55% of the time, where it
+  never went below C2. The firmware turns on watermark level 0 alone
+  for the screen's plane, so the screen could not wait while memory
+  sleeps, and memory never slept. The quiet brick now turns on levels
+  1 to 5, sized from the latencies the chip reports, twice what i915
+  would set. On the Dell the battery gives 6.5 W, where it gave 7.2 W
+  (8.1 W with port 00:06.0 awake, which 0.0.167 puts to sleep).
+- 0.0.166's "8.0 W to 7.3 W" came from the PSys counter, which reads
+  less than the CPU chip alone on this Dell. The battery showed about
+  0.6 W saved.
+
 ## 0.0.167 (2026-12-09)
 
 - quiet puts a PCI port to sleep once every card behind it sleeps.
