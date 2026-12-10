@@ -149,6 +149,8 @@ nt_give:
         jz .r
         movzx esi, si
         mov edi, SENT
+        xor edx, edx            ; no address: not a card's first word
+        xor r8d, r8d
         call send
         test eax, eax
         jnz .r                  ; lost on a full queue: again at the next interrupt
@@ -286,6 +288,7 @@ nt_start:
         mov edi, SENT
         mov esi, NET_TXBUFS
         mov rdx, [nt_mac]
+        xor r8d, r8d
         call send
         jmp .out
 .off:   mov edx, [nt_io]        ; a queue we cannot use: no network

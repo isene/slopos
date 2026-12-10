@@ -107,11 +107,13 @@ wf_start:
 
 ; wf_conf: the linux brick has read the files (NETS: n = the bytes of /etc/wifi, 0 if
 ; there is none, a = where they are, physical). Keep them, at most WF_CFGMAX. Then, with
-; firmware, wake the card and start that, else let it sleep on. Only the first NETS counts.
+; firmware, wake the card and start that, else let it sleep on. A NETS counts only while
+; the brick waits for one: at boot, and when it tries again after a lost network.
 wf_conf:
         cmp byte [wf_idle], 0
         je wifi.r
         mov byte [wf_idle], 0
+        call wf_fresh
         mov ecx, [rdi + 4]
         cmp ecx, WF_CFGMAX
         jbe .n
@@ -705,7 +707,7 @@ wf_go:  call wf_ready
 ; WF_WAIT TICKs have passed. After that a TICK does nothing.
 wf_tick:
         cmp byte [wf_state], 0
-        je .r
+        je .idle
         push r12
         mov r12, [wf_regs]
         mov eax, [r12 + WF_HWC]
@@ -779,8 +781,65 @@ wf_tick:
         call wf_txt
         call wf_say
         mov byte [wf_state], 0
-        pop r12
+        cmp dword [wf_cfgn], 0
+        je .back                ; no networks saved: nothing to try again for
+        mov eax, [wf_gap]       ; try again after 10 s, then 20, up to 160: a scan costs
+        add eax, eax
+        jnz .gap
+        mov eax, 1000
+.gap:   cmp eax, 16000
+        jbe .set
+        mov eax, 16000
+.set:   mov [wf_gap], eax
+        mov [wf_again], eax
+.back:  xor esi, esi            ; the frames linux lent that the card never answered for
+        xor ecx, ecx            ; go back to it
+.held:  movzx eax, byte [wf_txd + rcx]
+        add esi, eax
+        mov byte [wf_txd + rcx], 0
+        inc ecx
+        cmp ecx, WF_TFDS
+        jb .held
+        test esi, esi
+        jz .gone
+        mov edi, SENT
+        xor edx, edx
+        xor ecx, ecx
+        xor r8d, r8d
+        call send
+.gone:  pop r12
 .r:     ret
+.idle:  cmp dword [wf_again], 0 ; asleep: a TICK is two compares
+        je .r
+        dec dword [wf_again]
+        jnz .r
+        mov byte [wf_idle], 1   ; time to try again: ask linux for /etc/wifi anew (its
+        mov edi, SENT           ; NETS starts the card as at boot)
+        xor esi, esi
+        xor edx, edx
+        xor ecx, ecx
+        mov r8d, 1
+        jmp send
+
+; wf_fresh: forget the last try, so a start after a lost network is as the first one.
+; Keeps rdi.
+wf_fresh:
+        push rdi
+        cld
+        xor eax, eax
+%macro WF_ZERO 2
+        lea rdi, [%1]
+        mov ecx, %2 - %1
+        rep stosb
+%endmacro
+        WF_ZERO wf_ctxt, wf_txb
+        WF_ZERO wf_scan, wf_cfg
+        WF_ZERO wf_pwt, wf_idle
+        WF_ZERO wf_ssid, wf_isup
+        WF_ZERO wf_seq, wf_regs
+        WF_ZERO wf_uerr, wf_gap
+        pop rdi
+        ret
 
 ; wf_errs: print the text at rsi, then the first words of the firmware's error table at
 ; eax in the card's memory: valid, error id, then where and with what it stopped.
@@ -1874,7 +1933,7 @@ wf_keyed:
 ; wf_up: the card is on the network. Tell the linux brick there is a card, with SENT, as
 ; the net brick does: n = the frames it may be lent at once, a = the card's address.
 wf_up:  mov byte [wf_state], WF_ON
-        mov byte [wf_isup], 1
+        mov dword [wf_gap], 0           ; the next loss waits 10 s again
         xor eax, eax
         mov [wf_gpn], rax
         lea rdi, [wf_pn]
@@ -1883,6 +1942,10 @@ wf_up:  mov byte [wf_state], WF_ON
         rep stosq
         mov edi, SENT
         mov esi, NET_TXBUFS
+        cmp byte [wf_isup], 0
+        je .first
+        xor esi, esi                    ; on a network again: linux has its buffers, and
+.first: mov byte [wf_isup], 1           ; the address tells it to ask for an IP address anew
         mov rdx, [wf_mac]
         xor ecx, ecx
         xor r8d, r8d
@@ -2591,4 +2654,6 @@ wf_rxr:         resd 1          ; the next filled buffer to read
 wf_rxw:         resd 1          ; the next entry to give a buffer in
 wf_state:       resb 1          ; 0 idle, 1 starting, 2 alive soon, from 3 in wf_talk
 wf_line:        resb 256        ; a line to print
+wf_gap:         resd 1          ; TICKs between tries to get back on a network, 0 once on one
+wf_again:       resd 1          ; TICKs until the next try, 0 for none
 section .text

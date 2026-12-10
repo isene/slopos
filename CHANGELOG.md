@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.173 (2026-12-10)
+
+- Wifi comes back by itself. When the network sent the card away, or
+  a join failed, the card went to sleep for good. Now the wifi brick
+  tries again after 10 seconds, then 20, 40, up to 160: it asks the
+  linux brick for `/etc/wifi` anew and starts the card as at boot.
+  - The frames the card held go back to the linux brick.
+  - On a network again, the linux brick asks it for an address anew.
+  - With no network saved, nothing is tried.
+
 ## 0.0.172 (2026-12-10)
 
 - Wifi joins on a busy air. The wifi brick had one wait of 20 seconds

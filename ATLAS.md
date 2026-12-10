@@ -77,17 +77,17 @@ crypt keep their memory as it was and get SWAP, so programs and keys survive.
 | usb | 1,751 | the xHCI USB chip: keyboards, mice, hubs, one stick |
 | timer | 217 | the CPU's own timer, else the PIT chip, or the HPET when the PIT stands still: a `TICK` 100 times a second |
 | quiet | 1,187 | cards no brick drives: asleep from the start; RC6 for Intel graphics (0x7Dxx); NVIDIA power cut (D3cold) on one laptop's firmware; started again if it breaks |
-| wifi | 2,594 | Intel wifi cards (iwlwifi): loads the firmware, scans, joins a WPA2 network (`wpa.asm` has the key math); no data path yet |
+| wifi | 2,659 | Intel wifi cards (iwlwifi): loads the firmware, scans, joins a WPA2 network (`wpa.asm` has the key math); no data path yet |
 | disk | 217 | QEMU's virtio disk: `DISK` asks, `DONE` answers |
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | crypt | 824 | a ciphered files' place: asks for the passphrase, makes the keys (PBKDF2, HMAC-SHA1), then AES-256-XTS between linux's `VAULT` and the disk's `DISK` |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 15,743 | Linux programs (below) |
-| net | 317 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
+| linux | 15,747 | Linux programs (below) |
+| net | 320 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 22 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 26,736 lines of assembly. The linux brick is
+The base and the bricks come to 26,808 lines of assembly. The linux brick is
 59% of them.
 
 ### A key press, step by step
@@ -153,9 +153,9 @@ when it ends. `reboot` and `poweroff` wait the same way, then call the base's
 | The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 10869 |
 | Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 11664 |
 | The network | IPv4, TCP and UDP, over frames the net brick carries | 11801 |
-| Waiting on many files | `poll` and `epoll` | 14070 |
-| Device settings | `ioctl` for terminals, the screen and input | 14491 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 14764 |
+| Waiting on many files | `poll` and `epoll` | 14074 |
+| Device settings | `ioctl` for terminals, the screen and input | 14495 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 14768 |
 
 ## Memory
 

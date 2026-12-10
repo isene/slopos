@@ -11817,9 +11817,11 @@ lx_frame:
 lx_sent:
         mov eax, [rdi + 4]
         add [lx_txfree], eax
+        cmp dword [rdi + 24], 1 ; the wifi brick lost its network and tries again: it
+        je lx_nets              ; wants /etc/wifi anew
         cmp byte [lx_neton], 0
         jne .on
-        mov byte [lx_neton], 1
+.card:  mov byte [lx_neton], 1
         mov rax, [rdi + 8]
         mov [lx_mac], eax
         shr rax, 32
@@ -11829,7 +11831,9 @@ lx_sent:
         mov byte [lx_dhst], 1
         mov dword [lx_dhwait], 2000
         jmp dh_ask
-.on:    cmp byte [lx_txwait], 0
+.on:    cmp qword [rdi + 8], 0  ; a card's address again: it is on a network anew, so
+        jne .card               ; ask that one for an address
+        cmp byte [lx_txwait], 0
         jne net_kick
         ret
 
