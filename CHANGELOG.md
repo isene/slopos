@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.182 (2026-12-10)
+
+- A wifi network that goes silent with no goodbye is noticed: the
+  card's firmware counts the beacons it missed, and at 19 in a row
+  the wifi brick stops and joins anew, as it does when it is sent
+  away. Before, it stayed "on" a network that was gone.
+
 ## 0.0.181 (2026-12-10)
 
 - The timer may wake an idle machine 10 times a second, where it was

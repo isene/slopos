@@ -53,6 +53,17 @@ fails = []
 def need(c, what):
     if not c: fails.append(what)
 
+# a network that goes silent: the firmware says how many beacons it missed. At 19 in a row
+# with 4 since anything was heard the brick stops, so a frame out is dropped, not sent
+def missed(row, since):
+    d = bytearray(28); d[4] = 0xF6; d[5] = 3; d[12:16] = struct.pack('<I', since); d[16:20] = struct.pack('<I', row)
+    return rec(2, bytes(d))
+ping = rec(1, eth(bssid, 0x0800, b'x' * 40))
+for row, since, sent in ((18, 18, 1), (25, 2, 1), (19, 4, 0), (40, 40, 0)):
+    r = [e for e in run(0, [missed(row, since), ping]) if e[0] == 'tx']
+    need(len(r) == sent, 'after %d beacons missed in a row, %d since a frame, the brick %s' %
+         (row, since, 'goes on' if sent else 'stops'))
+
 def txcheck(e, n, dst, kind, data, rsn):
     if e[0] != 'tx': need(False, 'frame %d went on the ring' % n); return
     b = e[1]; f = b[32:]

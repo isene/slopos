@@ -1040,6 +1040,8 @@ wf_packet:
 ; at rsi. In state n, from 3, row n - 3 of wf_talk waits for one event. When it comes,
 ; send the row's command, or run its routine (command 0), or stop (both 0).
 wf_event:
+        cmp eax, 0x03F6                 ; the firmware missed the network's beacons
+        je wf_deaf
         movzx ecx, byte [wf_state]
         sub ecx, 3
         jb .r
@@ -2462,6 +2464,22 @@ wf_sent:
         xor ecx, ecx
         xor r8d, r8d
         jmp send
+
+; wf_deaf: the firmware counts the beacons it missed in a row (at 16), and those since
+; it last heard anything from the network (at 12). A network that went away with no
+; goodbye sends nothing more: at 19 and 4, the limits Linux has, stop and join anew.
+wf_deaf:
+        cmp byte [wf_state], WF_ON
+        jne .r
+        cmp dword [rsi + 12], 4
+        jb .r
+        mov eax, [rsi + 16]
+        cmp eax, 19
+        jb .r
+        lea rsi, [wf_silent]
+        jmp wf_fail
+.r:     ret
+wf_silent: db "wifi: the network went silent; beacons missed in a row: ", 0
 
 ; wf_fail: say the text at rsi with the number eax, and stop: the card sleeps.
 wf_fail:
