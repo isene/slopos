@@ -68,7 +68,8 @@ _start:
 .conf:  mov dword [msg], NETS
         mov [msg + 4], ecx
         mov [msg + 8], rsi
-        mov byte [wf_idle], 1
+        mov byte [wf_have], 1           ; a card was found, and it sleeps
+        mov byte [wf_state], 0
         lea rdi, [msg]
         call wifi
         jmp .rec

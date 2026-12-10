@@ -101,6 +101,7 @@ wf_start:
         mov esi, 3
         call wf_power
         mov byte [wf_idle], 1
+        mov byte [wf_have], 1
 .none:  pop r12
         pop rbx
         ret
@@ -110,9 +111,15 @@ wf_start:
 ; firmware, wake the card and start that, else let it sleep on. A NETS counts only while
 ; the brick waits for one: at boot, and when it tries again after a lost network.
 wf_conf:
-        cmp byte [wf_idle], 0
-        je wifi.r
-        mov byte [wf_idle], 0
+        cmp byte [wf_have], 0
+        je wifi.r               ; no card
+        cmp byte [wf_state], 0
+        je .go
+        mov byte [wf_redo], 1   ; starting, or on a network: stop that first. The card
+        mov byte [wf_state], WF_END     ; sleeps at the next TICK and asks for this anew
+        ret
+.go:    mov byte [wf_idle], 0
+        mov dword [wf_again], 0
         call wf_fresh
         mov ecx, [rdi + 4]
         cmp ecx, WF_CFGMAX
@@ -789,7 +796,13 @@ wf_tick:
         call wf_txt
         call wf_say
         mov byte [wf_state], 0
-        cmp dword [wf_cfgn], 0
+        cmp byte [wf_redo], 0
+        je .saved
+        mov byte [wf_redo], 0   ; stopped for a new /etc/wifi: ask for it at the next TICK
+        mov dword [wf_gap], 0
+        mov dword [wf_again], 1
+        jmp .back
+.saved: cmp dword [wf_cfgn], 0
         je .back                ; no networks saved: nothing to try again for
         mov eax, [wf_gap]       ; try again after 10 s, then 20, up to 160: a scan costs
         add eax, eax
@@ -808,14 +821,12 @@ wf_tick:
         inc ecx
         cmp ecx, WF_TFDS
         jb .held
-        test esi, esi
-        jz .gone
-        mov edi, SENT
+        mov edi, SENT           ; with 2 in its third word: off the network
         xor edx, edx
         xor ecx, ecx
-        xor r8d, r8d
+        mov r8d, 2
         call send
-.gone:  pop r12
+        pop r12
 .r:     ret
 .idle:  cmp dword [wf_again], 0 ; asleep: a TICK is two compares
         je .r
@@ -1955,8 +1966,11 @@ wf_up:  mov byte [wf_state], WF_ON
         xor esi, esi                    ; on a network again: linux has its buffers, and
 .first: mov byte [wf_isup], 1           ; the address tells it to ask for an IP address anew
         mov rdx, [wf_mac]
-        xor ecx, ecx
-        xor r8d, r8d
+        lea rax, [wf_ssid]              ; and the network's name, for /dev/wifi: where it
+        call phys                       ; is, and its length in the third word's second byte
+        mov rcx, rax
+        mov r8d, [wf_ssidn]
+        shl r8d, 8
         jmp send
 
 ; wf_wire: the linux brick lends a frame to send (WIRE: n = bytes, a = where, physical),
@@ -2665,4 +2679,6 @@ wf_line:        resb 256        ; a line to print
 wf_gap:         resd 1          ; TICKs between tries to get back on a network, 0 once on one
 wf_again:       resd 1          ; TICKs until the next try, 0 for none
 wf_beat:        resb 1          ; counts the quiet TICKs between looks at the card's registers
+wf_have:        resb 1          ; 1: there is a card
+wf_redo:        resb 1          ; 1: a new /etc/wifi came while busy: stop, then start with it
 section .text

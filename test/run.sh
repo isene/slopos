@@ -450,6 +450,10 @@ type_line "dash -c 'grep -c tsc /proc/power; watts 1; echo WT\$?'"
 has "watts: this CPU counts no power" && seen "WT0" && seen "this core slept, by depth:" \
     && ok "/proc/power lists the CPU's counters and leaves out those it does not have, and watts reads it" \
     || bad "/proc/power lists the CPU's counters and leaves out those it does not have, and watts reads it"
+type_line "dash -c 'wifi; echo WF\$?; cat /dev/wifi; echo WG\$?'"
+has "on no network" && seen "WF0" && seen "WG0" \
+    && ok "with no wifi card, wifi says it is on no network and /dev/wifi reads empty" \
+    || bad "with no wifi card, wifi says it is on no network and /dev/wifi reads empty"
 # GTK 4's library, 12 MB: sha256sum once needed 17 times a file's size, more than half
 # of this machine's 256 MB, and was ended
 G4=/usr/lib/x86_64-linux-gnu/libgtk-4.so.1

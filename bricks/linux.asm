@@ -8002,6 +8002,7 @@ HW_PORT  equ 26
 HW_BOOT  equ 27
 HW_PCI   equ 28
 HW_BRICK equ 29                 ; /dev/brick: tools/swap writes a new brick here
+HW_WIFI  equ 30                 ; /dev/wifi: the network's name; a write joins anew
 LX_SWTXT equ 51                 ; what a read of /dev/brick gives: three hex numbers
 HW_IO    equ 0xFFFF820000000000 ; where /dev/mem shows a GiB, uncached (PML4 slot 260)
 LX_BOOTB equ 65536              ; /dev/boot: the most one call reads or writes
@@ -8028,6 +8029,8 @@ lx_hwio:
         je .pci
         cmp ecx, HW_BRICK
         je .brick
+        cmp ecx, HW_WIFI
+        je .wifi
         test rdx, rdx           ; /dev/mem
         jz .zero
         cmp rdx, 0x100000       ; a MiB at most, all in one GiB of a real address
@@ -8197,7 +8200,7 @@ lx_hwio:
         pop rdx
         pop rdi                 ; the program's buffer
         mov ecx, LX_SWTXT
-        sub rcx, r8             ; what is left past the place
+.text:  sub rcx, r8             ; what is left past the place
         jbe .zero
         cmp rdx, rcx
         cmova rdx, rcx
@@ -8207,6 +8210,27 @@ lx_hwio:
         cld
         rep movsb
         jmp .did
+.wifi:  test r9d, r9d           ; /dev/wifi: a write (of anything) tells the wifi brick
+        jz .wread               ; /etc/wifi anew, and it joins again
+        push rdx
+        call lx_nets
+        pop rdx
+        jmp .did
+.wread: push rsi                ; a read: the name of the network the card is on and a
+        push rdx                ; new line, or nothing when it is on none
+        lea rsi, [lx_wnet]
+        lea rdi, [lx_swtxt]
+        movzx ecx, byte [lx_wnetn]
+        cld
+        rep movsb
+        mov byte [rdi], 10
+        movzx ecx, byte [lx_wnetn]
+        pop rdx
+        pop rdi
+        test ecx, ecx
+        jz .zero
+        inc ecx
+        jmp .text
 .boot:  call lx_bootio          ; rax = the bytes, or an error
         test rax, rax
         js .r
@@ -11817,12 +11841,28 @@ lx_frame:
 lx_sent:
         mov eax, [rdi + 4]
         add [lx_txfree], eax
-        cmp dword [rdi + 24], 1 ; the wifi brick lost its network and tries again: it
+        cmp byte [rdi + 24], 1  ; the wifi brick lost its network and tries again: it
         je lx_nets              ; wants /etc/wifi anew
-        cmp byte [lx_neton], 0
+        cmp byte [rdi + 24], 2  ; the wifi brick is off its network: /dev/wifi is empty
+        jne .is
+        mov byte [lx_wnetn], 0
+.is:    cmp byte [lx_neton], 0
         jne .on
 .card:  mov byte [lx_neton], 1
-        mov rax, [rdi + 8]
+        movzx ecx, byte [rdi + 25]      ; a wifi card says its network's name too, for
+        dec ecx                         ; /dev/wifi: 1 to 32 bytes
+        cmp ecx, 31
+        ja .mac
+        inc ecx
+        mov [lx_wnetn], cl
+        push rdi
+        mov rsi, PHYS
+        add rsi, [rdi + 16]
+        lea rdi, [lx_wnet]
+        cld
+        rep movsb
+        pop rdi
+.mac:   mov rax, [rdi + 8]
         mov [lx_mac], eax
         shr rax, 32
         mov [lx_mac + 4], ax
@@ -15324,6 +15364,7 @@ lx_uname_f:
         LXF EXE, "/bin/env", "build/env"
         LXF EXE, "/bin/ping", "build/ping"      ; does a machine answer?
         LXF EXE, "/bin/watts", "programs/watts" ; a dash script: where the power goes
+        LXF EXE, "/bin/wifi", "programs/wifi"   ; a dash script: which network, and join another
         LXF EXE, "/usr/bin/env", "build/env"   ; where scripts look for it: #!/usr/bin/env
         LXF EXE, "/bin/clear", "build/clear"
         LXF EXE, "/bin/welcome", "build/welcome" ; the first glass says the version, then bare
@@ -15439,6 +15480,7 @@ lx_uname_f:
         LXDEV FT_PROC + HW_BOOT * 256, "/dev/boot"
         LXDEV FT_PROC + HW_PCI * 256, "/dev/pci"
         LXDEV FT_PROC + HW_BRICK * 256, "/dev/brick"
+        LXDEV FT_PROC + HW_WIFI * 256, "/dev/wifi"
         LXDEV FT_TTY, "/dev/tty"
         LXDEV FT_PTM, "/dev/ptmx"
         LXDEV FT_DUP, "/dev/stdin"
@@ -15744,4 +15786,6 @@ lx_ctab:        resq LX_NSYS    ; each system call's handler, or 0
 lx_atb:         resb 256        ; an *at call's path, put after its folder's
 lx_atb2:        resb 256        ; and renameat's second one
 lx_cmask:       resb LX_NSYS    ; and which of its arguments are addresses
+lx_wnet:        resb 33         ; the wifi network's name, as /dev/wifi gives it,
+lx_wnetn:       resb 1          ; and its length: 0 when the card is on none
 section .text

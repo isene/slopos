@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.175 (2026-12-10)
+
+- `wifi` gets you onto a network from inside SlopOS. Alone it tells
+  which network the machine is on and which the last scan heard.
+  `wifi NAME PASSWORD` saves the network first in `/etc/wifi` and
+  joins it at once, with no restart.
+- The bar shows the network's name. It reads the new file `/dev/wifi`
+  once in 30 seconds, which is one small program started each time. A
+  write to that file makes the wifi brick read `/etc/wifi` anew.
+
 ## 0.0.174 (2026-12-10)
 
 - The wifi card is left alone while nothing comes. On the network the

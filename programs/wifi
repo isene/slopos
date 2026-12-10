@@ -1,0 +1,44 @@
+#!/bin/dash
+# wifi: the network SlopOS is on, and how to get onto another.
+#   wifi                  the network it is on, and those the last scan heard
+#   wifi NAME [PASSWORD]  save that network first in /etc/wifi and join it now
+#   wifi again            read /etc/wifi anew and join (after you changed it)
+# /dev/wifi gives the name of the network the card is on; a write to it makes the wifi
+# brick read /etc/wifi anew and join.
+on() {
+    n=
+    read -r n < /dev/wifi 2> /dev/null
+    [ -n "$n" ]
+}
+if [ $# = 0 ]; then
+    if on; then echo "on: $n"; else echo "on no network"; fi
+    heard=
+    nl='
+'
+    dmesg | {
+        while read -r a b c; do
+            case "$a $b $c" in
+            "wifi: the card starts"*) heard= ;;
+            "wifi: network "*) heard="$heard$nl  ${c#network }" ;;
+            esac
+        done
+        [ -n "$heard" ] && echo "heard:$heard"
+    }
+    exit 0
+fi
+if [ "$1" != again ]; then
+    old=$(cat /etc/wifi 2> /dev/null)
+    printf 'name=%s\n' "$1" > /etc/wifi
+    [ -n "$2" ] && printf 'password=%s\n' "$2" >> /etc/wifi
+    [ -n "$old" ] && printf '%s\n' "$old" >> /etc/wifi
+fi
+echo join > /dev/wifi
+i=0
+while [ $i -lt 30 ]; do
+    sleep 1
+    if on; then echo "on: $n"; exit 0; fi
+    i=$((i + 1))
+done
+echo "on no network yet. The wifi brick's last words:"
+dmesg | grep '^wifi: ' | grep -v '^wifi: network ' | tail -n 3
+exit 1
