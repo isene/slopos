@@ -948,6 +948,9 @@ has "flood: yyy" \
 grep -qx "flood: our SYN says window scale 5, and 112000 bytes nobody read were taken" "$T/flood" \
     && ok "a connection SlopOS opens scales its window: 112,000 bytes wait unread, where 64 KiB was the most" \
     || bad "a connection SlopOS opens scales its window: 112,000 bytes wait unread, where 64 KiB was the most ($(grep 'our SYN' "$T/flood"))"
+grep -qx "flood: with nothing acked, SlopOS sent 14600 bytes" "$T/flood" \
+    && ok "a new connection sends ten segments and waits for an answer, where it sent all it had at once" \
+    || bad "a new connection sends ten segments and waits for an answer, where it sent all it had at once ($(grep 'nothing acked' "$T/flood"))"
 grep -qx "flood: our 4 SYNs start at numbers far apart" "$T/flood" \
     && ok "a connection's first sequence number is random, so nobody off the network can guess it" \
     || bad "a connection's first sequence number is random, so nobody off the network can guess it ($(grep 'our 4' "$T/flood"))"

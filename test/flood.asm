@@ -221,6 +221,7 @@ _start:
         mov byte [msg + 9], 'y'
         jmp .no
 .out4:  xor ebx, ebx                    ; ebx = connections on their way
+        mov r14d, -1                    ; the first of them
         mov r12d, 100                   ; tries, 100 ms apart
 .o4:    mov eax, 41                     ; socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0)
         mov edi, 2
@@ -244,7 +245,10 @@ _start:
         cmp dword [buf + 4], 0
         je .c4
         inc ebx
-        cmp ebx, 4
+        cmp ebx, 1
+        jne .o5
+        mov r14d, r13d
+.o5:    cmp ebx, 4
         jb .o4
         jmp .x4
 .c4:    mov eax, 3                      ; none yet: close it, and 100 ms later again
@@ -256,7 +260,21 @@ _start:
         syscall
         dec r12d
         jnz .o4
-.x4:    mov eax, 35                     ; they stay open 6 s: flood.py answers one of them
+.x4:    mov r12d, 40                    ; 100,000 bytes for the first one: flood.py acks
+.w4:    mov eax, 1                      ; none, and counts how many SlopOS sends anyway
+        mov edi, r14d
+        lea rsi, [big]
+        mov edx, 100000
+        syscall
+        test eax, eax
+        jg .s6
+        mov eax, 35
+        lea rdi, [ts]
+        xor esi, esi
+        syscall
+        dec r12d
+        jnz .w4
+.s6:    mov eax, 35                     ; they stay open 6 s: flood.py answers one of them
         lea rdi, [ts6]
         xor esi, esi
         syscall
@@ -308,3 +326,4 @@ cfd:    resd 1
 pfd:    resq 1
 len:    resd 1
 buf:    resb 64
+big:    resb 100000

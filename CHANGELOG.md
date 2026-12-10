@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.183 (2026-12-11)
+
+- An upload stopped after about 88 KB since 0.0.180. With the bigger window SlopOS sent
+  all it had at once, megabytes in one burst, and the network dropped most of it.
+- A connection now sends ten segments first and more as answers come, up to 64 KiB
+  not answered. After a loss it halves that and grows slowly.
+- A lost segment goes out again when three answers in a row ask for it, where SlopOS
+  waited a second for each.
+- On the real card: 2.2 MB up in 2.8 s, where it never finished.
+
 ## 0.0.182 (2026-12-10)
 
 - A wifi network that goes silent with no goodbye is noticed: the

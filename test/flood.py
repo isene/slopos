@@ -15,7 +15,9 @@
 # wait in the queue and the last 2 ACKs are dropped (a full queue of 8 reset 26 of
 # them). The first of our 4 SYNs must say "window scale 5"; it gets a SYN, ACK that
 # scales too, then 112,000 bytes that no program reads, and SlopOS must take them all
-# (with a window of 64 KiB it took 65,536). It prints "flood: sent 20", then what it saw. With no DHCP ask in 20 s it ends with an error.
+# (with a window of 64 KiB it took 65,536). That connection also gets 100,000 bytes to send,
+# to a window of 8 MiB, and none is acked: SlopOS must stop at ten segments (it sent all
+# at once, and a real network dropped most of them). It prints "flood: sent 20", then what it saw. With no DHCP ask in 20 s it ends with an error.
 import random
 import socket
 import struct
@@ -134,7 +136,7 @@ def main() -> None:
     qsyn: set[bytes] = set()  # who got a SYN, ACK from port 11
     qrst = 0
     big = None  # the port of the connection of ours that gets an answer
-    bigseq = took = sent = 0
+    bigseq = took = sent = out = 0
     scale = "none"
     BIG = 112000
     s.settimeout(0.2)
@@ -154,6 +156,9 @@ def main() -> None:
             t += bytes.fromhex("020405b401030307")
             s.sendto(eth(GUEST, ip4(FAR, ME, 6, l4(FAR, ME, 6, t, 16))), to)
         if far and big == f[34:36] and (f[47] & 0x17) == 0x10:
+            n = struct.unpack("!H", f[16:18])[0] - 20 - (f[46] >> 4) * 4
+            if n > 0:
+                out = max(out, (struct.unpack("!I", f[38:42])[0] + n - bigseq) % 2**32)
             took = max(took, (struct.unpack("!I", f[42:46])[0] - 9001) % 2**32)
             sent = max(sent, took)
         if big and len(f) == 60 and f[12:14] == b"\0\0":
@@ -190,6 +195,7 @@ def main() -> None:
     else:
         print("flood: our 4 SYNs start at numbers far apart")
     print("flood: our SYN says window scale %s, and %d bytes nobody read were taken" % (scale, took))
+    print("flood: with nothing acked, SlopOS sent %d bytes" % out)
     four = {"10.0.9.%d" % n for n in (200, 201, 202, 203)}
     if asked & four == {"10.0.9.201"}:
         print("flood: only the SYN with right checksums and IP version got an answer")

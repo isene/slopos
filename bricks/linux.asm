@@ -28,6 +28,7 @@ LX_CHANS equ 128                ; byte channels (pipes, sockets, terminals), 64 
                                 ; 32 to each 2 MiB piece of lx_rings
 LX_BIGC  equ 112                ; from this one on a channel has a ring of LX_BIGN bytes,
 LX_BIGN  equ 0x200000           ; for a TCP connection this machine opened (lx_bigr)
+LX_CWMAX equ 0x10000            ; the most bytes a connection has out, not acked
 LX_WS    equ 5                  ; such a connection counts its window in 32s (window scale)
 LX_PTYS  equ 8                  ; terminals programs can make (/dev/ptmx)
 LX_NB    equ 8                  ; hosts on our own network whose MAC we keep (a power of 2)
@@ -13067,7 +13068,7 @@ net_tcpin:
         bswap eax
         mov ecx, eax
         sub ecx, [rbx + TC_UNA] ; new to us
-        jz .wnd
+        jz .dup
         mov edx, [rbx + TC_NXT]
         sub edx, [rbx + TC_UNA]
         cmp ecx, edx
@@ -13082,7 +13083,17 @@ net_tcpin:
         add [lx_chans + rax + CH_HEAD], ecx
         mov dword [rbx + TC_TRIES], 0
         mov qword [rbx + TC_DUE], 0
+        call tcp_grow
         call lx_wake            ; a writer may wait for room
+        jmp .wnd
+.dup:   test r14d, r14d
+        jnz .wnd
+        test byte [r13 + 13], 3 ; a SYN or FIN is no sign of loss
+        jnz .wnd
+        mov eax, [rbx + TC_NXT]
+        cmp eax, [rbx + TC_UNA]
+        je .wnd                 ; nothing is out
+        call tcp_dup
 .wnd:   movzx eax, word [r13 + 14]
         xchg al, ah
         movzx ecx, byte [rbx + TC_FLAGS + 3]    ; its scale, 0 if none was agreed
@@ -13802,6 +13813,9 @@ tcp_out:
         sub r9d, r10d                           ; not sent yet
         jz .fin
         mov eax, [rbx + TC_WND]
+        call tcp_ix
+        cmp eax, [lx_cwnd + rdx*4]
+        cmova eax, [lx_cwnd + rdx*4]            ; no more than the network took so far
         sub eax, r10d                           ; the room it has left
         jbe .arm
         cmp r9d, eax
@@ -13907,11 +13921,11 @@ tcp_again:
         jne tcp_out
         mov dword [rbx + TC_WND], 1     ; its window is shut: try one byte
         jmp tcp_out
-.data:  cmp r9d, [rbx + TC_MSS]
-        cmova r9d, [rbx + TC_MSS]
-        xor r10d, r10d
-        mov r8d, 0x18
-        call tcp_send
+.data:  call tcp_lost
+        mov eax, [rbx + TC_MSS]
+        mov [lx_cwnd + rdx*4], eax      ; start anew from one segment
+        mov dword [lx_dups + rdx*4], 3  ; and send the next again when this one is acked
+        call tcp_head
         jmp tcp_arm
 .fin:   lea r10d, [rax - 1]
         mov r8d, 0x11
@@ -13985,7 +13999,106 @@ tcp_new:
         pop rax
         pop rdi
         mov dword [rax + TC_STATE], TS_NEW
+        lea rcx, [lx_tcbs]
+        neg rcx
+        add rcx, rax
+        shr rcx, 6
+        mov dword [lx_cwnd + rcx*4], 14600      ; ten segments to start with, as Linux
+        mov dword [lx_ssth + rcx*4], 0x7FFFFFFF
+        mov dword [lx_dups + rcx*4], 0
         ret
+
+; A connection sends no more at once than lx_cwnd says. It starts at ten segments and
+; grows by what each ACK acks; after a loss it is halved and grows a segment per round.
+; Without it a 2 MiB ring went out in one burst, and the network dropped most of it.
+; A loss shows as three ACKs in a row for the same byte: the first segment goes again at
+; once, and so does the next one each time an ACK moves on but not past lx_rec.
+
+; tcp_ix: edx = which connection rbx is. Changes nothing else.
+tcp_ix: lea rdx, [lx_tcbs]
+        neg rdx
+        add rdx, rbx
+        shr rdx, 6
+        ret
+
+; tcp_head: send connection rbx's first segment not acked again.
+tcp_head:
+        mov eax, [rbx + TC_TX]
+        shl eax, 4
+        mov r9d, [lx_chans + rax + CH_TAIL]
+        sub r9d, [lx_chans + rax + CH_HEAD]
+        mov eax, [rbx + TC_NXT]
+        sub eax, [rbx + TC_UNA]
+        cmp r9d, eax
+        cmova r9d, eax
+        test r9d, r9d
+        jz .r                   ; only the FIN is out: its timer sends it
+        cmp r9d, [rbx + TC_MSS]
+        cmova r9d, [rbx + TC_MSS]
+        xor r10d, r10d
+        mov r8d, 0x18
+        call tcp_send
+.r:     ret
+
+; tcp_lost: connection rbx lost a segment: halve what may be out (two segments at
+; least), and note where the loss may reach. Changes rax, rcx, rdx.
+tcp_lost:
+        call tcp_ix
+        mov ecx, [rbx + TC_NXT]
+        mov [lx_rec + rdx*4], ecx
+        sub ecx, [rbx + TC_UNA]
+        shr ecx, 1
+        mov eax, [rbx + TC_MSS]
+        add eax, eax
+        cmp ecx, eax
+        cmovb ecx, eax
+        mov [lx_ssth + rdx*4], ecx
+        mov [lx_cwnd + rdx*4], ecx
+        ret
+
+; tcp_grow: an ACK acked ecx new bytes of connection rbx.
+tcp_grow:
+        call tcp_ix
+        mov esi, edx
+        cmp dword [lx_dups + rsi*4], 3
+        jb .open
+        mov eax, [lx_rec + rsi*4]
+        sub eax, [rbx + TC_UNA]
+        test eax, eax
+        jle .left
+        jmp tcp_head            ; the next one was lost too
+.left:  mov dword [lx_dups + rsi*4], 0
+        ret
+.open:  mov dword [lx_dups + rsi*4], 0
+        mov eax, [lx_cwnd + rsi*4]
+        cmp eax, [lx_ssth + rsi*4]
+        jb .add
+        mov eax, [rbx + TC_MSS]
+        imul rax, rcx
+        xor edx, edx
+        mov ecx, [lx_cwnd + rsi*4]
+        div rcx
+        mov ecx, eax
+        test ecx, ecx
+        jnz .add
+        inc ecx
+.add:   add ecx, [lx_cwnd + rsi*4]
+        cmp ecx, LX_CWMAX
+        jbe .s
+        mov ecx, LX_CWMAX
+.s:     mov [lx_cwnd + rsi*4], ecx
+        ret
+
+; tcp_dup: an ACK with no bytes acked nothing new while bytes are out. The third in a
+; row means a segment was lost: send it again now.
+tcp_dup:
+        call tcp_ix
+        inc dword [lx_dups + rdx*4]
+        cmp dword [lx_dups + rdx*4], 3
+        jne .r
+        call tcp_lost
+        jmp tcp_head
+.r:     ret
 
 ; tcp_connect: connect on a TCP socket: rax = its file, rsi = a sockaddr_in. It sends
 ; a SYN; a nonblocking socket returns EINPROGRESS, others wait for the answer.
@@ -16117,4 +16230,9 @@ lx_oo:          resq LX_TCBS + 1        ; per connection: the stretch kept from 
                                         ; (the last one is lx_tcbrst's, which tcp_oo0 empties too)
 lx_bigr:        resq LX_CHANS - LX_BIGC ; where the big channels' rings are, 0 until first used
 lx_wsin:        resb 1                  ; the window scale + 1 of the SYN tcp_mss last read
+                alignb 4
+lx_cwnd:        resd LX_TCBS + 1        ; per connection: how many bytes may be out, not acked
+lx_ssth:        resd LX_TCBS + 1        ; below this lx_cwnd doubles per round, above it grows slowly
+lx_dups:        resd LX_TCBS + 1        ; ACKs in a row that acked nothing new; 3 or more: a
+lx_rec:         resd LX_TCBS + 1        ; segment was lost, and all up to lx_rec may be too
 section .text
