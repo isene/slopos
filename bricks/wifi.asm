@@ -704,11 +704,19 @@ wf_go:  call wf_ready
 .r:     ret
 
 ; wf_tick: while the firmware starts, read what the card says, until it is set up or
-; WF_WAIT TICKs have passed. After that a TICK does nothing.
+; WF_WAIT TICKs have passed. On the network, read the frames that came.
 wf_tick:
         cmp byte [wf_state], 0
         je .idle
-        push r12
+        cmp byte [wf_state], WF_ON
+        jne .look
+        movzx eax, word [wf_stts]       ; on the network: the card writes into memory how
+        and eax, WF_RBN - 1             ; many buffers it filled. With none new, leave its
+        cmp eax, [wf_rxr]               ; registers alone, so its link may sleep; look at
+        jne .look                       ; them for an error once in 256 TICKs
+        dec byte [wf_beat]
+        jnz .r
+.look:  push r12
         mov r12, [wf_regs]
         mov eax, [r12 + WF_HWC]
         cmp eax, -1
@@ -2656,4 +2664,5 @@ wf_state:       resb 1          ; 0 idle, 1 starting, 2 alive soon, from 3 in wf
 wf_line:        resb 256        ; a line to print
 wf_gap:         resd 1          ; TICKs between tries to get back on a network, 0 once on one
 wf_again:       resd 1          ; TICKs until the next try, 0 for none
+wf_beat:        resb 1          ; counts the quiet TICKs between looks at the card's registers
 section .text

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.174 (2026-12-10)
+
+- The wifi card is left alone while nothing comes. On the network the
+  wifi brick read one of the card's registers and wrote another on
+  every tick, 200 times a second in all. The card already writes into
+  memory how many frames it has delivered, so the brick now reads that
+  and touches the card only for a new frame, and once in 2.5 seconds
+  to look for an error. A card nobody asks can let its link sleep.
+
 ## 0.0.173 (2026-12-10)
 
 - Wifi comes back by itself. When the network sent the card away, or
