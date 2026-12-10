@@ -92,6 +92,15 @@ for i, e in enumerate(r):
 r = run(0, [u(), u(pn=1), u(qos=False, pad=True)])[1:]
 need(r == [('frame', eth(mac, 0x0800, small, peer))] * 2, 'open network: plain frames pass, ciphered ones do not')
 
+# a burst: the card puts several packets in one buffer, each on a 64-byte step, then its
+# end mark; what lies after the mark is left from an earlier use and must not pass
+one = lambda d: pkt(mac, d, qos=False)[3:]
+step = lambda b: b + b'\0' * (-len(b) % 64)
+a3 = [os.urandom(40), os.urandom(700), os.urandom(9)]
+buf = b''.join(step(one(d)) for d in a3) + struct.pack('<I', 0x55550000) + b'\0' * 60 + step(one(small))
+r = run(0, [rec(8, buf)])[1:]
+need(r == [('frame', eth(mac, 0x0800, d, peer)) for d in a3], 'three packets in one buffer all pass, and none after the end mark (%d did)' % len(r))
+
 # /etc/wifi with several networks: which names it knows, and the PMK of the one picked
 cfg = b'name=Alpha\npassword=alphapass1\nname=Open net\nname=Beta\r\npassword=betapassword\r\n\nname=Short\npassword=1234567\nname=Alph\n'
 names = [(b'Alpha', 1), (b'Alph', 1), (b'Alp', 0), (b'Beta', 1), (b'Open net', 1), (b'Gamma', 0), (b'A' * 33, 0),

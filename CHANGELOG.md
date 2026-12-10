@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.177 (2026-12-10)
+
+- Wifi no longer loses frames in a burst. When frames come close
+  together the card puts several of them in one buffer, and the wifi
+  brick read only the first. About half of all pings got no answer on
+  a busy network, and a download crawled. The brick now reads every
+  packet in a buffer, up to the card's end mark.
+
 ## 0.0.176 (2026-12-10)
 
 - roam, the Fe2O3 wifi picker, runs on SlopOS: a list of the networks

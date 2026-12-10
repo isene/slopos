@@ -925,14 +925,42 @@ wf_rx:  push rbx
         dec ebx
         cmp ebx, WF_RBS
         jae .next               ; not one of ours
-        mov rsi, rbx                    ; one packet in each: this card puts no more
-        shl rsi, 12                     ; in a buffer (iwl_pcie_rx_handle_rb)
+        mov rsi, rbx
+        shl rsi, 12
         lea rsi, [wf_rb + rsi]
-        call wf_packet
+        call wf_buffer
         call wf_give
         jmp .next
 .r:     pop rbx
         ret
+
+; wf_buffer: a buffer the card filled, at rsi. In a burst the card puts several packets
+; in one buffer, each starting on a 64-byte step: read them all, up to the card's end
+; mark (0x55550000), an empty length, or the buffer's end. Reading only the first one
+; lost most frames of a burst.
+wf_buffer:
+        mov [wf_rxb], rsi
+        mov dword [wf_rxo], 0
+.pkt:   mov eax, [wf_rxo]
+        cmp eax, 4096 - 8
+        jae .r
+        mov rsi, [wf_rxb]
+        add rsi, rax
+        mov eax, [rsi]
+        cmp eax, 0x55550000
+        je .r
+        and eax, 0x3FFF                 ; the packet's bytes after its first 4
+        cmp eax, 4
+        jb .r
+        add eax, 4 + 63
+        and eax, -64
+        add eax, [wf_rxo]
+        cmp eax, 4096
+        ja .r
+        mov [wf_rxo], eax               ; where the next one starts
+        call wf_packet
+        jmp .pkt
+.r:     ret
 
 ; wf_give: give buffer ebx back to the card. Changes rax rcx rdx.
 wf_give:
@@ -2681,4 +2709,6 @@ wf_again:       resd 1          ; TICKs until the next try, 0 for none
 wf_beat:        resb 1          ; counts the quiet TICKs between looks at the card's registers
 wf_have:        resb 1          ; 1: there is a card
 wf_redo:        resb 1          ; 1: a new /etc/wifi came while busy: stop, then start with it
+wf_rxb:         resq 1                  ; the buffer wf_buffer reads
+wf_rxo:         resd 1                  ; where its next packet starts
 section .text

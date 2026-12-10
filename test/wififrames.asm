@@ -4,7 +4,7 @@
 ; frame the linux brick lends (WIRE), 2 a packet from the card, 4 a state to set, 5 what
 ; /etc/wifi holds (NETS), 6 a network's name to look up there (answer 0xFD, n = 1 if it
 ; is named), 7 the same as the network picked (answer 0xFB: whether a PMK came, whether
-; the file's copy is wiped, then the PMK). Writes
+; the file's copy is wiped, then the PMK), 8 a whole buffer from the card. Writes
 ; each message the brick sends (its type, n, and the frame or the data word), and after
 ; a WIRE the ring entry it filled (0xFE, the frame's length, the TX command, the frame).
 BITS 64
@@ -62,6 +62,8 @@ _start:
         je .known
         cmp al, 7
         je .pick
+        cmp al, 8
+        je .buf
         mov al, [rsi]                   ; 4: the state
         mov [wf_state], al
         jmp .rec
@@ -116,6 +118,18 @@ _start:
         jmp .rec
 .pkt:   lea r12, [regs]
         call wf_packet
+        jmp .rec
+.buf:   lea rdi, [rbuf]                 ; a whole buffer from the card: packets in a row
+        push rcx
+        mov ecx, 4096
+        xor eax, eax
+        rep stosb
+        pop rcx
+        lea rdi, [rbuf]
+        rep movsb
+        lea rsi, [rbuf]
+        lea r12, [regs]
+        call wf_buffer
         jmp .rec
 .wire:  mov dword [msg], WIRE
         mov [msg + 4], ecx
@@ -188,3 +202,4 @@ inp:    resq 1
 ine:    resq 1
 outp:   resq 1
 msg:    resb 32
+rbuf:   resb 4096
