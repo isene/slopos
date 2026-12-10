@@ -4,7 +4,9 @@
 ; frame the linux brick lends (WIRE), 2 a packet from the card, 4 a state to set, 5 what
 ; /etc/wifi holds (NETS), 6 a network's name to look up there (answer 0xFD, n = 1 if it
 ; is named), 7 the same as the network picked (answer 0xFB: whether a PMK came, whether
-; the file's copy is wiped, then the PMK), 8 a whole buffer from the card. Writes
+; the file's copy is wiped, then the PMK), 8 a whole buffer from the card, 9 the scan is
+; over: join the network picked (answer 0xFA: the channel command, then the frame that
+; asks to join). Writes
 ; each message the brick sends (its type, n, and the frame or the data word), and after
 ; a WIRE the ring entry it filled (0xFE, the frame's length, the TX command, the frame).
 BITS 64
@@ -64,6 +66,8 @@ _start:
         je .pick
         cmp al, 8
         je .buf
+        cmp al, 9
+        je .join
         mov al, [rsi]                   ; 4: the state
         mov [wf_state], al
         jmp .rec
@@ -113,6 +117,32 @@ _start:
         stosb
         lea rsi, [wf_pmk]
         mov ecx, 32
+        rep movsb
+        mov [outp], rdi
+        jmp .rec
+.join:  lea r12, [regs]
+        call wf_found
+        call wf_wide
+        mov ebx, [wf_txw]
+        and ebx, WF_TFDS - 1
+        call wf_assoc
+        shl ebx, 11
+        lea rsi, [wf_txb + rbx]
+        movzx ecx, word [rsi + 4]
+        mov rdi, [outp]
+        mov al, 0xFA
+        stosb
+        lea eax, [rcx + 32]
+        mov [rdi], ax
+        add rdi, 2
+        push rsi
+        push rcx
+        lea rsi, [wf_phyx]
+        mov ecx, 32
+        rep movsb
+        pop rcx
+        pop rsi
+        add rsi, 32
         rep movsb
         mov [outp], rdi
         jmp .rec

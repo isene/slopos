@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.179 (2026-12-10)
+
+- Wifi joins the fast way. SlopOS picks the 5 GHz network unless the
+  2.4 GHz one is 15 dB stronger, makes its channel as wide as the
+  network's (up to 80 MHz) and tells the access point it takes the
+  fast rates (802.11n and 802.11ac). A fast join that never gets on
+  is tried the plain way next.
+- Frames the access point packs several to one (A-MSDU) are taken;
+  they were dropped.
+- Measured on the real card: 10 MB came down in 9.1 s, from 10.5 s.
+  The next limit is in SlopOS's own network code, which never lets a
+  server send more than 64 KiB at a time.
+
 ## 0.0.178 (2026-12-10)
 
 - Downloads over wifi are about ten times faster. When one piece of a

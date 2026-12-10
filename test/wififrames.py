@@ -14,7 +14,7 @@ def rec(kind, b): return struct.pack('<BH', kind, len(b)) + b
 def eth(dst, kind, data, src=None): return dst + (src or mac) + struct.pack('>H', kind) + data
 
 def pkt(to, data, kind=0x0800, pn=None, qos=True, pad=False, status=DEC | MIC, mic=8,
-        frm=None, src=None, flags2=0, tid=0, llc=LLC, ds=2, sub=0, htc=False):
+        frm=None, src=None, flags2=0, tid=0, llc=LLC, ds=2, sub=0, htc=False, idx=0, own=None):
     """A frame from the network as the card hands it over: a descriptor, then the frame."""
     fc0 = 0x08 | (0x80 if qos else 0) | sub
     fc1 = ds | (0x40 if pn is not None else 0) | (0x80 if htc else 0)
@@ -25,10 +25,11 @@ def pkt(to, data, kind=0x0800, pn=None, qos=True, pad=False, status=DEC | MIC, m
         p = struct.pack('<Q', pn)[:6]
         h += bytes([p[0], p[1], 0, 0x20]) + p[2:6]
     if pad: h += b'\0\0'; flags2 |= 0x20
+    if own: h += own + struct.pack('>H', 8 + len(data))  # an A-MSDU piece's own to, from, length
     f = h + llc + struct.pack('>H', kind) + data + os.urandom(mic)
     d = bytearray(72)
     d[0:4] = struct.pack('<I', 68 + len(f)); d[4] = 0xC1
-    d[8:10] = struct.pack('<H', len(f)); d[10] = (mic // 2) << 4; d[11] = flags2
+    d[8:10] = struct.pack('<H', len(f)); d[10] = (mic // 2) << 4; d[11] = flags2; d[12] = idx
     d[20:24] = struct.pack('<I', status)
     return rec(2, bytes(d) + f)
 
@@ -43,6 +44,7 @@ def run(rsn, recs):
         t, n = struct.unpack('<BH', o[:3]); o = o[3:]
         if t == 0xFE: out.append(('tx', o[:32 + n])); o = o[32 + n:]
         elif t == FRAME: out.append(('frame', o[:n])); o = o[n:]
+        elif t == 0xFA: out.append(('join', o[:32], o[32:n])); o = o[n:]
         elif t == 0xFB: out.append(('pmk', o[0], o[1], o[2:34])); o = o[34:]
         else: out.append((t, n, o[:8])); o = o[8:]
     return out
@@ -77,7 +79,9 @@ cases = [  # on a network with keys: the packet, and whether it passes
     (u(pn=3, tid=5), 1), (u(pn=3, tid=5), 0), (u(pn=9, tid=9), 0),
     (u(pn=20, status=MIC), 0), (u(pn=21, status=DEC), 0), (u(pn=22, status=DEC | MIC | REPLAY), 0),
     (u(pn=23, status=DEC | MIC | DUP), 0), (u(), 0), (u(pn=24, frm=other), 0),
-    (u(pn=25, flags2=0x40), 0), (u(pn=26, ds=1), 0), (u(pn=27, sub=0x40), 0),
+    (u(pn=25, flags2=0x40), 1), (u(pn=25, flags2=0x40, idx=1), 1), (u(pn=25, flags2=0x40), 0),
+    (u(pn=25, idx=1), 0), (u(pn=26, flags2=0x40, own=mac + other), 1),
+    (u(pn=27, own=mac + other), 0), (u(pn=26, ds=1), 0), (u(pn=27, sub=0x40), 0),
     (u(pn=28, llc=bytes([0xaa, 0xaa, 3, 0, 0, 1])), 0), (u(pn=29, htc=True), 1),
     (pkt(ALL, small, pn=2, kind=0x0806), 1), (pkt(ALL, small, pn=2, kind=0x0806), 0),
     (pkt(ALL, small, pn=3, src=mac), 0), (pkt(other, small, pn=30), 0),
@@ -86,7 +90,7 @@ cases = [  # on a network with keys: the packet, and whether it passes
 r = run(1, [c[0] for c in cases])[1:]
 want = [c for c in cases if c[1]]
 need(len(r) == len(want), 'with keys %d frames pass, not %d' % (len(want), len(r)))
-exp = [eth(mac, 0x0800, small, peer)] * 5 + [eth(ALL, 0x0806, small, peer), eth(mac, 0x0800, big, peer), eth(mac, 0x0800, b'', peer)]
+exp = [eth(mac, 0x0800, small, peer)] * 6 + [eth(mac, 0x0800, small, other), eth(mac, 0x0800, small, peer)] + [eth(ALL, 0x0806, small, peer), eth(mac, 0x0800, big, peer), eth(mac, 0x0800, b'', peer)]
 for i, e in enumerate(r):
     need(i < len(exp) and e == ('frame', exp[i]), 'frame in %d is as on a cable' % i)
 r = run(0, [u(), u(pn=1), u(qos=False, pad=True)])[1:]
@@ -100,6 +104,43 @@ a3 = [os.urandom(40), os.urandom(700), os.urandom(9)]
 buf = b''.join(step(one(d)) for d in a3) + struct.pack('<I', 0x55550000) + b'\0' * 60 + step(one(small))
 r = run(0, [rec(8, buf)])[1:]
 need(r == [('frame', eth(mac, 0x0800, d, peer)) for d in a3], 'three packets in one buffer all pass, and none after the end mark (%d did)' % len(r))
+
+# the join: which of two networks with one name is picked, how wide the channel is made,
+# and what the frame that asks to join says this card can do
+def beacon(ch, sig, ies=b''):
+    b = os.urandom(6)
+    f = bytes([0x80, 0, 0, 0]) + ALL + b + b + bytes(10) + struct.pack('<HH', 100, 1) + bytes([0, 4]) + b'Open'
+    f += bytes([1, 8, 0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c, 3, 1, ch]) + ies
+    d = bytearray(72); d[0:4] = struct.pack('<I', 68 + len(f)); d[4] = 0xC1
+    d[8:10] = struct.pack('<H', len(f)); d[48] = d[49] = sig; d[50] = ch
+    return rec(2, bytes(d) + f)
+HT, VHT = bytes([45, 26]) + bytes(26), bytes([191, 12]) + bytes(12)
+WMM = bytes([221, 4, 0, 0x10, 0x18, 2, 221, 24, 0, 0x50, 0xf2, 2, 1, 1]) + bytes(18)
+htop = lambda ch, sec: bytes([61, 22, ch, sec]) + bytes(20)
+vhtop = lambda c: bytes([192, 5, 1, c, 0, 0, 0])
+def join(aps, n=1):
+    r = run(0, [rec(5, b'name=Open\n'), rec(4, bytes([15]))] + aps + [rec(9, b'')] * n)
+    j = [e for e in r if e[0] == 'join'][-1]
+    ies, f = {}, j[2][28:]
+    while len(f) >= 2: ies[f[0]] = f[2:2 + f[1]]; f = f[2 + f[1]:]
+    return struct.unpack('<IIBBB', j[1][4:15]), ies
+fast = HT + htop(100, 1) + VHT + vhtop(106) + WMM
+phy, ies = join([beacon(6, 50, HT + WMM), beacon(100, 60, fast)])
+need(phy == (2, 100, 0, 2, 1), '5 GHz is picked when it is under 15 dB weaker, 80 MHz wide (%r)' % (phy,))
+need(ies.get(45, b'')[:3] == bytes([0xEF, 0x19, 0x17]) and len(ies[45]) == 26, 'the join frame has HT for 40 MHz')
+need(ies.get(191) == bytes([0xB2, 1, 0x80, 3, 0xFA, 0xFF, 0, 0, 0xFA, 0xFF, 0, 0]), 'and VHT')
+need(ies.get(221) == bytes([0, 0x50, 0xF2, 2, 0, 1, 0]), 'and WMM')
+phy, ies = join([beacon(6, 40, HT + WMM), beacon(100, 60, fast)])
+need(phy == (2, 6, 1, 0, 0), '2.4 GHz is picked when it is 15 dB stronger, 20 MHz wide (%r)' % (phy,))
+need(ies.get(45, b'')[:2] == bytes([0xAD, 0x09]) and 191 not in ies and 221 in ies, 'there the join frame has HT for 20 MHz and no VHT')
+phy, ies = join([beacon(112, 60, HT + htop(112, 3) + VHT + vhtop(106) + WMM)])
+need(phy == (2, 112, 0, 2, 5), 'the top 20 MHz of an 80 MHz channel (%r)' % (phy,))
+phy, ies = join([beacon(36, 60, HT + htop(36, 1) + WMM)])
+need(phy == (2, 36, 0, 1, 0) and 45 in ies and 191 not in ies, 'a 40 MHz network with no VHT (%r)' % (phy,))
+phy, ies = join([beacon(100, 60, HT + htop(100, 1) + VHT + vhtop(106))])
+need(phy == (2, 100, 0, 0, 0) and not {45, 191, 221} & set(ies), 'no WMM: the plain way (%r)' % (phy,))
+phy, ies = join([beacon(100, 60, fast)], 2)
+need(phy == (2, 100, 0, 0, 0) and not {45, 191, 221} & set(ies), 'a join anew after a fast one that never got on is plain (%r)' % (phy,))
 
 # /etc/wifi with several networks: which names it knows, and the PMK of the one picked
 cfg = b'name=Alpha\npassword=alphapass1\nname=Open net\nname=Beta\r\npassword=betapassword\r\n\nname=Short\npassword=1234567\nname=Alph\n'

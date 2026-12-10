@@ -39,7 +39,7 @@ def run(case):
     fails = []
     def need(c, what):
         if not c: fails.append(what)
-    need(st1 == 24, 'state after message 1 is %d' % st1)
+    need(st1 == 25, 'state after message 1 is %d' % st1)
     need(m2f[:2] == b'\x08\x01' and m2f[4:10] == bssid and m2f[10:16] == mac and m2f[16:22] == bssid, 'message 2 head')
     need(m2f[24:32] == bytes([0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e]), 'message 2 LLC')
     e2 = m2f[32:]
@@ -48,14 +48,14 @@ def run(case):
     need(e2[99:] == bytes([48, 20, 1, 0]) + apgc + rsn_ap[8:20] + b'\0\0', 'message 2 RSN element')
     need(mic_ok(kck, e2), 'message 2 MIC')
     if case == 0:
-        need(st3 == 25, 'state after message 3 is %d' % st3)
+        need(st3 == 26, 'state after message 3 is %d' % st3)
         e4 = m4f[32:]
         need(len(e4) == 99 and struct.unpack('>H', e4[5:7])[0] == 0x030A and e4[9:17] == rc3, 'message 4 fields')
         need(e4[17:49] == b'\0' * 32 and mic_ok(kck, e4), 'message 4 nonce and MIC')
         need(ptkx[:16] == struct.pack('<IIII', 1, 1, 0, 2) and ptkx[16:32] == tk and ptkx[32:] == b'\0' * 48, 'pair key command')
         need(gtkx[:16] == struct.pack('<IIII', 1, 1, gid, 0x42) and gtkx[16:32] == gtk and gtkx[32:] == b'\0' * 48, 'group key command')
     else:
-        need(st3 == 27 and n4 == 0, 'bad message 3 stops (state %d, frame %d)' % (st3, n4))
+        need(st3 == 28 and n4 == 0, 'bad message 3 stops (state %d, frame %d)' % (st3, n4))
         need(('MIC' if case == 1 else 'unwrap') in err, 'bad message 3 says why: ' + err.strip())
     return fails
 
