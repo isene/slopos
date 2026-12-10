@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.175-blue)
+![Version](https://img.shields.io/badge/version-0.0.176-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -248,6 +248,11 @@ scan heard. `wifi NAME PASSWORD` saves that network first in
 `/etc/wifi` and joins it at once; `wifi again` joins anew after you
 changed the file by hand. The bar shows the network's name; it reads
 `/dev/wifi`, which is empty while the machine is on no network.
+[roam](https://github.com/isene/roam) does the same in a list: the
+networks the last scan heard, Enter to join one (it asks for a
+password the first time), `f` to forget one. It is roam built with
+`--no-default-features`, which reads these files where Linux's build
+asks NetworkManager.
 
 ![show on SlopOS](img/show.png)
 

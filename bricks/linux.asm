@@ -15312,6 +15312,7 @@ lx_sh:  LXALIAS "/bin/sh", lx_bare      ; dash instead, when the boot disk bring
         LXF EXE, "/bin/show", "programs/show"
         LXF EXE, "/bin/scribe", "programs/scribe"
         LXF EXE, "/bin/pointer", "programs/pointer"
+        LXF EXE, "/bin/roam", "programs/roam"   ; Fe2O3's wifi picker, on /dev/wifi and /etc/wifi
         LXF EXE, "/bin/bareconf", "programs/bareconf"
         LXF EXE, "/bin/glassconf", "programs/glassconf"
         LXF EXE, "/bin/tileconf", "programs/tileconf"

@@ -450,6 +450,10 @@ type_line "dash -c 'grep -c tsc /proc/power; watts 1; echo WT\$?'"
 has "watts: this CPU counts no power" && seen "WT0" && seen "this core slept, by depth:" \
     && ok "/proc/power lists the CPU's counters and leaves out those it does not have, and watts reads it" \
     || bad "/proc/power lists the CPU's counters and leaves out those it does not have, and watts reads it"
+type_line roam
+has "Enter join" && ok "roam, the Fe2O3 wifi picker, draws its list with no NetworkManager" \
+    || bad "roam, the Fe2O3 wifi picker, draws its list with no NetworkManager"
+printf 'q' >&3
 type_line "dash -c 'wifi; echo WF\$?; cat /dev/wifi; echo WG\$?'"
 has "on no network" && seen "WF0" && seen "WG0" \
     && ok "with no wifi card, wifi says it is on no network and /dev/wifi reads empty" \

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.176 (2026-12-10)
+
+- roam, the Fe2O3 wifi picker, runs on SlopOS: a list of the networks
+  the last scan heard, Enter joins one and asks for its password the
+  first time, `f` forgets one. Leaving a network, the radio switch and
+  VPNs are not there yet. It costs nothing while it is closed.
+
 ## 0.0.175 (2026-12-10)
 
 - `wifi` gets you onto a network from inside SlopOS. Alone it tells
