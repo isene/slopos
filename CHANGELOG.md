@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.180 (2026-12-10)
+
+- A connection SlopOS opens can hold 2 MiB on its way in, and tells
+  the other end so (TCP window scale). The most was 64 KiB, which on
+  a line with 30 ms there and back stops at about 16 Mbit/s.
+- Fixed: emptying the spare connection record's kept stretch wrote
+  8 bytes past the end of its table.
+
 ## 0.0.179 (2026-12-10)
 
 - Wifi joins the fast way. SlopOS picks the 5 GHz network unless the

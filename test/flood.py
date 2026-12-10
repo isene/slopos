@@ -13,7 +13,9 @@
 # some 10,000 apart. Then 34 connections to port 11, where nobody accepts, from
 # addresses past the gateway: each SYN must get a SYN, ACK, and no ACK a reset; 32
 # wait in the queue and the last 2 ACKs are dropped (a full queue of 8 reset 26 of
-# them). It prints "flood: sent 20", then what it saw. With no DHCP ask in 20 s it ends with an error.
+# them). The first of our 4 SYNs must say "window scale 5"; it gets a SYN, ACK that
+# scales too, then 112,000 bytes that no program reads, and SlopOS must take them all
+# (with a window of 64 KiB it took 65,536). It prints "flood: sent 20", then what it saw. With no DHCP ask in 20 s it ends with an error.
 import random
 import socket
 import struct
@@ -131,13 +133,37 @@ def main() -> None:
     firsts: dict[bytes, int] = {}  # a SYN's first number, by its port
     qsyn: set[bytes] = set()  # who got a SYN, ACK from port 11
     qrst = 0
+    big = None  # the port of the connection of ours that gets an answer
+    bigseq = took = sent = 0
+    scale = "none"
+    BIG = 112000
     s.settimeout(0.2)
     end = time.time() + 2
-    while time.time() < end:
+    while time.time() < end or (big and took < BIG and time.time() < end + 4):
         try:
             f = s.recv(2048)
         except socket.timeout:
-            continue
+            f = b"\0" * 60
+        far = f[12:14] == b"\x08\x00" and f[23] == 6 and f[26:34] == ME + FAR
+        if far and (f[47] & 0x12) == 2 and big is None:
+            big = f[34:36]
+            bigseq = (struct.unpack("!I", f[38:42])[0] + 1) % 2**32
+            if f[46] == 0x70 and f[58:61] == b"\x01\x03\x03":
+                scale = str(f[61])
+            t = struct.pack("!H", 7) + big + struct.pack("!IIBBHHH", 9000, bigseq, 0x70, 0x12, 65535, 0, 0)
+            t += bytes.fromhex("020405b401030307")
+            s.sendto(eth(GUEST, ip4(FAR, ME, 6, l4(FAR, ME, 6, t, 16))), to)
+        if far and big == f[34:36] and (f[47] & 0x17) == 0x10:
+            took = max(took, (struct.unpack("!I", f[42:46])[0] - 9001) % 2**32)
+            sent = max(sent, took)
+        if big and len(f) == 60 and f[12:14] == b"\0\0":
+            sent = took  # nothing came for 0.2 s: again from its last answer
+        if big and sent < BIG:  # 10 segments at a time
+            for at in range(sent, min(sent + 14000, BIG), 1400):
+                t = struct.pack("!H", 7) + big + struct.pack("!IIBBHHH", 9001 + at, bigseq, 0x50, 0x10, 65535, 0, 0)
+                t += bytes([at // 1400]) * 1400
+                s.sendto(eth(GUEST, ip4(FAR, ME, 6, l4(FAR, ME, 6, t, 16))), to)
+            sent = min(sent + 14000, BIG)
         if f[12:14] == b"\x08\x00" and f[23] == 6 and (f[47] & 0x12) == 0x12:
             asked.add(socket.inet_ntoa(f[30:34]))
         if f[12:14] == b"\x08\x00" and f[23] == 6 and f[34:36] == b"\x00\x0b":
@@ -163,6 +189,7 @@ def main() -> None:
         print("flood: our 4 SYNs start at numbers close together")
     else:
         print("flood: our 4 SYNs start at numbers far apart")
+    print("flood: our SYN says window scale %s, and %d bytes nobody read were taken" % (scale, took))
     four = {"10.0.9.%d" % n for n in (200, 201, 202, 203)}
     if asked & four == {"10.0.9.201"}:
         print("flood: only the SYN with right checksums and IP version got an answer")

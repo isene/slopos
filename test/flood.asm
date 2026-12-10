@@ -10,6 +10,7 @@
 ; It also listens on TCP port 11 and never accepts: flood.py makes 34 connections there.
 ; Beside them a child connects 4 times to 192.0.2.1 port 7, past the gateway, once
 ; DHCP gave an address; flood.py reads the 4 SYNs' first numbers.
+; The child keeps them open 6 s, as flood.py answers one and sends it 112,000 bytes.
 ; It prints "flood: " and a letter a check, y when right and n when not: "flood: yyy"
 ; is right. An alarm ends it after 10 s, should anything hang.
 ; Build: nasm -f elf64 flood.asm -o flood.o && ld flood.o -o flood
@@ -255,7 +256,11 @@ _start:
         syscall
         dec r12d
         jnz .o4
-.x4:    mov eax, 60
+.x4:    mov eax, 35                     ; they stay open 6 s: flood.py answers one of them
+        lea rdi, [ts6]
+        xor esi, esi
+        syscall
+        mov eax, 60
         xor edi, edi
         syscall
 .no:    mov eax, 1
@@ -292,6 +297,7 @@ past:   dw 2, 7 << 8
         db 192, 0, 2, 1
         dq 0
 ts:     dq 0, 100000000
+ts6:    dq 6, 0
 
 section .bss
 lfd:    resd 1

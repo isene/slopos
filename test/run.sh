@@ -933,6 +933,9 @@ grep -qx "flood: only the SYN with right checksums and IP version got an answer"
 has "flood: yyy" \
     && ok "bytes that arrive before the ones in front of them are kept: nobody has to send them twice" \
     || bad "bytes that arrive before the ones in front of them are kept: nobody has to send them twice"
+grep -qx "flood: our SYN says window scale 5, and 112000 bytes nobody read were taken" "$T/flood" \
+    && ok "a connection SlopOS opens scales its window: 112,000 bytes wait unread, where 64 KiB was the most" \
+    || bad "a connection SlopOS opens scales its window: 112,000 bytes wait unread, where 64 KiB was the most ($(grep 'our SYN' "$T/flood"))"
 grep -qx "flood: our 4 SYNs start at numbers far apart" "$T/flood" \
     && ok "a connection's first sequence number is random, so nobody off the network can guess it" \
     || bad "a connection's first sequence number is random, so nobody off the network can guess it ($(grep 'our 4' "$T/flood"))"

@@ -26,6 +26,9 @@ LX_FDS   equ 128                ; open files per program
 LX_FILES equ 1024               ; open files in all
 LX_CHANS equ 128                ; byte channels (pipes, sockets, terminals), 64 KiB each;
                                 ; 32 to each 2 MiB piece of lx_rings
+LX_BIGC  equ 112                ; from this one on a channel has a ring of LX_BIGN bytes,
+LX_BIGN  equ 0x200000           ; for a TCP connection this machine opened (lx_bigr)
+LX_WS    equ 5                  ; such a connection counts its window in 32s (window scale)
 LX_PTYS  equ 8                  ; terminals programs can make (/dev/ptmx)
 LX_NB    equ 8                  ; hosts on our own network whose MAC we keep (a power of 2)
 LX_SECF  equ 16                 ; seccomp filters at once, in all
@@ -9590,11 +9593,92 @@ chan_new:
         je .got
 .nx:    add rcx, 16
         inc eax
-        cmp eax, LX_CHANS
+        cmp eax, LX_BIGC
         jb .f
         mov eax, -1
         ret
 .got:   mov qword [rcx], 0
+        ret
+
+; chan_tcp: the same for the TCP connection rbx this machine opens: a channel with a
+; 2 MiB ring if one is free and there is memory for it, else a small one. A fast line
+; fills 64 KiB many times a second: with a ring that small the other end waits for us
+; most of the time. A connection to this machine itself (127.x.x.x) gets small ones.
+chan_tcp:
+        cmp byte [rbx + TC_RIP], 127
+        je chan_new
+        mov eax, LX_BIGC
+.f:     mov ecx, eax
+        shl ecx, 4
+        mov edx, [lx_chans + rcx + CH_R]
+        or edx, [lx_chans + rcx + CH_W]
+        jnz .nx
+        cmp byte [lx_chtcb + rax], 0
+        je .got
+.nx:    inc eax
+        cmp eax, LX_CHANS
+        jb .f
+        jmp chan_new
+.got:   cmp qword [lx_bigr + rax * 8 - LX_BIGC * 8], 0
+        jne .have
+        push rax
+        call lx_chunk
+        mov rdx, rax
+        pop rax
+        test rdx, rdx
+        jz chan_new
+        mov rcx, PHYS
+        add rdx, rcx
+        mov [lx_bigr + rax * 8 - LX_BIGC * 8], rdx
+.have:  mov ecx, eax
+        shl ecx, 4
+        mov qword [lx_chans + rcx], 0
+        ret
+
+; chan_sweep: the ring of each big channel that nobody has open goes back to the free
+; memory (tcp_free calls it: the connection is the last to let go). Changes nothing.
+chan_sweep:
+        push rax
+        push rcx
+        push rdx
+        mov eax, LX_BIGC
+.f:     mov rdx, [lx_bigr + rax * 8 - LX_BIGC * 8]
+        test rdx, rdx
+        jz .nx
+        mov ecx, eax
+        shl ecx, 4
+        cmp qword [lx_chans + rcx + CH_R], 0    ; readers and writers
+        jne .nx
+        cmp byte [lx_chtcb + rax], 0
+        jne .nx
+        mov qword [lx_bigr + rax * 8 - LX_BIGC * 8], 0
+        mov rcx, PHYS
+        sub rdx, rcx
+        shr rdx, 21
+        bts [lx_free], rdx
+.nx:    inc eax
+        cmp eax, LX_CHANS
+        jb .f
+        pop rdx
+        pop rcx
+        pop rax
+        ret
+
+; chan_at: ecx = a channel. rax = where its ring is, ecx = the ring's size (a power of
+; two). Changes nothing else.
+chan_at:
+        cmp ecx, LX_BIGC
+        jae .big
+        mov eax, ecx
+        shr eax, 5              ; in piece channel / 32, at channel % 32
+        mov rax, [lx_rings + rax * 8]
+        and ecx, 31
+        shl ecx, 16
+        add rax, rcx
+        mov ecx, 0x10000
+        ret
+.big:   mov rax, [lx_bigr + rcx * 8 - LX_BIGC * 8]
+        mov ecx, LX_BIGN
         ret
 
 ; chan_get: ecx = a channel, rdi = where to, rdx = the most bytes. rax = bytes taken.
@@ -9603,21 +9687,17 @@ chan_get:
         mov ebx, ecx
         shl ebx, 4
         add rbx, lx_chans
+        call chan_at            ; the ring, and its size
+        mov rsi, rax
         mov eax, [rbx + CH_TAIL]
         sub eax, [rbx + CH_HEAD]
         cmp rdx, rax
         cmovb rax, rdx          ; rax = how many
-        mov rsi, rcx            ; the ring: in piece channel / 32, at channel % 32
-        shr esi, 5
-        mov rsi, [lx_rings + rsi * 8]
-        and ecx, 31
-        shl ecx, 16
-        add rsi, rcx
-        movzx r8d, word [rbx + CH_HEAD] ; where in it
+        lea r8d, [rcx - 1]
+        and r8d, [rbx + CH_HEAD]        ; where in it
         add [rbx + CH_HEAD], eax
         mov r9, rax
-        mov ecx, 0x10000        ; up to the ring's end, then from its start
-        sub ecx, r8d
+        sub ecx, r8d            ; up to the ring's end, then from its start
         cmp rcx, rax
         cmova rcx, rax
         sub rax, rcx
@@ -9637,22 +9717,17 @@ chan_put:
         mov ebx, ecx
         shl ebx, 4
         add rbx, lx_chans
-        mov eax, [rbx + CH_TAIL]
-        sub eax, [rbx + CH_HEAD]
-        neg eax
-        add eax, 0x10000        ; room
+        call chan_at            ; the ring, and its size
+        mov rdi, rax
+        mov eax, [rbx + CH_HEAD]
+        sub eax, [rbx + CH_TAIL]
+        add eax, ecx            ; room
         cmp rdx, rax
         cmovb rax, rdx
-        mov rdi, rcx            ; the ring, as chan_get finds it
-        shr edi, 5
-        mov rdi, [lx_rings + rdi * 8]
-        and ecx, 31
-        shl ecx, 16
-        add rdi, rcx
-        movzx r8d, word [rbx + CH_TAIL]
+        lea r8d, [rcx - 1]
+        and r8d, [rbx + CH_TAIL]
         add [rbx + CH_TAIL], eax
         mov r9, rax
-        mov ecx, 0x10000
         sub ecx, r8d
         cmp rcx, rax
         cmova rcx, rax
@@ -12876,7 +12951,13 @@ net_tcpin:
         mov [rbx + TC_RCV], eax
         call tcp_oo0
         call tcp_mss
-        mov dword [rbx + TC_STATE], TS_EST
+        mov al, [lx_wsin]       ; it scales windows too: from now on both ends do
+        test al, al
+        jz .nows
+        dec al
+        mov [rbx + TC_FLAGS + 3], al
+        mov byte [rbx + TC_FLAGS + 2], LX_WS
+.nows:  mov dword [rbx + TC_STATE], TS_EST
         mov dword [rbx + TC_TRIES], 0
         mov qword [rbx + TC_DUE], 0
         movzx eax, word [r13 + 14]
@@ -12916,6 +12997,8 @@ net_tcpin:
         call lx_wake            ; a writer may wait for room
 .wnd:   movzx eax, word [r13 + 14]
         xchg al, ah
+        movzx ecx, byte [rbx + TC_FLAGS + 3]    ; its scale, 0 if none was agreed
+        shl eax, cl
         mov [rbx + TC_WND], eax
         test eax, eax           ; a shut window, said by a peer that answers: it is
         jnz .data               ; there, so keep asking at the slowest pace and do
@@ -12997,9 +13080,11 @@ tcp_ookeep:
         shl ecx, 4
         cmp dword [lx_chans + rcx + CH_R], 0
         je .r                   ; the program has closed it
-        mov eax, [lx_chans + rcx + CH_HEAD]
-        sub eax, [lx_chans + rcx + CH_TAIL]
-        add eax, 0x10000        ; the channel's room
+        mov r8d, [lx_chans + rcx + CH_HEAD]
+        sub r8d, [lx_chans + rcx + CH_TAIL]
+        mov ecx, [rbx + TC_RX]
+        call chan_at
+        lea eax, [r8 + rcx]     ; the channel's room
         mov r10d, [r13 + 4]
         bswap r10d              ; the segment's first number
         mov r8d, r10d
@@ -13035,21 +13120,16 @@ tcp_ookeep:
 .set:   mov [lx_oo + r9 * 8], eax
         mov [lx_oo + r9 * 8 + 4], edx
         mov ecx, [rbx + TC_RX]  ; copy it to where it belongs in the ring
-        push rbx
-        mov ebx, ecx
-        shl ebx, 4
-        add r8d, [lx_chans + rbx + CH_TAIL]
-        and r8d, 0xFFFF
-        pop rbx
-        mov rdi, rcx
-        shr edi, 5
-        mov rdi, [lx_rings + rdi * 8]
-        and ecx, 31
-        shl ecx, 16
-        add rdi, rcx
+        mov eax, ecx
+        shl eax, 4
+        add r8d, [lx_chans + rax + CH_TAIL]
+        mov r9d, r8d
+        call chan_at
+        mov rdi, rax
+        lea r8d, [rcx - 1]
+        and r8d, r9d
         mov eax, r14d
-        mov ecx, 0x10000        ; up to the ring's end, then from its start
-        sub ecx, r8d
+        sub ecx, r8d            ; up to the ring's end, then from its start
         cmp ecx, eax
         cmova ecx, eax
         sub eax, ecx
@@ -13209,6 +13289,7 @@ tcp_accept:
         inc edi                 ; their SYN took a number
         mov [rbx + TC_RCV], edi
         call tcp_oo0
+        mov word [rbx + TC_FLAGS + 2], 0        ; a SYN, ACK by cookie agrees no window scale
         add edi, 0xFFFF         ; the room our SYN, ACK told of
         mov [rbx + TC_EDGE], edi
         movzx eax, word [tcp_msss + rdx * 2]
@@ -13366,8 +13447,10 @@ tcp_rstok:
         cmp eax, [rbx + TC_NXT]
         ret
 
-; tcp_mss: take the most bytes per segment from the options of the SYN at r13.
+; tcp_mss: take the most bytes per segment from the options of the SYN at r13, and note
+; its window scale in lx_wsin (0 if it gave none).
 tcp_mss:
+        mov byte [lx_wsin], 0
         movzx ecx, byte [r13 + 12]
         and ecx, 0xF0
         shr ecx, 2
@@ -13382,7 +13465,16 @@ tcp_mss:
         jne .k
         inc rsi
         jmp .o
-.k:     cmp eax, 2              ; MSS
+.k:     cmp eax, 3              ; its window scale: kept + 1 for whoever asked for one
+        jne .m
+        mov al, [rsi + 2]
+        cmp al, 14
+        jbe .ws
+        mov al, 14
+.ws:    inc al
+        mov [lx_wsin], al
+        jmp .skip
+.m:     cmp eax, 2              ; MSS
         jne .skip
         movzx eax, word [rsi + 2]
         xchg al, ah
@@ -13392,6 +13484,7 @@ tcp_mss:
         jbe .set
         mov eax, 1460
 .set:   mov [rbx + TC_MSS], eax
+        jmp .skip
 .r:     ret
 .skip:  movzx eax, byte [rsi + 1]
         test eax, eax
@@ -13460,7 +13553,10 @@ tcp_send:
         lea r11d, [r9 + 20]     ; the TCP length
         test r8b, 2
         jz .ip
-        add r11d, 4             ; a SYN tells our MSS
+        add r11d, 4             ; a SYN tells our MSS,
+        test r8b, 0x10
+        jnz .ip
+        add r11d, 4             ; and one we open, that we scale our window
 .ip:    lea eax, [r11 + 20]
         xchg al, ah
         shl eax, 16
@@ -13497,6 +13593,10 @@ tcp_send:
         jz .fl
         mov eax, 6 << 4
         mov dword [rdi + 20], 0xB4050402        ; MSS 1460
+        test r8b, 0x10
+        jnz .fl
+        mov eax, 7 << 4
+        mov dword [rdi + 24], 0x00030301 | (LX_WS << 24)        ; nothing, then the scale
 .fl:    mov ecx, r8d
         shl ecx, 8
         or eax, ecx
@@ -13527,22 +13627,32 @@ tcp_send:
         ret
 
 ; tcp_window: eax = the window to offer connection rbx: the room in its channel in.
+; Once both ends said they scale windows, the number is the room / 32 (TC_FLAGS + 2 has
+; our shift), so a 2 MiB ring can say all its room.
 tcp_window:
+        push rdx
         mov eax, 0xFFFF         ; a SYN, ACK by cookie (or a reset) has no channel yet:
-        lea rcx, [lx_tcbrst]    ; it offers what a new connection's channel has
-        cmp rbx, rcx
+        xor ecx, ecx
+        lea rdx, [lx_tcbrst]    ; it offers what a new connection's channel has
+        cmp rbx, rdx
         je .w
         mov ecx, [rbx + TC_RX]
-        shl ecx, 4
-        mov eax, [lx_chans + rcx + CH_HEAD]
-        sub eax, [lx_chans + rcx + CH_TAIL]
-        add eax, 0x10000
+        call chan_at
+        mov eax, [rbx + TC_RX]
+        shl eax, 4
+        add ecx, [lx_chans + rax + CH_HEAD]
+        sub ecx, [lx_chans + rax + CH_TAIL]
+        mov eax, ecx            ; the room
+        movzx ecx, byte [rbx + TC_FLAGS + 2]
+        shr eax, cl
         cmp eax, 0xFFFF
         jbe .w
         mov eax, 0xFFFF
-.w:     mov ecx, [rbx + TC_RCV]
-        add ecx, eax
-        mov [rbx + TC_EDGE], ecx
+.w:     mov edx, eax
+        shl edx, cl
+        add edx, [rbx + TC_RCV]
+        mov [rbx + TC_EDGE], edx
+        pop rdx
         ret
 
 ; tcp_peek: copy r9d bytes of connection rbx's channel out, from r10d bytes past its
@@ -13553,15 +13663,11 @@ tcp_peek:
         shl eax, 4
         mov edx, [lx_chans + rax + CH_HEAD]
         add edx, r10d
-        movzx edx, dx
-        mov rsi, rcx            ; the ring, as chan_get finds it
-        shr esi, 5
-        mov rsi, [lx_rings + rsi * 8]
-        and ecx, 31
-        shl ecx, 16
-        add rsi, rcx
-        mov ecx, 0x10000        ; up to the ring's end, then from its start
-        sub ecx, edx
+        call chan_at            ; the ring, and its size
+        mov rsi, rax
+        lea eax, [rcx - 1]
+        and edx, eax
+        sub ecx, edx            ; up to the ring's end, then from its start
         cmp ecx, r9d
         cmova ecx, r9d
         mov eax, r9d
@@ -13766,6 +13872,7 @@ tcp_free:
         mov byte [lx_chtcb + rax], 0
         shl eax, 4
         mov dword [lx_chans + rax + CH_R], 0
+        call chan_sweep         ; the program let go before us: big rings go back
 .z:     mov dword [rbx + TC_STATE], 0
         mov qword [rbx + TC_DUE], 0
         ret
@@ -13822,7 +13929,8 @@ tcp_connect:
         mov eax, [rsi]
         shr eax, 16             ; the port, as the wire has it
         mov [rbx + TC_RPORT], ax
-        call chan_new           ; in
+        mov word [rbx + TC_FLAGS + 2], 0        ; no window scale agreed yet
+        call chan_tcp           ; in
         test eax, eax
         js .full
         mov [rbx + TC_RX], eax
@@ -13830,7 +13938,7 @@ tcp_connect:
         shl ecx, 4
         mov dword [lx_chans + rcx + CH_R], 1
         mov dword [lx_chans + rcx + CH_W], 1
-        call chan_new           ; out
+        call chan_tcp           ; out
         test eax, eax
         js .undo
         mov [rbx + TC_TX], eax
@@ -14219,10 +14327,12 @@ tcp_win:
         cmp dword [rbx + TC_STATE], TS_EST
         jne .r
         mov ecx, [rbx + TC_RX]
-        shl ecx, 4
-        mov eax, [lx_chans + rcx + CH_HEAD]
-        sub eax, [lx_chans + rcx + CH_TAIL]
-        add eax, 0x10000        ; the room now
+        call chan_at
+        mov eax, [rbx + TC_RX]
+        shl eax, 4
+        add ecx, [lx_chans + rax + CH_HEAD]
+        sub ecx, [lx_chans + rax + CH_TAIL]
+        mov eax, ecx            ; the room now
         add eax, [rbx + TC_RCV]
         sub eax, [rbx + TC_EDGE]
         cmp eax, 0x4000
@@ -14640,17 +14750,22 @@ lx_cin: shl ecx, 4              ; ecx = a channel: POLLIN when bytes wait, plus
         or eax, 0x11
 .r:     ret
 lx_cout:
+        push rdx
+        mov edx, ecx
+        call chan_at
+        xchg ecx, edx           ; edx = the ring's size
         shl ecx, 4              ; POLLOUT when there is room, POLLERR when no reader
         mov eax, 8
         cmp dword [lx_chans + rcx + CH_R], 0
         je .r
         mov eax, [lx_chans + rcx + CH_TAIL]
         sub eax, [lx_chans + rcx + CH_HEAD]
-        cmp eax, 0x10000
+        cmp eax, edx
         setb al
         movzx eax, al
         shl eax, 2
-.r:     ret
+.r:     pop rdx
+        ret
 
 ; ---- Device settings ----
 
@@ -15909,5 +16024,8 @@ lx_atb2:        resb 256        ; and renameat's second one
 lx_cmask:       resb LX_NSYS    ; and which of its arguments are addresses
 lx_wnet:        resb 33         ; the wifi network's name, as /dev/wifi gives it,
 lx_wnetn:       resb 1          ; and its length: 0 when the card is on none
-lx_oo:          resq LX_TCBS            ; per connection: the stretch kept from past a gap
+lx_oo:          resq LX_TCBS + 1        ; per connection: the stretch kept from past a gap
+                                        ; (the last one is lx_tcbrst's, which tcp_oo0 empties too)
+lx_bigr:        resq LX_CHANS - LX_BIGC ; where the big channels' rings are, 0 until first used
+lx_wsin:        resb 1                  ; the window scale + 1 of the SYN tcp_mss last read
 section .text
