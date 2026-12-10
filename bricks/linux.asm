@@ -374,7 +374,46 @@ lx_tick:                        ; wake the programs whose time has come
         lea rdx, [lx_procs + LX_PROCS * P_SIZE]
         cmp rcx, rdx
         jb .p
+        call lx_tneed
         jmp lx_kick
+
+; lx_tneed: tell the timer when this brick needs its next TICK: in 10 ms while a program
+; can run, else when the first sleeper, alarm or resend is due. With nothing due the
+; timer may take its longest period.
+lx_tneed:
+        mov rax, [lx_now]
+        lea r8, [rax + 10000]   ; the first thing due
+        lea rcx, [lx_procs]
+        lea rdx, [lx_procs + LX_PROCS * P_SIZE]
+.p:     cmp dword [rcx + P_STATE], RUN
+        je .now
+        cmp dword [rcx + P_STATE], SLEEP
+        jne .n
+        mov r9, [rcx + P_WAKE]
+        call .min
+.n:     add rcx, P_SIZE
+        cmp rcx, rdx
+        jb .p
+        mov r9, [lx_tcpdue]
+        call .min
+        mov r9, [lx_dnext]
+        call .min
+        mov r9, [lx_anext]
+        call .min
+        mov r9, [lx_dhdue]
+        call .min
+        sub r8, rax
+        ja .ms
+.now:   mov r8d, 10
+.ms:    mov eax, 10
+        cmp r8, rax
+        cmova eax, r8d
+        jmp tick_want
+.min:   test r9, r9             ; 0: not set
+        jz .m
+        cmp r9, r8
+        cmovb r8, r9
+.m:     ret
 
 lx_key:                         ; a typed key, for whoever reads the console
 %ifdef TEST
@@ -1012,6 +1051,8 @@ lx_kick:                        ; if a program can run, run them again after the
         jb .f
 .r:     ret
 .go:    mov byte [lx_rpend], 1
+        mov eax, 10             ; a program runs: the timer ticks every 10 ms
+        call tick_want
         mov edi, RESUME
         xor esi, esi
         jmp send
@@ -8006,6 +8047,7 @@ HW_BOOT  equ 27
 HW_PCI   equ 28
 HW_BRICK equ 29                 ; /dev/brick: tools/swap writes a new brick here
 HW_WIFI  equ 30                 ; /dev/wifi: the network's name; a write joins anew
+HW_TICK  equ 31                 ; /dev/tick: the timer's longest period in ms; a write sets it
 LX_SWTXT equ 51                 ; what a read of /dev/brick gives: three hex numbers
 HW_IO    equ 0xFFFF820000000000 ; where /dev/mem shows a GiB, uncached (PML4 slot 260)
 LX_BOOTB equ 65536              ; /dev/boot: the most one call reads or writes
@@ -8034,6 +8076,8 @@ lx_hwio:
         je .brick
         cmp ecx, HW_WIFI
         je .wifi
+        cmp ecx, HW_TICK
+        je .tick
         test rdx, rdx           ; /dev/mem
         jz .zero
         cmp rdx, 0x100000       ; a MiB at most, all in one GiB of a real address
@@ -8213,6 +8257,50 @@ lx_hwio:
         cld
         rep movsb
         jmp .did
+.tick:  test r9d, r9d           ; /dev/tick: a write of a number of ms (10 to 1000) lets
+        jz .tread               ; the timer's period grow that long while all is quiet
+        xor eax, eax
+        xor ecx, ecx
+.tdig:  cmp rcx, rdx
+        jae .tset
+        movzx edi, byte [rsi + rcx]
+        sub edi, '0'
+        cmp edi, 9
+        ja .tset
+        imul eax, eax, 10
+        add eax, edi
+        inc ecx
+        cmp ecx, 4
+        jb .tdig
+.tset:  cmp eax, 10
+        jb .inval
+        cmp eax, 1000
+        ja .inval
+        mov [tick_max], eax
+        mov eax, 10             ; and the running period ends within 10 ms
+        call tick_want
+        jmp .did
+.tread: push rsi                ; a read: the longest period, the one that runs now, and
+        push rdx                ; how often the timer has woken the CPU since boot
+        lea rdi, [lx_swtxt]
+        mov eax, [tick_max]
+        call lx_dec
+        mov al, ' '
+        stosb
+        mov eax, [tick_step]
+        call lx_dec
+        mov al, ' '
+        stosb
+        mov eax, [tick_irqs]
+        call lx_dec
+        mov al, 10
+        stosb
+        lea rcx, [lx_swtxt]
+        sub rdi, rcx
+        mov ecx, edi
+        pop rdx
+        pop rdi
+        jmp .text
 .wifi:  test r9d, r9d           ; /dev/wifi: a write (of anything) tells the wifi brick
         jz .wread               ; /etc/wifi anew, and it joins again
         push rdx
@@ -15717,6 +15805,7 @@ lx_uname_f:
         LXDEV FT_PROC + HW_PCI * 256, "/dev/pci"
         LXDEV FT_PROC + HW_BRICK * 256, "/dev/brick"
         LXDEV FT_PROC + HW_WIFI * 256, "/dev/wifi"
+        LXDEV FT_PROC + HW_TICK * 256, "/dev/tick"
         LXDEV FT_TTY, "/dev/tty"
         LXDEV FT_PTM, "/dev/ptmx"
         LXDEV FT_DUP, "/dev/stdin"

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.181 (2026-12-10)
+
+- The timer may wake an idle machine 10 times a second, where it was
+  100: `echo 100 > /dev/tick` lets its period grow to 100 ms while no
+  brick needs a tick sooner. A key, a frame from the network or a
+  program with work cuts a long period short at once.
+- It is off until it is measured on a laptop: /dev/tick starts at 10,
+  which keeps the period fixed. A read gives the longest period, the
+  one running now, and how often the timer has woken the CPU.
+
 ## 0.0.180 (2026-12-10)
 
 - A connection SlopOS opens can hold 2 MiB on its way in, and tells

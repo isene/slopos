@@ -523,7 +523,13 @@ qt_keep:
 
 ; qt_tick: the second TICK after START, read each card back and say how it sleeps.
 qt_tick:
-        cmp byte [qt_aps], 0
+        mov al, [qt_aps]        ; steps that go by the tick: the timer keeps its 10 ms
+        or al, [qt_nv]
+        or al, [qt_wait]
+        jz .q
+        mov eax, 10
+        call tick_want
+.q:     cmp byte [qt_aps], 0
         je .nv
         call qt_apstep
 .nv:    cmp byte [qt_nv], 0

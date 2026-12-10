@@ -1258,6 +1258,64 @@ apic_rd:
         pop rdx
         ret
 
+; tick_want: a brick needs its next TICK within eax ms (10 or more). The timer's period
+; grows to tick_max ms when no brick asks for less; this cuts a longer one short at once.
+; With the PIT or the HPET ticking, the period is always 10 ms. Changes nothing.
+tick_want:
+        cmp byte [tick_apic], 0
+        je .r
+        pushfq
+        cli
+        cmp eax, [tick_ask]
+        jae .a
+        mov [tick_ask], eax
+.a:     cmp eax, [tick_step]
+        jae .p
+        push rax
+        push rcx
+        push rdx
+        call tick_set
+        pop rdx
+        pop rcx
+        pop rax
+.p:     popfq
+.r:     ret
+
+; tick_set: the timer's period becomes eax ms (in whole tens, 10 at least) from now. What
+; has passed of the running period goes to tick_due, so no time is lost. Interrupts off.
+; Changes rax, rcx, rdx.
+tick_set:
+        xor edx, edx
+        mov ecx, 10
+        div ecx
+        test eax, eax
+        jnz .w
+        inc eax
+.w:     push rax
+        mov ecx, 0x390
+        call apic_rd            ; the counts left of the running period
+        mov ecx, [tick_w]
+        imul ecx, [tick_cnt]    ; of this many
+        sub ecx, eax
+        jbe .set
+        lea rax, [rcx + rcx * 4]
+        add rax, rax            ; the counts gone, times 10,
+        mov ecx, [tick_frac]
+        add rax, rcx            ; with what the last cut left over,
+        xor edx, edx
+        mov ecx, [tick_cnt]
+        div rcx                 ; are this many ms
+        mov [tick_frac], edx
+        add [tick_due], eax
+.set:   pop rax
+        mov [tick_w], eax
+        lea ecx, [rax + rax * 4]
+        add ecx, ecx
+        mov [tick_step], ecx
+        imul eax, [tick_cnt]
+        mov ecx, 0x380
+        jmp apic_wr
+
 ; A hardware line fired: say so with an IRQ message, and tell the 8259 we heard it. The
 ; timer's tick may come from the APIC's own timer instead (tick_apic); then tell the APIC.
 irq:    push rax
@@ -1274,7 +1332,13 @@ irq:    push rax
         mov edi, IRQ
         call post
         test esi, esi
-        jnz .pic
+        jz .tm
+        mov eax, 10             ; a device spoke: the bricks get their next tick soon
+        call tick_want
+        jmp .pic
+.tm:    mov eax, [tick_step]    ; the timer: this many ms have passed
+        add [tick_due], eax
+        inc dword [tick_irqs]
         cmp byte [tick_apic], 0
         je .pic
         mov ecx, 0xB0
@@ -1288,22 +1352,23 @@ irq:    push rax
 .m:     out 0x20, al
 .t:     test esi, esi           ; the timer: count where it found the CPU, for /proc/stat
         jnz .back
-        inc qword [cpu_ticks]
+        mov ecx, [tick_w]       ; a long tick counts as the 10 ms ticks it stands for
+        add [cpu_ticks], rcx
         lea rax, [bus_loop.nap]
         cmp [rsp + 88], rax     ; asleep in the loop, after HLT
         je .idle
         lea rax, [bus_loop.mwnap]
         cmp [rsp + 88], rax     ; or after MWAIT
         jne .u
-.idle:  inc qword [cpu_idle]
+.idle:  add [cpu_idle], rcx
 .u:     test byte [rsp + 95], 0x80      ; in a program: a low address, not the base's
         jnz .k
-        inc qword [cpu_user]
+        add [cpu_user], rcx
         mov dword [wd_ticks], 0         ; a program runs, so its brick is not stuck
         jmp .h
 .k:     cmp dword [current], 0          ; in a brick: has it run too long?
         jl .h
-        inc dword [wd_ticks]
+        add [wd_ticks], ecx
         cmp dword [wd_ticks], WD_TICKS
         jae hung
 .h:     cmp qword [tick_hook], 0        ; and a brick may take the CPU back from a program
@@ -1685,6 +1750,14 @@ cpu_user:       resq 1          ; and those that found it in a program
 apic_at:        resq 1          ; the local APIC: 0 none, 1 by MSR (x2APIC), else its address
 tick_apic:      resb 1          ; 1 once the timer brick lets the APIC's own timer tick
                 alignb 4
+tick_step:      resd 1          ; the timer's period now, in ms: 10, or more while all is quiet
+tick_w:         resd 1          ; the same in tens
+tick_max:       resd 1          ; the longest period it may have (/dev/tick): 10 keeps it fixed
+tick_ask:       resd 1          ; the shortest wait a brick asked for since the last tick
+tick_due:       resd 1          ; ms that passed and are not sent as TICKs yet
+tick_cnt:       resd 1          ; the APIC timer's counts in 10 ms
+tick_frac:      resd 1          ; what a cut period left over, in tenths of a count
+tick_irqs:      resd 1          ; how often the timer has woken the CPU
 mw_hint:        resd 1          ; what MWAIT is told: the deepest C-state
 mw_on:          resb 1          ; 1 when the CPU has MWAIT
 mw_line:        resb 48         ; what mw_say says

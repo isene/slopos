@@ -24,7 +24,13 @@ timer:  mov eax, [rdi]
         je .irq
         cmp eax, START
         jne .ret
-        mov al, 0x36            ; channel 0, both bytes, a square wave
+        mov dword [tick_step], 10       ; the period starts at 10 ms; started anew,
+        mov dword [tick_w], 1           ; the longest it may grow to stays as it was set
+        mov dword [tick_ask], 10
+        cmp dword [tick_max], 0
+        jne .pit0
+        mov dword [tick_max], 10
+.pit0:  mov al, 0x36            ; channel 0, both bytes, a square wave
         out 0x43, al
         mov eax, 1193182 / 100
         out 0x40, al
@@ -52,11 +58,36 @@ timer:  mov eax, [rdi]
         jmp .on
 .irq:   cmp dword [rdi + 4], 0
         jne .ret
+        push rbx
+        pushfq
+        cli
+        mov eax, [tick_due]     ; the ms that passed: a TICK for each 10, the rest waits
+        xor edx, edx
+        mov ecx, 10
+        div ecx
+        mov [tick_due], edx
+        mov ebx, eax
+        mov eax, [tick_ask]     ; no brick asked for a tick sooner than this, so the
+        mov ecx, [tick_max]     ; period may grow to it
+        mov [tick_ask], ecx
+        cmp eax, ecx
+        cmova eax, ecx
+        cmp eax, [tick_step]
+        jbe .keep
+        cmp byte [tick_apic], 0
+        je .keep
+        call tick_set
+.keep:  popfq
+.tk:    test ebx, ebx
+        jz .sent
         add qword [tm_ms], 10
         mov edi, TICK
         xor esi, esi
         mov rdx, [tm_ms]
-        jmp send
+        call send
+        dec ebx
+        jmp .tk
+.sent:  pop rbx
 .ret:   ret
 
 ; tm_count: ax = the PIT's count, to see whether it moves.
@@ -131,6 +162,7 @@ tm_apic:
 .have:  cmp eax, 1000
         jb .stop
         mov ebx, eax
+        mov [tick_cnt], eax
         mov ecx, 0x320
         mov eax, 0x20000 | 32   ; again and again, at the PIT's own entry
         call apic_wr

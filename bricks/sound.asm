@@ -35,6 +35,8 @@ sd_tick:
         mov ecx, [sd_q]
         test ecx, ecx
         jz .r                   ; nothing lent: nothing to look at
+        mov eax, 10             ; the card plays: look again in 10 ms
+        call tick_want
         mov edx, [sd_bm]
         add edx, 0x16
         in ax, dx

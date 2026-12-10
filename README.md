@@ -2,7 +2,7 @@
 
 <img src="img/slopos.svg" align="left" width="150" height="150">
 
-![Version](https://img.shields.io/badge/version-0.0.180-blue)
+![Version](https://img.shields.io/badge/version-0.0.181-blue)
 ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple)
 ![License](https://img.shields.io/badge/license-Unlicense-green)
 ![Platform](https://img.shields.io/badge/platform-UEFI%20x86__64-blue)
@@ -243,6 +243,11 @@ the chip and this core slept, by depth. It is a dash script that reads
 `/proc/power`, the CPU's own counters. The battery's number in the bar
 is the whole laptop; the gap between the two is the screen and the
 cards.
+`echo 100 > /dev/tick` lets the timer's period grow from 10 ms to
+100 ms while nothing is due, so an idle machine is woken 10 times a
+second; `echo 10 > /dev/tick` keeps it fixed, which is how it starts.
+`cat /dev/tick` gives the longest period, the one running now, and
+how often the timer has woken the CPU.
 `wifi` tells which network the machine is on and lists those the last
 scan heard. `wifi NAME PASSWORD` saves that network first in
 `/etc/wifi` and joins it at once; `wifi again` joins anew after you

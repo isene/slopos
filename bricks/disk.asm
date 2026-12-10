@@ -32,7 +32,9 @@ disk:
         cmp eax, START
         je dk_start
         ret
-.look:  mov ecx, [dk_cur]
+.look:  mov eax, 10             ; a request runs: look again in 10 ms
+        call tick_want
+        mov ecx, [dk_cur]
         mov rsi, [dk_qa + rcx * 8]
         mov rdx, [dk_qu + rcx * 8]
         mov ax, [rdx + 2]

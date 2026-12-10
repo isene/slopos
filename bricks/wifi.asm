@@ -17,6 +17,7 @@ WF_FWMAX equ 0x220000           ; room for the firmware's parts, each on pages o
 WF_IMLMAX equ 0x4000            ; room for its image loader
 WF_SCRN  equ 1724               ; the scratch page the firmware boots from: its size,
 WF_DRAM  equ 124                ; and where the parts' addresses start in it: umac, lmac,
+WF_HOT   equ 200                ; TICKs the timer keeps its 10 ms after a frame (2 s)
 WF_WAIT  equ 2000               ; then paging, 64 each. TICKs to wait for the firmware
 WF_CMDS  equ 16                 ; commands kept, 2 KiB each
 WF_ROWS  equ 25                 ; steps in wf_talk
@@ -716,13 +717,22 @@ wf_tick:
         cmp byte [wf_state], 0
         je .idle
         cmp byte [wf_state], WF_ON
-        jne .look
+        jne .fast
         movzx eax, word [wf_stts]       ; on the network: the card writes into memory how
         and eax, WF_RBN - 1             ; many buffers it filled. With none new, leave its
         cmp eax, [wf_rxr]               ; registers alone, so its link may sleep; look at
-        jne .look                       ; them for an error once in 256 TICKs
-        dec byte [wf_beat]
+        jne .new                        ; them for an error once in 256 TICKs
+        cmp dword [wf_hot], 0           ; frames went by a moment ago: the next may come
+        je .cold                        ; soon, so the timer keeps its 10 ms
+        dec dword [wf_hot]
+        mov eax, 10
+        call tick_want
+.cold:  dec byte [wf_beat]
         jnz .r
+        jmp .look
+.new:   mov dword [wf_hot], WF_HOT
+.fast:  mov eax, 10                     ; a frame came, or the card starts or joins
+        call tick_want
 .look:  push r12
         mov r12, [wf_regs]
         mov eax, [r12 + WF_HWC]
@@ -2140,6 +2150,9 @@ wf_wire:
         add rsi, [rdi + 8]
         cmp byte [wf_state], WF_ON
         jne .drop
+        mov dword [wf_hot], WF_HOT      ; a frame goes out: its answer may come soon
+        mov eax, 10
+        call tick_want
         cmp ecx, 14
         jb .drop
         cmp ecx, 1514
@@ -2876,6 +2889,7 @@ wf_line:        resb 256        ; a line to print
 wf_gap:         resd 1          ; TICKs between tries to get back on a network, 0 once on one
 wf_again:       resd 1          ; TICKs until the next try, 0 for none
 wf_beat:        resb 1          ; counts the quiet TICKs between looks at the card's registers
+wf_hot:         resd 1          ; TICKs left of looking every 10 ms after a frame came or went
 wf_have:        resb 1          ; 1: there is a card
 wf_redo:        resb 1          ; 1: a new /etc/wifi came while busy: stop, then start with it
 wf_ftry:        resb 1          ; 1: the join under way asked for the fast modes

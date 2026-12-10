@@ -1259,8 +1259,14 @@ us_evs: push rbx
         call us_wev
         jmp .ev
 .done:  test r12d, r12d
-        jz .chg
+        jz .busy
         call us_erdp
+        mov eax, 10             ; something came: look again in 10 ms, for a controller
+        call tick_want          ; with no interrupt line of its own
+.busy:  cmp byte [us_wbusy], 0
+        je .chg
+        mov eax, 10             ; and while the disk writes
+        call tick_want
 .chg:   call us_chg
         pop r12
         pop rbx
@@ -1612,6 +1618,8 @@ us_wstart:
         mov [us_wmem], rsi
         mov [us_wleft], ecx
         mov byte [us_wbusy], 1
+        mov eax, 10
+        call tick_want
 us_wcmd:
         push rbx
         mov eax, 1

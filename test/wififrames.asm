@@ -216,6 +216,7 @@ send:   push rsi
 pci:    mov eax, -1
         ret
 phys:   ret
+tick_want: ret
 print:  mov eax, 1
         mov edi, 2
         syscall
