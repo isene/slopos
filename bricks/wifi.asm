@@ -747,6 +747,9 @@ wf_tick:
         lea rsi, [wf_boots]
         mov eax, [wf_info]              ; how far the card's boot got
         call wf_also
+        lea rsi, [wf_steps]
+        movzx eax, byte [wf_state]      ; and how far this brick's talk with it got
+        call wf_also
         lea rsi, [wf_roms]
         mov eax, 0xA038C4               ; the boot ROM's error or state
         call wf_prph
@@ -931,6 +934,7 @@ wf_event:
         cmp ax, [rdx]
         jne .r
         inc byte [wf_state]
+        mov dword [wf_left], WF_WAIT    ; each step has the whole wait: a long scan took the join's
         cmp eax, 0x0C02                 ; the NVM's answer: say the card's address
         jne .send
         push rdx
@@ -2490,6 +2494,7 @@ wf_gpis:        db ", gp ", 0
 wf_revs:        db "; revision ", 0
 wf_imls:        db ", iml ", 0
 wf_boots:       db ", boot ", 0
+wf_steps:       db ", step ", 0
 wf_roms:        db ", rom ", 0
 wf_datas:       db ", data ", 0
 wf_uerrs:       db "wifi: umac error table:", 0

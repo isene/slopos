@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.172 (2026-12-10)
+
+- Wifi joins on a busy air. The wifi brick had one wait of 20 seconds
+  for the firmware's start, the scan and the join together. Where the
+  scan heard 31 networks, the join ran out of time and the card went
+  to sleep. Each step now has the whole wait.
+- When the firmware gives no answer, the line also says the step the
+  brick waited at.
+
 ## 0.0.171 (2026-12-10)
 
 - Claude Code 2.1.341 starts. It updated itself on SlopOS and then
