@@ -88,6 +88,17 @@ def main() -> None:
         elif k == 3:
             s.sendto(dhcp(f, 5), to)
             break
+    # a real connection to port 12, then its second half before its first; neither is sent twice
+    t = struct.pack("!HHIIBBHHH", 4012, 12, 7000, 0, 0x50, 2, 65535, 0, 0)
+    s.sendto(eth(GUEST, ip4(GW, ME, 6, l4(GW, ME, 6, t, 16))), to)
+    while True:
+        f = s.recv(2048)
+        if f[12:14] == b"\x08\x00" and f[23] == 6 and f[34:38] == b"\x00\x0c\x0f\xac" and (f[47] & 0x12) == 0x12:
+            break
+    ack = (struct.unpack("!I", f[38:42])[0] + 1) % 2**32
+    for seq, flags, data in ((7001, 0x10, b""), (7006, 0x18, b"world"), (7001, 0x18, b"hello")):
+        t = struct.pack("!HHIIBBHHH", 4012, 12, seq, ack, 0x50, flags, 65535, 0, 0) + data
+        s.sendto(eth(GUEST, ip4(GW, ME, 6, l4(GW, ME, 6, t, 16))), to)
     for i in range(20):
         src = socket.inet_aton("10.0.9.%d" % (100 + i))
         t = struct.pack("!HHIIBBHHH", random.randint(1024, 65535), 9, random.getrandbits(32), 0, 0x50, 2, 65535, 0, 0)

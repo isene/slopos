@@ -12874,6 +12874,7 @@ net_tcpin:
         bswap eax
         inc eax                 ; its SYN takes a number
         mov [rbx + TC_RCV], eax
+        call tcp_oo0
         call tcp_mss
         mov dword [rbx + TC_STATE], TS_EST
         mov dword [rbx + TC_TRIES], 0
@@ -12925,7 +12926,7 @@ net_tcpin:
         bswap eax
         mov ecx, [rbx + TC_RCV]
         sub ecx, eax            ; bytes of it we have already
-        js .ack                 ; it starts past a gap: wait for what is missing
+        js .gap                 ; it starts past a gap: keep it for when the gap fills
         cmp ecx, r14d
         jae .fin                ; nothing new
         lea rsi, [r15 + rcx]
@@ -12938,6 +12939,7 @@ net_tcpin:
         je .drop                ; the program has closed it: keep nothing
         call chan_put           ; what does not fit was past our window
         add [rbx + TC_RCV], eax
+        call tcp_oojoin
         call lx_wake
         jmp .fin
 .drop:  add [rbx + TC_RCV], edx
@@ -12966,6 +12968,122 @@ net_tcpin:
         pop r12
         pop rbx
         ret
+.gap:   call tcp_ookeep
+        jmp .ack
+
+; Bytes that come after a gap are kept, not dropped: one lost segment used to cost every
+; segment after it, which the other end then sent again one at a time. They go into the
+; channel in where they belong, past its tail, and lx_oo notes the one stretch kept: its
+; first number and the number after its last (equal: nothing kept). A segment that
+; touches the stretch grows it; one apart from it is dropped. When the gap fills, the
+; channel's tail jumps over the stretch.
+
+; tcp_oo0: connection rbx starts: nothing is kept. Changes nothing else.
+tcp_oo0:
+        push rax
+        mov rax, rbx
+        sub rax, lx_tcbs
+        shr rax, 6
+        mov qword [lx_oo + rax * 8], 0
+        pop rax
+        ret
+
+; tcp_ookeep: a segment for connection rbx that starts past a gap: r13 = its TCP header,
+; r15 = its bytes, r14d = how many. Changes rax, rcx, rdx, rsi, rdi, r8-r11.
+tcp_ookeep:
+        test r14d, r14d
+        jz .r
+        mov ecx, [rbx + TC_RX]
+        shl ecx, 4
+        cmp dword [lx_chans + rcx + CH_R], 0
+        je .r                   ; the program has closed it
+        mov eax, [lx_chans + rcx + CH_HEAD]
+        sub eax, [lx_chans + rcx + CH_TAIL]
+        add eax, 0x10000        ; the channel's room
+        mov r10d, [r13 + 4]
+        bswap r10d              ; the segment's first number
+        mov r8d, r10d
+        sub r8d, [rbx + TC_RCV] ; how far past the tail it goes
+        lea edx, [r8 + r14]
+        cmp edx, eax
+        ja .r                   ; past our window
+        lea r11d, [r10 + r14]   ; the number after its last
+        mov r9, rbx
+        sub r9, lx_tcbs
+        shr r9, 6
+        mov eax, [lx_oo + r9 * 8]
+        mov edx, [lx_oo + r9 * 8 + 4]
+        cmp eax, edx
+        je .new
+        mov ecx, edx            ; does it touch the stretch kept?
+        sub ecx, r10d
+        js .r                   ; it starts past the stretch's end
+        mov ecx, r11d
+        sub ecx, eax
+        js .r                   ; it ends before the stretch starts
+        mov ecx, r10d
+        sub ecx, eax
+        jns .e
+        mov eax, r10d           ; it starts earlier
+.e:     mov ecx, r11d
+        sub ecx, edx
+        js .set
+        mov edx, r11d           ; it ends later
+        jmp .set
+.new:   mov eax, r10d
+        mov edx, r11d
+.set:   mov [lx_oo + r9 * 8], eax
+        mov [lx_oo + r9 * 8 + 4], edx
+        mov ecx, [rbx + TC_RX]  ; copy it to where it belongs in the ring
+        push rbx
+        mov ebx, ecx
+        shl ebx, 4
+        add r8d, [lx_chans + rbx + CH_TAIL]
+        and r8d, 0xFFFF
+        pop rbx
+        mov rdi, rcx
+        shr edi, 5
+        mov rdi, [lx_rings + rdi * 8]
+        and ecx, 31
+        shl ecx, 16
+        add rdi, rcx
+        mov eax, r14d
+        mov ecx, 0x10000        ; up to the ring's end, then from its start
+        sub ecx, r8d
+        cmp ecx, eax
+        cmova ecx, eax
+        sub eax, ecx
+        mov rsi, r15
+        push rdi
+        add rdi, r8
+        cld
+        rep movsb
+        pop rdi
+        mov ecx, eax
+        rep movsb
+.r:     ret
+
+; tcp_oojoin: bytes came in order for connection rbx. If they reach the stretch kept,
+; take it in: the tail and TC_RCV jump to its end. Changes rax, rcx, rdx, r9.
+tcp_oojoin:
+        mov r9, rbx
+        sub r9, lx_tcbs
+        shr r9, 6
+        mov eax, [lx_oo + r9 * 8]
+        mov edx, [lx_oo + r9 * 8 + 4]
+        cmp eax, edx
+        je .r
+        mov ecx, [rbx + TC_RCV]
+        sub eax, ecx
+        jg .r                   ; a gap is still there
+        mov qword [lx_oo + r9 * 8], 0
+        sub edx, ecx            ; the bytes of it that are new
+        jle .r
+        add [rbx + TC_RCV], edx
+        mov ecx, [rbx + TC_RX]
+        shl ecx, 4
+        add [lx_chans + rcx + CH_TAIL], edx
+.r:     ret
 
 ; tcp_lsn: rbx = the socket that listens on the port of the segment at r13, or 0. One
 ; bound to 127.0.0.1 hears only this machine. Changes rcx, rdx.
@@ -13012,6 +13130,7 @@ tcp_passive:
         bswap edi               ; their first number
         lea eax, [rdi + 1]      ; its SYN takes a number
         mov [rbx + TC_RCV], eax
+        call tcp_oo0
         mov dword [rbx + TC_MSS], 536
         call tcp_mss
         mov eax, [rbx + TC_MSS] ; the MSS index: the biggest in tcp_msss it may take
@@ -13089,6 +13208,7 @@ tcp_accept:
         mov [rbx + TC_NXT], esi
         inc edi                 ; their SYN took a number
         mov [rbx + TC_RCV], edi
+        call tcp_oo0
         add edi, 0xFFFF         ; the room our SYN, ACK told of
         mov [rbx + TC_EDGE], edi
         movzx eax, word [tcp_msss + rdx * 2]
@@ -15789,4 +15909,5 @@ lx_atb2:        resb 256        ; and renameat's second one
 lx_cmask:       resb LX_NSYS    ; and which of its arguments are addresses
 lx_wnet:        resb 33         ; the wifi network's name, as /dev/wifi gives it,
 lx_wnetn:       resb 1          ; and its length: 0 when the card is on none
+lx_oo:          resq LX_TCBS            ; per connection: the stretch kept from past a gap
 section .text

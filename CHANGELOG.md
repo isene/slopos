@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.178 (2026-12-10)
+
+- Downloads over wifi are about ten times faster. When one piece of a
+  download went missing, SlopOS threw away every piece that came after
+  it, and the server had to send them all again, one at a time. SlopOS
+  now keeps the bytes that come early and joins them on when the gap
+  fills. Measured on the real card: 10 MB took over 60 s, now 10.5 s.
+
 ## 0.0.177 (2026-12-10)
 
 - Wifi no longer loses frames in a burst. When frames come close

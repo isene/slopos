@@ -82,12 +82,12 @@ crypt keep their memory as it was and get SWAP, so programs and keys survive.
 | sound | 158 | the AC97 sound card: `SOUND` lends samples, `ROOM` gives them back |
 | crypt | 824 | a ciphered files' place: asks for the passphrase, makes the keys (PBKDF2, HMAC-SHA1), then AES-256-XTS between linux's `VAULT` and the disk's `DISK` |
 | shell | 230 | a tiny shell: `help bricks mem echo clear reboot off` |
-| linux | 15,792 | Linux programs (below) |
+| linux | 15,913 | Linux programs (below) |
 | net | 320 | QEMU's virtio network card: `FRAME` brings frames in, `WIRE` lends one out, `SENT` gives it back |
 | crash | 25 | breaks on purpose, so `make test` can watch the base unplug it |
 | spin | 22 | hangs on purpose, so `make test` can watch the watchdog unplug it |
 
-The base and the bricks come to 26,908 lines of assembly. The linux brick is
+The base and the bricks come to 27,029 lines of assembly. The linux brick is
 59% of them.
 
 ### A key press, step by step
@@ -153,9 +153,9 @@ when it ends. `reboot` and `poweroff` wait the same way, then call the base's
 | The files on disk | loads them at start, saves each changed 2 MiB piece, through `DISK` | 10893 |
 | Sound | `/dev/dsp`: full buffers go to the sound brick by `SOUND` | 11688 |
 | The network | IPv4, TCP and UDP, over frames the net brick carries | 11825 |
-| Waiting on many files | `poll` and `epoll` | 14114 |
-| Device settings | `ioctl` for terminals, the screen and input | 14535 |
-| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 14808 |
+| Waiting on many files | `poll` and `epoll` | 14234 |
+| Device settings | `ioctl` for terminals, the screen and input | 14655 |
+| `/dev/dri/card0` | one screen, one mode; pictures go to the screen brick by `PICTURE` | 14928 |
 
 ## Memory
 

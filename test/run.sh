@@ -930,6 +930,9 @@ grep -qx "flood: sent 20" "$T/flood" && type_line "go" && has "flood: y" \
 grep -qx "flood: only the SYN with right checksums and IP version got an answer" "$T/flood" && has "flood: yy" \
     && ok "a packet with a wrong TCP, UDP or IP header checksum, or not IPv4, is dropped" \
     || bad "a packet with a wrong TCP, UDP or IP header checksum, or not IPv4, is dropped ($(grep 'SYN, ACK went' "$T/flood"))"
+has "flood: yyy" \
+    && ok "bytes that arrive before the ones in front of them are kept: nobody has to send them twice" \
+    || bad "bytes that arrive before the ones in front of them are kept: nobody has to send them twice"
 grep -qx "flood: our 4 SYNs start at numbers far apart" "$T/flood" \
     && ok "a connection's first sequence number is random, so nobody off the network can guess it" \
     || bad "a connection's first sequence number is random, so nobody off the network can guess it ($(grep 'our 4' "$T/flood"))"
