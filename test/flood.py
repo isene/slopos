@@ -17,7 +17,11 @@
 # scales too, then 112,000 bytes that no program reads, and SlopOS must take them all
 # (with a window of 64 KiB it took 65,536). That connection also gets 100,000 bytes to send,
 # to a window of 8 MiB, and none is acked: SlopOS must stop at ten segments (it sent all
-# at once, and a real network dropped most of them). It prints "flood: sent 20", then what it saw. With no DHCP ask in 20 s it ends with an error.
+# at once, and a real network dropped most of them). Before those bytes it gets three
+# segments that each start past a gap: the answer to the third must name all three
+# stretches, the newest first (SACK), so the other end sends only what is missing; with
+# one stretch kept and none named, a download on wifi took 11 to 60 s, where 1.5 s do.
+# It prints "flood: sent 20", then what it saw. With no DHCP ask in 20 s it ends with an error.
 import random
 import socket
 import struct
@@ -138,6 +142,7 @@ def main() -> None:
     big = None  # the port of the connection of ours that gets an answer
     bigseq = took = sent = out = 0
     scale = "none"
+    named: list[str] = []  # the stretches past a gap the longest answer named
     BIG = 112000
     s.settimeout(0.2)
     end = time.time() + 2
@@ -150,16 +155,24 @@ def main() -> None:
         if far and (f[47] & 0x12) == 2 and big is None:
             big = f[34:36]
             bigseq = (struct.unpack("!I", f[38:42])[0] + 1) % 2**32
-            if f[46] == 0x70 and f[58:61] == b"\x01\x03\x03":
+            if f[46] == 0x80 and f[58:61] == b"\x01\x03\x03" and f[62:66] == b"\x01\x01\x04\x02":
                 scale = str(f[61])
-            t = struct.pack("!H", 7) + big + struct.pack("!IIBBHHH", 9000, bigseq, 0x70, 0x12, 65535, 0, 0)
-            t += bytes.fromhex("020405b401030307")
+            t = struct.pack("!H", 7) + big + struct.pack("!IIBBHHH", 9000, bigseq, 0x80, 0x12, 65535, 0, 0)
+            t += bytes.fromhex("020405b40103030701010402")
             s.sendto(eth(GUEST, ip4(FAR, ME, 6, l4(FAR, ME, 6, t, 16))), to)
+            for at in (8400, 2800, 5600):  # three segments, each past a gap
+                t = struct.pack("!H", 7) + big + struct.pack("!IIBBHHH", 9001 + at, bigseq, 0x50, 0x10, 65535, 0, 0)
+                t += bytes([at // 1400]) * 1400
+                s.sendto(eth(GUEST, ip4(FAR, ME, 6, l4(FAR, ME, 6, t, 16))), to)
         if far and big == f[34:36] and (f[47] & 0x17) == 0x10:
             n = struct.unpack("!H", f[16:18])[0] - 20 - (f[46] >> 4) * 4
             if n > 0:
                 out = max(out, (struct.unpack("!I", f[38:42])[0] + n - bigseq) % 2**32)
             took = max(took, (struct.unpack("!I", f[42:46])[0] - 9001) % 2**32)
+            o = f[54 : 34 + (f[46] >> 4) * 4]
+            if o[:3] == b"\x01\x01\x05" and len(o) >= 4 + (o[3] - 2) and len(o) > len(named) * 8 + 4:
+                b = struct.unpack("!%dI" % ((o[3] - 2) // 4), o[4 : 2 + o[3]])
+                named = ["%d-%d" % ((x - 9001) % 2**32, (y - 9001) % 2**32) for x, y in zip(b[::2], b[1::2])]
             sent = max(sent, took)
         if big and len(f) == 60 and f[12:14] == b"\0\0":
             sent = took  # nothing came for 0.2 s: again from its last answer
@@ -196,6 +209,7 @@ def main() -> None:
         print("flood: our 4 SYNs start at numbers far apart")
     print("flood: our SYN says window scale %s, and %d bytes nobody read were taken" % (scale, took))
     print("flood: with nothing acked, SlopOS sent %d bytes" % out)
+    print("flood: past three gaps, the answer names %s" % (" ".join(named) or "none"))
     four = {"10.0.9.%d" % n for n in (200, 201, 202, 203)}
     if asked & four == {"10.0.9.201"}:
         print("flood: only the SYN with right checksums and IP version got an answer")

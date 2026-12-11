@@ -949,6 +949,9 @@ has "flood: yyy" \
 grep -qx "flood: our SYN says window scale 5, and 112000 bytes nobody read were taken" "$T/flood" \
     && ok "a connection SlopOS opens scales its window: 112,000 bytes wait unread, where 64 KiB was the most" \
     || bad "a connection SlopOS opens scales its window: 112,000 bytes wait unread, where 64 KiB was the most ($(grep 'our SYN' "$T/flood"))"
+grep -qx "flood: past three gaps, the answer names 5600-7000 8400-9800 2800-4200" "$T/flood" \
+    && ok "three segments past gaps are all kept, and the answer names the three stretches, the newest first" \
+    || bad "an answer names the stretches kept past gaps, so the other end sends only what is missing ($(grep 'three gaps' "$T/flood"))"
 grep -qx "flood: with nothing acked, SlopOS sent 14600 bytes" "$T/flood" \
     && ok "a new connection sends ten segments and waits for an answer, where it sent all it had at once" \
     || bad "a new connection sends ten segments and waits for an answer, where it sent all it had at once ($(grep 'nothing acked' "$T/flood"))"

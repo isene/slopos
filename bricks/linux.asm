@@ -41,6 +41,8 @@ LX_DUMBS equ 6                  ; pictures: the greeter keeps 2 while frame draw
 LX_PASS  equ 64                 ; fds on their way through sockets
 LX_MEMS  equ 64                 ; pieces of shared memory (memfd_create)
 LX_TCBS  equ 64                 ; TCP connections
+LX_OON   equ 16                 ; stretches of bytes past a gap kept per connection
+LX_OOSZ  equ LX_OON * 8 + 8     ; and the bytes that takes: the stretches, then the newest
 LX_LOS   equ 32                 ; frames inside this machine that wait (net_lo), a power of 2
 MO_N     equ 32                 ; 2 MiB pieces in each, so 64 MiB at most
 LX_KEEP  equ 16                 ; 2 MiB pieces a file may not take: room for programs to start
@@ -260,6 +262,7 @@ TS_SYN   equ 5                  ; asked to connect
 TS_EST   equ 6                  ; connected
 TF_FIN   equ 1                  ; our FIN has gone
 TF_APP   equ 2                  ; the program has closed it
+TF_SACK  equ 8                  ; the other end reads which bytes past a gap we have
 TF_ACK   equ 4                  ; a segment found no free buffer: send again (net_kick)
 TF_LOCAL equ 16                 ; bound to 127.x.x.x: nothing from the network reaches it
 TF_ICMP  equ 32                 ; a ping socket: ICMP echo, its port is the echo's number
@@ -13040,7 +13043,10 @@ net_tcpin:
         mov [rbx + TC_RCV], eax
         call tcp_oo0
         call tcp_mss
-        mov al, [lx_wsin]       ; it scales windows too: from now on both ends do
+        cmp byte [lx_sackin], 0
+        je .nsk
+        or dword [rbx + TC_FLAGS], TF_SACK
+.nsk:   mov al, [lx_wsin]       ; it scales windows too: from now on both ends do
         test al, al
         jz .nows
         dec al
@@ -13155,18 +13161,37 @@ net_tcpin:
 
 ; Bytes that come after a gap are kept, not dropped: one lost segment used to cost every
 ; segment after it, which the other end then sent again one at a time. They go into the
-; channel in where they belong, past its tail, and lx_oo notes the one stretch kept: its
-; first number and the number after its last (equal: nothing kept). A segment that
-; touches the stretch grows it; one apart from it is dropped. When the gap fills, the
-; channel's tail jumps over the stretch.
+; channel in where they belong, past its tail. lx_oos notes up to LX_OON stretches kept
+; per connection: each its first number and the number after its last (equal: none),
+; then which stretch changed last. A segment that touches stretches joins them; one that
+; finds no free place is dropped. When a gap fills, the channel's tail jumps over the
+; stretch behind it. An answer names up to three stretches (SACK), the newest first, so
+; the other end sends only what is missing.
+
+; tcp_oop: rdx = the stretches of connection rbx. Changes nothing else.
+tcp_oop:
+        mov rdx, rbx
+        sub rdx, lx_tcbs
+        shr rdx, 6
+        imul rdx, rdx, LX_OOSZ
+        add rdx, lx_oos
+        ret
 
 ; tcp_oo0: connection rbx starts: nothing is kept. Changes nothing else.
 tcp_oo0:
         push rax
-        mov rax, rbx
-        sub rax, lx_tcbs
-        shr rax, 6
-        mov qword [lx_oo + rax * 8], 0
+        push rcx
+        push rdx
+        push rdi
+        call tcp_oop
+        mov rdi, rdx
+        mov ecx, LX_OOSZ / 8
+        xor eax, eax
+        cld
+        rep stosq
+        pop rdi
+        pop rdx
+        pop rcx
         pop rax
         ret
 
@@ -13192,32 +13217,42 @@ tcp_ookeep:
         cmp edx, eax
         ja .r                   ; past our window
         lea r11d, [r10 + r14]   ; the number after its last
-        mov r9, rbx
-        sub r9, lx_tcbs
-        shr r9, 6
-        mov eax, [lx_oo + r9 * 8]
-        mov edx, [lx_oo + r9 * 8 + 4]
+        call tcp_oop
+        mov r9, rdx
+        xor ecx, ecx
+.i:     mov eax, [r9 + rcx * 8] ; every stretch it touches joins it
+        mov edx, [r9 + rcx * 8 + 4]
         cmp eax, edx
-        je .new
-        mov ecx, edx            ; does it touch the stretch kept?
-        sub ecx, r10d
-        js .r                   ; it starts past the stretch's end
-        mov ecx, r11d
-        sub ecx, eax
-        js .r                   ; it ends before the stretch starts
-        mov ecx, r10d
-        sub ecx, eax
-        jns .e
-        mov eax, r10d           ; it starts earlier
-.e:     mov ecx, r11d
-        sub ecx, edx
-        js .set
-        mov edx, r11d           ; it ends later
-        jmp .set
-.new:   mov eax, r10d
-        mov edx, r11d
-.set:   mov [lx_oo + r9 * 8], eax
-        mov [lx_oo + r9 * 8 + 4], edx
+        je .ni
+        mov esi, edx
+        sub esi, r10d
+        js .ni                  ; it starts past this stretch's end
+        mov esi, r11d
+        sub esi, eax
+        js .ni                  ; it ends before this stretch starts
+        mov esi, r10d
+        sub esi, eax
+        js .i1
+        mov r10d, eax           ; the stretch starts earlier
+.i1:    mov esi, r11d
+        sub esi, edx
+        jns .i2
+        mov r11d, edx           ; the stretch ends later
+.i2:    mov qword [r9 + rcx * 8], 0
+.ni:    inc ecx
+        cmp ecx, LX_OON
+        jb .i
+        xor ecx, ecx
+.f:     mov eax, [r9 + rcx * 8] ; a free place for what it is now
+        cmp eax, [r9 + rcx * 8 + 4]
+        je .put
+        inc ecx
+        cmp ecx, LX_OON
+        jb .f
+        jmp .r                  ; none: it comes again later
+.put:   mov [r9 + rcx * 8], r10d
+        mov [r9 + rcx * 8 + 4], r11d
+        mov [r9 + LX_OON * 8], ecx
         mov ecx, [rbx + TC_RX]  ; copy it to where it belongs in the ring
         mov eax, ecx
         shl eax, 4
@@ -13242,27 +13277,33 @@ tcp_ookeep:
         rep movsb
 .r:     ret
 
-; tcp_oojoin: bytes came in order for connection rbx. If they reach the stretch kept,
-; take it in: the tail and TC_RCV jump to its end. Changes rax, rcx, rdx, r9.
+; tcp_oojoin: bytes came in order for connection rbx. Each stretch they reach is taken
+; in: the tail and TC_RCV jump to its end. Changes rax, rcx, rdx, r9.
 tcp_oojoin:
-        mov r9, rbx
-        sub r9, lx_tcbs
-        shr r9, 6
-        mov eax, [lx_oo + r9 * 8]
-        mov edx, [lx_oo + r9 * 8 + 4]
+        push r8
+        call tcp_oop
+        mov r9, rdx
+.again: xor r8d, r8d
+.i:     mov eax, [r9 + r8 * 8]
+        mov edx, [r9 + r8 * 8 + 4]
         cmp eax, edx
-        je .r
+        je .n
         mov ecx, [rbx + TC_RCV]
         sub eax, ecx
-        jg .r                   ; a gap is still there
-        mov qword [lx_oo + r9 * 8], 0
+        jg .n                   ; a gap before it is still there
+        mov qword [r9 + r8 * 8], 0
         sub edx, ecx            ; the bytes of it that are new
-        jle .r
+        jle .n
         add [rbx + TC_RCV], edx
         mov ecx, [rbx + TC_RX]
         shl ecx, 4
         add [lx_chans + rcx + CH_TAIL], edx
-.r:     ret
+        jmp .again
+.n:     inc r8d
+        cmp r8d, LX_OON
+        jb .i
+        pop r8
+        ret
 
 ; tcp_lsn: rbx = the socket that listens on the port of the segment at r13, or 0. One
 ; bound to 127.0.0.1 hears only this machine. Changes rcx, rdx.
@@ -13550,6 +13591,7 @@ tcp_rstok:
 ; its window scale in lx_wsin (0 if it gave none).
 tcp_mss:
         mov byte [lx_wsin], 0
+        mov byte [lx_sackin], 0
         movzx ecx, byte [r13 + 12]
         and ecx, 0xF0
         shr ecx, 2
@@ -13573,7 +13615,11 @@ tcp_mss:
 .ws:    inc al
         mov [lx_wsin], al
         jmp .skip
-.m:     cmp eax, 2              ; MSS
+.m:     cmp eax, 4              ; it reads which bytes past a gap we have (SACK)
+        jne .m2
+        mov byte [lx_sackin], 1
+        jmp .skip
+.m2:    cmp eax, 2              ; MSS
         jne .skip
         movzx eax, word [rsi + 2]
         xchg al, ah
@@ -13651,11 +13697,14 @@ tcp_send:
         mov r12, rdi            ; the IP header
         lea r11d, [r9 + 20]     ; the TCP length
         test r8b, 2
-        jz .ip
+        jz .sk
         add r11d, 4             ; a SYN tells our MSS,
         test r8b, 0x10
         jnz .ip
-        add r11d, 4             ; and one we open, that we scale our window
+        add r11d, 8             ; and one we open, that we scale our window and that
+        jmp .ip                 ; we can say which bytes past a gap we have
+.sk:    call tcp_sackq          ; an answer with no bytes names the stretch kept
+        add r11d, eax
 .ip:    lea eax, [r11 + 20]
         xchg al, ah
         shl eax, 16
@@ -13689,13 +13738,48 @@ tcp_send:
         mov [rdi + 8], eax
         mov eax, 5 << 4         ; the header's length in dwords, then the flags
         test r8b, 2
-        jz .fl
+        jz .sk2
         mov eax, 6 << 4
         mov dword [rdi + 20], 0xB4050402        ; MSS 1460
         test r8b, 0x10
         jnz .fl
-        mov eax, 7 << 4
+        mov eax, 8 << 4
         mov dword [rdi + 24], 0x00030301 | (LX_WS << 24)        ; nothing, then the scale
+        mov dword [rdi + 28], 0x02040101                        ; nothing twice, then SACK
+        jmp .fl
+.sk2:   call tcp_sackq
+        test eax, eax
+        jnz .sk3
+        mov eax, 5 << 4
+        jmp .fl
+.sk3:   push rdx
+        push rcx
+        push rsi
+        push r8
+        lea ecx, [rax - 2]      ; nothing twice, then SACK and its length
+        shl ecx, 24
+        or ecx, 0x00050101
+        mov [rdi + 20], ecx
+        lea esi, [rax - 4]
+        shr esi, 3              ; how many stretches it names
+        lea r8, [rdi + 24]
+        call tcp_oop
+        mov ecx, [rdx + LX_OON * 8]
+        call tcp_sackb          ; the one that changed last comes first
+        xor ecx, ecx
+.sk4:   cmp ecx, [rdx + LX_OON * 8]
+        je .sk6
+        call tcp_sackb
+.sk6:   inc ecx
+        cmp ecx, LX_OON
+        jb .sk4
+        mov rax, r8
+        sub rax, rdi            ; the header's bytes: its dwords go in the high half
+        shl eax, 2
+        pop r8
+        pop rsi
+        pop rcx
+        pop rdx
 .fl:    mov ecx, r8d
         shl ecx, 8
         or eax, ecx
@@ -13724,6 +13808,58 @@ tcp_send:
         mov eax, 1
 .r:     pop r12
         ret
+
+; tcp_sackq: eax = the bytes of SACK option a segment of r9d bytes for connection rbx
+; takes: 0 if it has bytes, the other end does not read the option, or no stretch past
+; a gap is kept; else 4 and 8 for each stretch, up to three. Changes nothing else.
+tcp_sackq:
+        xor eax, eax
+        test r9d, r9d
+        jnz .r
+        push rdx
+        push rcx
+        push rsi
+        lea rdx, [lx_tcbrst]
+        cmp rbx, rdx
+        je .p
+        test dword [rbx + TC_FLAGS], TF_SACK
+        jz .p
+        call tcp_oop
+        xor ecx, ecx
+.n:     mov esi, [rdx + rcx * 8]
+        cmp esi, [rdx + rcx * 8 + 4]
+        je .e
+        inc eax
+.e:     inc ecx
+        cmp ecx, LX_OON
+        jb .n
+        cmp eax, 3
+        jbe .c
+        mov eax, 3
+.c:     test eax, eax
+        jz .p
+        lea eax, [rax * 8 + 4]
+.p:     pop rsi
+        pop rcx
+        pop rdx
+.r:     ret
+
+; tcp_sackb: write stretch ecx of the table at rdx to r8, if it is kept and esi more may
+; go: r8 moves on and esi counts down. Changes eax.
+tcp_sackb:
+        test esi, esi
+        jz .r
+        mov eax, [rdx + rcx * 8]
+        cmp eax, [rdx + rcx * 8 + 4]
+        je .r
+        bswap eax
+        mov [r8], eax
+        mov eax, [rdx + rcx * 8 + 4]
+        bswap eax
+        mov [r8 + 4], eax
+        add r8, 8
+        dec esi
+.r:     ret
 
 ; tcp_window: eax = the window to offer connection rbx: the room in its channel in.
 ; Once both ends said they scale windows, the number is the room / 32 (TC_FLAGS + 2 has
@@ -16226,7 +16362,7 @@ lx_atb2:        resb 256        ; and renameat's second one
 lx_cmask:       resb LX_NSYS    ; and which of its arguments are addresses
 lx_wnet:        resb 33         ; the wifi network's name, as /dev/wifi gives it,
 lx_wnetn:       resb 1          ; and its length: 0 when the card is on none
-lx_oo:          resq LX_TCBS + 1        ; per connection: the stretch kept from past a gap
+lx_oo:          resq LX_TCBS + 1        ; not used any more (lx_oos); kept so what follows stays put
                                         ; (the last one is lx_tcbrst's, which tcp_oo0 empties too)
 lx_bigr:        resq LX_CHANS - LX_BIGC ; where the big channels' rings are, 0 until first used
 lx_wsin:        resb 1                  ; the window scale + 1 of the SYN tcp_mss last read
@@ -16235,4 +16371,7 @@ lx_cwnd:        resd LX_TCBS + 1        ; per connection: how many bytes may be 
 lx_ssth:        resd LX_TCBS + 1        ; below this lx_cwnd doubles per round, above it grows slowly
 lx_dups:        resd LX_TCBS + 1        ; ACKs in a row that acked nothing new; 3 or more: a
 lx_rec:         resd LX_TCBS + 1        ; segment was lost, and all up to lx_rec may be too
+lx_sackin:      resb 1                  ; 1 if the SYN tcp_mss last read takes SACK
+                alignb 8
+lx_oos:         resb (LX_TCBS + 1) * LX_OOSZ    ; per connection: the stretches kept from past a gap
 section .text

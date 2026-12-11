@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.186 (2026-12-11)
+
+- A download of 10 MB over wifi takes 1.5 s, where it took 11 to 60 s. Linux takes
+  0.5 s on the same network.
+- The cause: the network drops stretches of a fast download, also for Linux. SlopOS
+  kept one stretch of the bytes that came after a hole and dropped the rest, and it
+  could not tell the server which bytes it had. The server then sent one piece per
+  round trip.
+- SlopOS now keeps up to 16 stretches per connection and names three of them in each
+  answer (SACK), so the server sends only what is missing.
+
 ## 0.0.185 (2026-12-11)
 
 - On a network with the fast modes the wifi card's firmware now picks each frame's
