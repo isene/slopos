@@ -602,10 +602,10 @@ has "churn: 300 files of 4 MiB came and went, a write past the end left zeros, f
     && ok "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), a write past the end leaves zeros, ftruncate sizes a file, F_GETLK finds no lock" \
     || bad "a deleted file gives its room to the next one (2.4 GiB of files through 1 GiB), a write past the end leaves zeros, ftruncate sizes a file, F_GETLK finds no lock"
 # files fill the memory: the write gets ENOSPC, 32 MiB stays for programs, rm gives it back
-# (the test machine has 110 MiB, so the file is small: about 28 MiB comes back)
+# (the test machine has 110 MiB, so the file is small: about 24 MiB comes back)
 type_line "dash -c 'yes 0123456789012345678901234567890123456789012345678901234567890123456789 > /full; echo FULL \$?; df; wc -c /full; head -2 /proc/meminfo; rm /full; head -2 /proc/meminfo; echo FREED'"
 seen "FREED"; read -r m1 m2 <<< "$(lines | grep -a '^MemFree:' | tail -2 | grep -oE '[0-9]+' | tr '\n' ' ')"
-seen "FULL 0" && has "linux: wc found no free memory and was ended" && [ $((${m2:-0} - ${m1:-0})) -gt 25000 ] \
+seen "FULL 0" && has "linux: wc found no free memory and was ended" && [ $((${m2:-0} - ${m1:-0})) -gt 20000 ] \
     && ok "files that fill the memory get ENOSPC, programs still start, and rm gives the memory back (${m1:-?} -> ${m2:-?} kB free)" \
     || bad "files that fill the memory get ENOSPC, programs still start, and rm gives the memory back (${m1:-?} -> ${m2:-?} kB free)"
 type_line "dash -c 'cd /tmp && seq 300000 > big && cp big big2 && tar cf b.tar big && mkdir bx && cd bx && tar xf ../b.tar && cmp ../big ../big2 && cmp ../big big && cd .. && rm -r big big2 b.tar bx && echo BIG\"\"OK'"

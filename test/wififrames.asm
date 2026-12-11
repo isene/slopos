@@ -70,6 +70,10 @@ _start:
         je .join
         cmp al, 10
         je .fast
+        cmp al, 11
+        je .look
+        cmp al, 12
+        je .again
         mov al, [rsi]                   ; 4: the state
         mov [wf_state], al
         jmp .rec
@@ -181,6 +185,36 @@ _start:
         lea rsi, [wf_tlcx]
         mov ecx, 40
         rep movsb
+        mov [outp], rdi
+        jmp .rec
+.look:  movzx ebx, word [rsi]           ; the card filled this many buffers, each with the
+        add rsi, 2                      ; packet that follows: one look at them (wf_rx)
+        sub ecx, 2
+        xor edx, edx
+        cld
+.lk1:   cmp edx, ebx
+        jae .lk2
+        mov eax, edx
+        shl eax, 12
+        lea rdi, [wf_rb + rax]
+        push rsi
+        push rcx
+        rep movsb
+        pop rcx
+        pop rsi
+        lea eax, [rdx + 1]
+        mov [wf_used + rdx * 4], ax
+        inc edx
+        jmp .lk1
+.lk2:   mov [wf_stts], bx
+        mov dword [wf_rxr], 0
+.again: lea r12, [regs]                 ; and one more look
+        call wf_rx
+        mov rdi, [outp]
+        mov al, 0xF6
+        stosb
+        xor eax, eax
+        stosw
         mov [outp], rdi
         jmp .rec
 .buf:   lea rdi, [rbuf]                 ; a whole buffer from the card: packets in a row

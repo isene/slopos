@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.188 (2026-12-11)
+
+- A download of 100 MB over wifi takes 3.65 s, where it took about 5 s. Linux takes
+  3.1 s on the same network.
+- A fast download overwrote its own frames on the way from the wifi brick to the
+  linux brick. The brick now keeps 1,024 frames apart and hands over 900 at most
+  in one look at the card.
+- The card gets 1,016 buffers to fill, where it had 248. SlopOS uses 4.5 MiB more
+  memory for this.
+
 ## 0.0.187 (2026-12-11)
 
 - A download of 100 MB over wifi takes about 5 s, where it took 14.5 s. Linux takes

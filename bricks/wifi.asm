@@ -10,8 +10,8 @@
 ; sleep (D3hot), as it does after an error or 20 s without the end. With no firmware on the boot
 ; disk the card sleeps at once. With no card, a TICK is one compare.
 WF_IO    equ 0xFFFF818000000000 ; where the card's registers show (PML4 slot 259)
-WF_RBN   equ 256                ; entries in each ring of buffers in
-WF_RBS   equ 248                ; buffers in, 4 KiB each (64 ran full in a burst)
+WF_RBN   equ 1024               ; entries in each ring of buffers in
+WF_RBS   equ 1016               ; buffers in, 4 KiB each (504 ran full in a burst)
 WF_TFDS  equ 128                ; entries in the command ring, 256 bytes each
 WF_FWMAX equ 0x220000           ; room for the firmware's parts, each on pages of its own
 WF_IMLMAX equ 0x4000            ; room for its image loader
@@ -24,7 +24,12 @@ WF_ROWS  equ 25                 ; steps in wf_talk
 WF_JOIN  equ 16                 ; the state once the scan has ended
 WF_END   equ WF_ROWS + 3        ; the state after the last step
 WF_ON    equ WF_ROWS + 4        ; the state on the network: frames go both ways
-WF_ETHS  equ 256                ; frames in kept for the linux brick, 2 KiB each
+WF_ETHS  equ 1024               ; frames in kept for the linux brick, 2 KiB each
+WF_LOOK  equ 900                ; frames one look may lend; the rest wait for the next.
+                                ; One more buffer may follow, with 40 small frames at most
+%if WF_LOOK + 64 > WF_ETHS
+%error "one look lends more frames than wf_eth keeps apart"
+%endif
 WF_RATE  equ 0x4104             ; frames out go at 24 Mbps (OFDM), on radio A
 WF_DTFDS equ 256                ; entries in the ring for data frames, where the firmware
                                 ; picks each frame's rate (a network with the fast modes)
@@ -657,7 +662,7 @@ wf_rings:
         lea rax, [wf_used]
         call phys
         mov [wf_ctxt + 60], rax ; the ring of buffers filled
-        mov dword [wf_ctxt + 68], 4 | (8 << 16) ; 128 commands (2^(4+3)), 256 buffers (2^8)
+        mov dword [wf_ctxt + 68], 4 | (10 << 16) ; 128 commands (2^(4+3)), 1024 buffers (2^10)
         lea rax, [wf_scr]
         call phys
         mov [wf_ctxt + 88], rax
@@ -933,7 +938,10 @@ wf_prphw:
 ; wf_rx: read each buffer the card filled, in order, say what it holds, and give it back.
 wf_rx:  push rbx
         mov dword [r12 + WF_FHC], 1     ; ring 0's cause
-.next:  movzx eax, word [wf_stts]
+        mov dword [wf_lent], 0
+.next:  cmp dword [wf_lent], WF_LOOK    ; the linux brick reads the lent frames after this
+        jae .r                          ; look: lend no more than wf_eth keeps apart, or a
+        movzx eax, word [wf_stts]       ; late frame overwrites one not yet read
         and eax, WF_RBN - 1
         mov ecx, [wf_rxr]
         cmp eax, ecx
@@ -2554,6 +2562,7 @@ wf_in:  mov al, [rdi]
         jne .r
         mov r8d, [wf_ethw]
         inc dword [wf_ethw]
+        inc dword [wf_lent]
         and r8d, WF_ETHS - 1
         shl r8, 11
         lea r8, [wf_eth + r8]
@@ -3310,6 +3319,7 @@ wf_bac:         resb 16                 ; the command that starts a session of b
 wf_bat:         resb 4                  ; the network's ask: its talk's number, and its time
 wf_bap:         resw 1                  ; and what it asked for
 wf_ethw:        resd 1                  ; the next place in wf_eth
+wf_lent:        resd 1                  ; frames lent in this look
 wf_isup:        resb 1                  ; 1: this brick told linux it has a card
 wf_seq:         resd 1                  ; the next frame's sequence number, times 16
 wf_aid:         resd 1                  ; the station number the network gave

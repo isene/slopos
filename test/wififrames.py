@@ -47,6 +47,7 @@ def run(rsn, recs):
         elif t == 0xFA: out.append(('join', o[:32], o[32:n])); o = o[n:]
         elif t == 0xF9: out.append(('tlc', o[0], o[1:41])); o = o[41:]
         elif t == 0xF7: out.append(('cmd', o[:n])); o = o[n:]
+        elif t == 0xF6: out.append(('look',))
         elif t == 0xF8: out.append(('dtx', o[:n - 4], struct.unpack('<HH', o[n - 4:n]))); o = o[n:]
         elif t == 0xFB: out.append(('pmk', o[0], o[1], o[2:34])); o = o[34:]
         else: out.append((t, n, o[:8])); o = o[8:]
@@ -135,6 +136,14 @@ a3 = [os.urandom(40), os.urandom(700), os.urandom(9)]
 buf = b''.join(step(one(d)) for d in a3) + struct.pack('<I', 0x55550000) + b'\0' * 60 + step(one(small))
 r = run(0, [rec(8, buf)])[1:]
 need(r == [('frame', eth(mac, 0x0800, d, peer)) for d in a3], 'three packets in one buffer all pass, and none after the end mark (%d did)' % len(r))
+
+# a long burst: the card filled 1000 buffers before one look. The linux brick reads the
+# lent frames after the look, and wf_eth keeps 1024 apart, so one look lends 900 and
+# the next the rest. Lending all at once overwrote frames not yet read.
+r = run(0, [rec(11, struct.pack('<H', 1000) + one(small)), rec(12, b'')])[1:]
+n1 = r.index(('look',)) if ('look',) in r else -1
+need(n1 == 900 and len(r) == 1002 and r.count(('frame', eth(mac, 0x0800, small, peer))) == 1000,
+     'a burst of 1000 buffers: one look lends 900 frames, the next the other 100 (%d, then %d)' % (n1, len(r) - n1 - 2))
 
 # the join: which of two networks with one name is picked, how wide the channel is made,
 # and what the frame that asks to join says this card can do
