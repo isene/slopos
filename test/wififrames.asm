@@ -149,7 +149,24 @@ _start:
         mov [outp], rdi
         jmp .rec
 .pkt:   lea r12, [regs]
+        mov ebx, [wf_txw]
+        mov r13d, [wf_cmdw]
         call wf_packet
+        cmp r13d, [wf_cmdw]
+        je .pkt1
+        and r13d, WF_CMDS - 1           ; it sent the firmware a command: its head and
+        shl r13d, 11                    ; 16 bytes
+        lea rsi, [wf_cmd + r13]
+        mov rdi, [outp]
+        mov al, 0xF7
+        stosb
+        mov word [rdi], 24
+        add rdi, 2
+        mov ecx, 24
+        rep movsb
+        mov [outp], rdi
+.pkt1:  cmp ebx, [wf_txw]
+        jne .txout                      ; and a frame out
         jmp .rec
 .fast:  lea r12, [regs]                 ; 10: on the network: what wf_fast tells the firmware
         call wf_fast
@@ -189,7 +206,7 @@ _start:
         jne .dwire
         cmp ebx, [wf_txw]
         je .rec
-        shl ebx, 11
+.txout: shl ebx, 11
         lea rsi, [wf_txb + rbx]
         mov rdi, [outp]
         mov al, 0xFE

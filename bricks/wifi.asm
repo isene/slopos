@@ -2154,7 +2154,7 @@ wf_up:  mov byte [wf_state], WF_ON
         xor eax, eax
         mov [wf_gpn], rax
         lea rdi, [wf_pn]
-        mov ecx, 8
+        mov ecx, 18                     ; with wf_gpn and wf_pnw, which follow
         cld
         rep stosq
         mov edi, SENT
@@ -2485,13 +2485,37 @@ wf_in:  mov al, [rdi]
         lea r11, [wf_pn + r8 * 8]
 .pn:    cmp r9, [r11]
         ja .new
-        jb .r
-        test byte [rsi + 11], 0x40      ; the same number again: only a later piece of
+        jb .old
+.seen:  test byte [rsi + 11], 0x40      ; the same number again: only a later piece of
         jz .r                           ; an A-MSDU, whose pieces share one
         test byte [rsi + 12], 0x7F
         jz .r
-.new:   mov [r11], r9
-        add edx, 8
+        jmp .took
+.old:   lea rax, [wf_gpn]               ; an older number: frames the network sent this
+        cmp r11, rax                    ; card in one go may come out of order, so one up
+        je .r                           ; to 63 back passes, once (wf_pnw has a bit for
+        mov rax, [r11]                  ; each of the last 64)
+        sub rax, r9
+        cmp rax, 64
+        jae .r
+        bt [r11 + wf_pnw - wf_pn], rax
+        jc .seen
+        bts [r11 + wf_pnw - wf_pn], rax
+        jmp .took
+.new:   mov r10, rcx
+        mov rcx, r9
+        sub rcx, [r11]                  ; how far the numbers moved on: the bits move too
+        mov rax, [r11 + wf_pnw - wf_pn]
+        cmp rcx, 64
+        jb .sh
+        xor eax, eax
+        xor ecx, ecx
+.sh:    shl rax, cl
+        or rax, 1
+        mov [r11 + wf_pnw - wf_pn], rax
+        mov rcx, r10
+        mov [r11], r9
+.took:  add edx, 8
         jmp .body
 .plain: cmp byte [wf_aprsn], 0          ; a network with keys: a plain frame is dropped
         jne .r
@@ -2583,6 +2607,8 @@ wf_ap:  mov eax, [rdi + 4]              ; to this card?
         je .away
         cmp al, 0xA0                    ; (disassociation)
         je .away
+        cmp al, 0xD0                    ; an action frame
+        je .act
         mov edx, eax
         and edx, 0x0C
         cmp edx, 0x08                   ; data
@@ -2626,6 +2652,15 @@ wf_ap:  mov eax, [rdi + 4]              ; to this card?
         jmp wf_event
 .no:    lea rsi, [wf_refused]
         jmp wf_fail
+.act:   cmp byte [wf_state], WF_ON
+        jne .r
+        test byte [rdi + 1], 0x40
+        jnz .r
+        cmp ecx, 33
+        jb .r
+        cmp word [rdi + 24], 0x0003     ; block ack, a request to start (ADDBA)
+        je wf_addba
+        ret
 .away:  cmp ecx, 26
         jb .r
         movzx eax, word [rdi + 24]      ; why
@@ -2794,6 +2829,63 @@ wf_hdr: mov [rdi], eax                  ; its kind, no duration
         add dword [wf_seq], 16
         add rdi, 24
         ret
+
+; wf_addba: the network asks to send this card many frames in one go, with one answer
+; for all (an ADDBA request, the frame at rdi). Tell the firmware, which then answers
+; such bursts on the air (RX_BAID_ALLOCATION_CONFIG_CMD, as Linux sends it), and say yes
+; to the network. The frames of a burst can come out of order; nothing here puts them
+; back: the replay check lets each number pass once (wf_pnw), and TCP keeps what comes
+; early. Kinds of traffic from 8 up are not taken, so they get no answer.
+wf_addba:
+        movzx edx, word [rdi + 27]      ; what it asks: the kind of traffic, how many frames
+        mov eax, edx
+        shr eax, 2
+        and eax, 15
+        cmp eax, 8
+        jae .r
+        mov cl, [rdi + 26]              ; its number for this talk
+        mov [wf_bat], cl
+        mov [wf_bap], dx
+        mov cx, [rdi + 29]              ; how long a quiet session lasts
+        mov [wf_bat + 2], cx
+        movzx ecx, word [rdi + 31]      ; the first frame's number
+        shr ecx, 4
+        lea rdi, [wf_bac]
+        mov dword [rdi], 0              ; add,
+        mov dword [rdi + 4], 1          ; for station 0,
+        mov [rdi + 8], eax              ; this kind of traffic,
+        mov [rdi + 12], cx              ; from this frame number,
+        shr edx, 6                      ; and up to 64 frames in one go
+        jz .max
+        cmp edx, 64
+        jbe .win
+.max:   mov edx, 64
+.win:   mov [rdi + 14], dx
+        mov edx, 0x0516
+        mov ecx, 16
+        lea rsi, [wf_bac]
+        xor r9d, r9d
+        call wf_send
+        mov eax, 0x00D0
+        lea rdi, [wf_frm]
+        call wf_hdr
+        mov word [rdi], 0x0103          ; block ack, the answer:
+        mov al, [wf_bat]
+        mov [rdi + 2], al               ; to its talk,
+        mov word [rdi + 3], 0           ; yes,
+        movzx eax, word [wf_bap]
+        and eax, 0x003D                 ; A-MSDUs as it asked, its kind of traffic,
+        or eax, 2                       ; answered at once,
+        movzx edx, word [wf_bac + 14]
+        shl edx, 6
+        or eax, edx                     ; this many frames,
+        mov [rdi + 5], ax
+        mov ax, [wf_bat + 2]
+        mov [rdi + 7], ax               ; its time
+        lea rsi, [wf_frm]
+        mov ecx, 33
+        jmp wf_tx
+.r:     ret
 
 ; wf_txbuf: rdi = where the next frame out is written: after the head and the TX command
 ; in its buffer. Changes rax.
@@ -3213,6 +3305,10 @@ wf_tlcx:        resb 40                 ; TLC_MNG_CONFIG_CMD,
 wf_dqcx:        resb 36                 ; and the data ring's SCD_QUEUE_CONFIG_CMD
 wf_pn:          resq 8                  ; the last packet number heard, per kind of traffic,
 wf_gpn:         resq 1                  ; and in frames to all
+wf_pnw:         resq 9                  ; per wf_pn and wf_gpn: which of the last 64 numbers came
+wf_bac:         resb 16                 ; the command that starts a session of bursts in
+wf_bat:         resb 4                  ; the network's ask: its talk's number, and its time
+wf_bap:         resw 1                  ; and what it asked for
 wf_ethw:        resd 1                  ; the next place in wf_eth
 wf_isup:        resb 1                  ; 1: this brick told linux it has a card
 wf_seq:         resd 1                  ; the next frame's sequence number, times 16

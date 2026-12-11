@@ -46,6 +46,7 @@ def run(rsn, recs):
         elif t == FRAME: out.append(('frame', o[:n])); o = o[n:]
         elif t == 0xFA: out.append(('join', o[:32], o[32:n])); o = o[n:]
         elif t == 0xF9: out.append(('tlc', o[0], o[1:41])); o = o[41:]
+        elif t == 0xF7: out.append(('cmd', o[:n])); o = o[n:]
         elif t == 0xF8: out.append(('dtx', o[:n - 4], struct.unpack('<HH', o[n - 4:n]))); o = o[n:]
         elif t == 0xFB: out.append(('pmk', o[0], o[1], o[2:34])); o = o[34:]
         else: out.append((t, n, o[:8])); o = o[8:]
@@ -65,6 +66,23 @@ for row, since, sent in ((18, 18, 1), (25, 2, 1), (19, 4, 0), (40, 40, 0)):
     r = [e for e in run(0, [missed(row, since), ping]) if e[0] == 'tx']
     need(len(r) == sent, 'after %d beacons missed in a row, %d since a frame, the brick %s' %
          (row, since, 'goes on' if sent else 'stops'))
+
+# the network asks to send many frames in one go (ADDBA): the firmware is told, as Linux
+# tells it, and the network gets a yes for at most 64 frames; a kind of traffic from 8 up
+# gets no answer
+def addba(tid, token=7, frames=256, ssn=0x12):
+    f = bytes([0xD0, 0, 0, 0]) + mac + bssid + bssid + b'\x30\x00' + bytes([3, 0, token])
+    f += struct.pack('<HHH', 1 | 2 | tid << 2 | frames << 6, 0, ssn << 4)
+    d = bytearray(72); d[0:4] = struct.pack('<I', 68 + len(f)); d[4] = 0xC1; d[8:10] = struct.pack('<H', len(f))
+    return rec(2, bytes(d) + f)
+r = [e for e in run(1, [addba(9), addba(0)])[1:] if e[0] in ('cmd', 'tx')]
+need([e[0] for e in r] == ['cmd', 'tx'], 'asked for bursts: one command and one answer, none for kind of traffic 9 (%r)' % [e[0] for e in r])
+if len(r) == 2:
+    c, f = r[0][1], r[1][1][32:]
+    need(c[:2] == bytes([0x16, 5]) and c[4:6] == b'\x10\x00', 'bursts in: RX_BAID_ALLOCATION_CONFIG_CMD, 16 bytes')
+    need(c[8:24] == struct.pack('<IIIHH', 0, 1, 0, 0x12, 64), 'bursts in: add, station 0, kind 0, from frame 0x12, 64 frames (%s)' % c[8:24].hex())
+    need(f[:2] == bytes([0xD0, 0]) and f[4:10] == bssid and f[10:16] == mac, 'bursts in: the answer is an action frame to the network')
+    need(f[24:] == bytes([3, 1, 7, 0, 0]) + struct.pack('<HH', 1 | 2 | 64 << 6, 0), 'bursts in: yes, to its talk 7, 64 frames (%s)' % f[24:].hex())
 
 def txcheck(e, n, dst, kind, data, rsn):
     if e[0] != 'tx': need(False, 'frame %d went on the ring' % n); return
@@ -88,22 +106,22 @@ for rsn in (1, 0):
 
 u = lambda **k: pkt(mac, small, **k)
 cases = [  # on a network with keys: the packet, and whether it passes
-    (u(pn=5), 1), (u(pn=5), 0), (u(pn=4), 0), (u(pn=6, pad=True), 1), (u(pn=7, qos=False), 1),
+    (u(pn=5), 1), (u(pn=5), 0), (u(pn=4), 1), (u(pn=4), 0), (u(pn=6, pad=True), 1), (u(pn=7, qos=False), 1),
     (u(pn=3, tid=5), 1), (u(pn=3, tid=5), 0), (u(pn=9, tid=9), 0),
     (u(pn=20, status=MIC), 0), (u(pn=21, status=DEC), 0), (u(pn=22, status=DEC | MIC | REPLAY), 0),
     (u(pn=23, status=DEC | MIC | DUP), 0), (u(), 0), (u(pn=24, frm=other), 0),
     (u(pn=25, flags2=0x40), 1), (u(pn=25, flags2=0x40, idx=1), 1), (u(pn=25, flags2=0x40), 0),
     (u(pn=25, idx=1), 0), (u(pn=26, flags2=0x40, own=mac + other), 1),
     (u(pn=27, own=mac + other), 0), (u(pn=26, ds=1), 0), (u(pn=27, sub=0x40), 0),
-    (u(pn=28, llc=bytes([0xaa, 0xaa, 3, 0, 0, 1])), 0), (u(pn=29, htc=True), 1),
+    (u(pn=28, llc=bytes([0xaa, 0xaa, 3, 0, 0, 1])), 0), (u(pn=29, htc=True), 1), (u(pn=200), 1), (u(pn=137), 1), (u(pn=136), 0), (u(pn=137), 0),
     (pkt(ALL, small, pn=2, kind=0x0806), 1), (pkt(ALL, small, pn=2, kind=0x0806), 0),
     (pkt(ALL, small, pn=3, src=mac), 0), (pkt(other, small, pn=30), 0),
-    (pkt(mac, big, pn=31), 1), (pkt(mac, big + b'x', pn=32), 0), (pkt(mac, b'', pn=33), 1),
+    (pkt(mac, big, pn=231), 1), (pkt(mac, big + b'x', pn=232), 0), (pkt(mac, b'', pn=233), 1),
 ]
 r = run(1, [c[0] for c in cases])[1:]
 want = [c for c in cases if c[1]]
 need(len(r) == len(want), 'with keys %d frames pass, not %d' % (len(want), len(r)))
-exp = [eth(mac, 0x0800, small, peer)] * 6 + [eth(mac, 0x0800, small, other), eth(mac, 0x0800, small, peer)] + [eth(ALL, 0x0806, small, peer), eth(mac, 0x0800, big, peer), eth(mac, 0x0800, b'', peer)]
+exp = [eth(mac, 0x0800, small, peer)] * 7 + [eth(mac, 0x0800, small, other)] + [eth(mac, 0x0800, small, peer)] * 3 + [eth(ALL, 0x0806, small, peer), eth(mac, 0x0800, big, peer), eth(mac, 0x0800, b'', peer)]
 for i, e in enumerate(r):
     need(i < len(exp) and e == ('frame', exp[i]), 'frame in %d is as on a cable' % i)
 r = run(0, [u(), u(pn=1), u(qos=False, pad=True)])[1:]

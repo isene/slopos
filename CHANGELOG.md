@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.187 (2026-12-11)
+
+- A download of 100 MB over wifi takes about 5 s, where it took 14.5 s. Linux takes
+  3.1 s on the same network.
+- A network that wants to send many frames with one answer for all of them asks
+  first. SlopOS now says yes, for up to 64 frames, and tells the card's firmware.
+- Frames of one such burst can arrive out of order. The check for a frame sent twice
+  now takes a frame up to 64 numbers back, once.
+
 ## 0.0.186 (2026-12-11)
 
 - A download of 10 MB over wifi takes 1.5 s, where it took 11 to 60 s. Linux takes
