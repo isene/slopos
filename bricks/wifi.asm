@@ -808,14 +808,18 @@ wf_tick:
         cmp eax, [wf_rxr]               ; registers alone, so its link may sleep; look at
         jne .new                        ; them for an error once in 256 TICKs
         cmp dword [wf_hot], 0           ; frames went by a moment ago: the next may come
-        je .cold                        ; soon, so the timer keeps its 10 ms
-        dec dword [wf_hot]
+        je .cold                        ; soon, so the timer keeps its 10 ms, unless the
+        dec dword [wf_hot]              ; card wakes this brick itself
+        cmp byte [wf_msion], 2
+        je .cold
         mov eax, 10
         call tick_want
 .cold:  dec byte [wf_beat]
         jnz .r
         jmp .look
 .new:   mov dword [wf_hot], WF_HOT
+        cmp byte [wf_msion], 2          ; the card says when the next frame comes
+        je .look
 .fast:  mov eax, 10                     ; a frame came, or the card starts or joins
         call tick_want
 .look:  push r12
@@ -836,7 +840,11 @@ wf_tick:
         mov [r12 + WF_WRPTR], eax
         mov byte [wf_state], 2
 .rx:    call wf_rx
-        cmp byte [wf_state], WF_END
+        cmp dword [wf_lent], WF_LOOK    ; the look stopped with buffers left: the card
+        jb .rxd                         ; will not say so again, so the next TICK reads
+        mov eax, 10                     ; them, soon
+        call tick_want
+.rxd:   cmp byte [wf_state], WF_END
         je .sleep
         cmp byte [wf_state], WF_ON
         je .out                 ; on the network: nothing to wait for
