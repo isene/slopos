@@ -45,6 +45,8 @@ def run(rsn, recs):
         if t == 0xFE: out.append(('tx', o[:32 + n])); o = o[32 + n:]
         elif t == FRAME: out.append(('frame', o[:n])); o = o[n:]
         elif t == 0xFA: out.append(('join', o[:32], o[32:n])); o = o[n:]
+        elif t == 0xF9: out.append(('tlc', o[0], o[1:41])); o = o[41:]
+        elif t == 0xF8: out.append(('dtx', o[:n - 4], struct.unpack('<HH', o[n - 4:n]))); o = o[n:]
         elif t == 0xFB: out.append(('pmk', o[0], o[1], o[2:34])); o = o[34:]
         else: out.append((t, n, o[:8])); o = o[8:]
     return out
@@ -152,6 +154,51 @@ phy, ies = join([beacon(100, 60, HT + htop(100, 1) + VHT + vhtop(106))])
 need(phy == (2, 100, 0, 0, 0) and not {45, 191, 221} & set(ies), 'no WMM: the plain way (%r)' % (phy,))
 phy, ies = join([beacon(100, 60, fast)], 2)
 need(phy == (2, 100, 0, 0, 0) and not {45, 191, 221} & set(ies), 'a join anew after a fast one that never got on is plain (%r)' % (phy,))
+
+# on a network with the fast modes: what the firmware is told the network can take, and
+# data frames on a ring of their own, with a QoS head and no rate named
+def ring(q, w):
+    d = bytearray(24); d[4:6] = b'\x17\x05'; d[8:10] = struct.pack('<H', q); d[12:14] = struct.pack('<H', w)
+    return rec(2, bytes(d))
+def dtxdone(q, ssn, status=1):
+    d = bytearray(64); d[4] = 0x1C; d[44:46] = struct.pack('<H', q); d[48] = status; d[52:54] = struct.pack('<H', ssn)
+    return rec(2, bytes(d))
+def onfast(ies, ch=100, sig=60, more=()):
+    return run(0, [rec(5, b'name=Open\n'), rec(4, bytes([15])), beacon(ch, sig, ies), rec(9, b''), rec(10, b'')] + list(more))
+HTC = lambda cap, m1, m2: bytes([45, 26]) + struct.pack('<HBBB', cap, 0x17, m1, m2) + bytes(21)
+VHTC = lambda cap, mcs: bytes([191, 12]) + struct.pack('<IH', cap, mcs) + bytes(6)
+ap = HTC(0x09EF, 255, 255) + htop(100, 1) + VHTC(0x000001B2, 0xFFFA) + vhtop(106) + WMM
+wire = rec(1, eth(peer, 0x0800, small))
+r = onfast(ap, more=[wire, ring(3, 0), wire, wire, dtxdone(3, 1), rec(4, bytes([27]))])
+tlc = [e for e in r if e[0] == 'tlc']
+want = bytes.fromhex('00000000020203070300f00fff0300000000000000000000ff0300000000000000000000be2c0000')
+need(len(tlc) == 1 and tlc[0][2] == want, 'the rates command for an 80 MHz VHT network is Linux\'s (%s)' % (tlc and tlc[0][2].hex()))
+kinds = [e[0] for e in r if e[0] in ('tx', 'dtx')]
+need(kinds == ['tx', 'dtx', 'dtx'], 'data goes the old way until the ring is there, then on it (%r)' % kinds)
+d = [e for e in r if e[0] == 'dtx']
+if len(d) == 2:
+    b, f = d[1][1], d[1][1][32:]
+    need(b[0] == 0x1C and b[2] == 1 and b[3] == 3, 'data ring: the TX command names ring 3, entry 1')
+    need(struct.unpack('<HHI', b[4:12]) == (34 + len(small), 0, 0x2D00) and b[20:24] == bytes(4), 'data ring: no flags, no rate, a 26-byte head and a fill')
+    need(f[:2] == bytes([0x88, 1]) and f[16:22] == peer and f[24:28] == bytes(4), 'data ring: a QoS head, kind of traffic 0, then the fill')
+    need(f[28:36] == LLC + struct.pack('>H', 0x0800) and f[36:] == small, 'data ring: LLC and data')
+    need(d[1][2] == (20, 12 + 36 + len(small)), 'data ring: the two pieces cover head, fill and data (%r)' % (d[1][2],))
+need(sum(1 for e in r if e[0] == SENT and e[1] == 1) == 1, 'data ring: one answer gives one frame back')
+# frames the firmware sent in one go come back in one report: ring and place reached
+def ba(q, upto, n=1):
+    d = bytearray(40 + 8 * n); d[0:4] = struct.pack('<I', 36 + 8 * n); d[4] = 0xC5; d[36:38] = struct.pack('<H', n)
+    d[40:44] = struct.pack('<HH', q, upto)
+    return rec(2, bytes(d))
+short = bytearray(ba(3, 3)); short[3:7] = struct.pack('<I', 20)
+r = onfast(ap, more=[ring(3, 0), wire, wire, wire, ba(5, 3), bytes(short), ba(3, 2), ba(3, 3), ba(3, 3)])
+got = [e[1] for e in r if e[0] == SENT and e[1] < 64]
+need(got == [2, 1], 'a report for ring 3 up to place 2, then 3, gives 2 frames back, then 1; another ring and a cut list give none (%r)' % got)
+r = onfast(HTC(0x002C, 255, 0) + WMM, ch=6, sig=40)
+tlc = [e for e in r if e[0] == 'tlc']
+want = bytes.fromhex('00000000000103010000ff0fff0000000000000000000000000000000000000000000000ff0e0000')
+need(len(tlc) == 1 and tlc[0][2] == want, 'the rates command for a 20 MHz HT network on 2.4 GHz (%s)' % (tlc and tlc[0][2].hex()))
+r = onfast(HT + htop(100, 1) + VHT + vhtop(106))
+need([e[2] for e in r if e[0] == 'tlc'] == [bytes(40)], 'a plain network gets no rates command')
 
 # /etc/wifi with several networks: which names it knows, and the PMK of the one picked
 cfg = b'name=Alpha\npassword=alphapass1\nname=Open net\nname=Beta\r\npassword=betapassword\r\n\nname=Short\npassword=1234567\nname=Alph\n'

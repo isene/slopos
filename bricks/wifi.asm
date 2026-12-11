@@ -26,6 +26,8 @@ WF_END   equ WF_ROWS + 3        ; the state after the last step
 WF_ON    equ WF_ROWS + 4        ; the state on the network: frames go both ways
 WF_ETHS  equ 256                ; frames in kept for the linux brick, 2 KiB each
 WF_RATE  equ 0x4104             ; frames out go at 24 Mbps (OFDM), on radio A
+WF_DTFDS equ 256                ; entries in the ring for data frames, where the firmware
+                                ; picks each frame's rate (a network with the fast modes)
 WF_NETS  equ 64                 ; networks the scan remembers
 WF_PNVMAX equ 0x10000           ; room for the PNVM's pieces, each on pages of its own
 WF_CFGMAX equ 4096              ; room for /etc/wifi
@@ -831,6 +833,14 @@ wf_tick:
         inc ecx
         cmp ecx, WF_TFDS
         jb .held
+        xor ecx, ecx
+.dheld: movzx eax, byte [wf_dtxd + rcx]
+        add esi, eax
+        mov byte [wf_dtxd + rcx], 0
+        inc ecx
+        cmp ecx, WF_DTFDS
+        jb .dheld
+        mov byte [wf_dok], 0
         mov edi, SENT           ; with 2 in its third word: off the network
         xor edx, edx
         xor ecx, ecx
@@ -1000,6 +1010,13 @@ wf_packet:
         je wf_heard
         cmp eax, 0x001C                 ; how a frame this card sent went
         je wf_sent
+        cmp eax, 0x00C5                 ; or several at once, on the ring for data frames
+        je wf_ba
+        cmp eax, 0x0517                 ; a ring is there: on the network it is the one
+        jne .al                         ; for data frames
+        cmp byte [wf_state], WF_ON
+        je wf_dring
+.al:
         cmp eax, 1                      ; command 1 of group 0: alive
         jne wf_event
         cmp word [rsi + 8], 0xCAFE
@@ -1557,7 +1574,17 @@ wf_modes:
         call wf_ie
         jc .r
         mov byte [wf_apht], 1
-        cmp byte [wf_apch], 14
+        xor eax, eax
+        mov [wf_aphtc], eax
+        mov [wf_apvhtc], eax
+        mov [wf_apvhtm], ax
+        cmp ecx, 5
+        jb .ht20
+        mov ax, [rdi + 2]               ; what it can take: its HT word,
+        mov [wf_aphtc], ax
+        mov ax, [rdi + 5]               ; and the HT rates, one and two streams
+        mov [wf_aphtm], ax
+.ht20:  cmp byte [wf_apch], 14
         jbe .r                          ; 2.4 GHz stays 20 MHz wide
         lea rdi, [r10 + 36]
         mov dl, 61                      ; HT operation: the second 20 MHz, above or below
@@ -1577,7 +1604,13 @@ wf_modes:
         mov dl, 191                     ; VHT capabilities
         call wf_ie
         jc .r
+        cmp ecx, 12
+        jb .r
         mov byte [wf_apvht], 1
+        mov eax, [rdi + 2]              ; its VHT word, and the VHT rates per stream
+        mov [wf_apvhtc], eax
+        mov ax, [rdi + 6]
+        mov [wf_apvhtm], ax
         lea rdi, [r10 + 36]
         mov dl, 192                     ; VHT operation: 80 MHz, and its middle channel
         call wf_ie
@@ -2116,6 +2149,7 @@ wf_keyed:
 ; the net brick does: n = the frames it may be lent at once, a = the card's address.
 wf_up:  mov byte [wf_state], WF_ON
         mov byte [wf_ftry], 0
+        call wf_fast
         mov dword [wf_gap], 0           ; the next loss waits 10 s again
         xor eax, eax
         mov [wf_gpn], rax
@@ -2136,6 +2170,139 @@ wf_up:  mov byte [wf_state], WF_ON
         mov r8d, [wf_ssidn]
         shl r8d, 8
         jmp send
+
+; wf_fast: on a network with the fast modes, tell the firmware what the network can take
+; (TLC_MNG_CONFIG_CMD, as Linux's iwl_mld_send_tlc_cmd fills it) and ask for a ring for
+; data frames (kind of traffic 0). On that ring the firmware picks each frame's rate.
+; wf_dring takes the answer; until then, and on a plain network, frames go the old way.
+; Changes rax rcx rdx rsi rdi r8 r9.
+wf_fast:
+        mov byte [wf_dok], 0
+        cmp byte [wf_apht], 0
+        je .r
+        lea rdi, [wf_tlcx]
+        xor eax, eax
+        mov ecx, 5
+        cld
+        rep stosq
+        lea rdi, [wf_tlcx]
+        mov al, [wf_apw]
+        mov [rdi + 4], al               ; as wide as the channel
+        mov byte [rdi + 6], 3           ; both of this card's aerials
+        movzx eax, word [wf_aphtc]
+        mov edx, eax
+        shr edx, 5
+        and edx, 3                      ; short gaps at 20 and 40 MHz
+        xor ecx, ecx
+        test eax, 0x300
+        setnz cl                        ; it takes STBC,
+        test al, 1
+        jz .nl
+        or cl, 2                        ; and LDPC
+.nl:    mov word [rdi + 36], 3839       ; the longest frame it takes
+        bt eax, 11
+        jnc .rates
+        mov word [rdi + 36], 7935
+.rates: mov word [rdi + 10], 0x0FF0     ; 6 to 54 Mbps,
+        cmp byte [wf_apch], 14
+        ja .mode
+        mov word [rdi + 10], 0x0FFF     ; and 1 to 11 Mbps on 2.4 GHz
+.mode:  cmp byte [wf_apvht], 0
+        jne .vht
+        mov byte [rdi + 5], 1           ; HT: its rates for one stream and for two
+        movzx eax, byte [wf_aphtm]
+        mov [rdi + 12], ax
+        movzx eax, byte [wf_aphtm + 1]
+        mov [rdi + 24], ax
+        jmp .send
+.vht:   mov byte [rdi + 5], 2
+        mov eax, [wf_apvhtc]
+        test eax, 0x20
+        jz .v1
+        or dl, 4                        ; short gaps at 80 MHz
+.v1:    test eax, 0x700
+        jz .v2
+        or cl, 1
+.v2:    test al, 0x10
+        jz .v3
+        or cl, 2
+.v3:    and eax, 3
+        jz .v4
+        mov word [rdi + 36], 7991
+        cmp eax, 1
+        je .v4
+        mov word [rdi + 36], 11454
+.v4:    movzx eax, word [wf_apvhtm]     ; two bits a stream: rates up to 7, 8 or 9, or none
+        lea r8, [rdi + 12]
+.vs:    mov r9d, eax
+        and r9d, 3
+        cmp r9d, 3
+        je .vn
+        push rcx
+        lea ecx, [r9 + 8]
+        mov r9d, 1
+        shl r9d, cl
+        dec r9d
+        pop rcx
+        cmp byte [wf_apw], 0
+        jne .vw
+        and r9d, 0x1FF                  ; no rate 9 at 20 MHz
+.vw:    mov [r8], r9w
+.vn:    shr eax, 2
+        add r8, 12
+        lea r9, [rdi + 36]
+        cmp r8, r9
+        jb .vs
+.send:  mov [rdi + 7], dl
+        mov [rdi + 8], cx
+        mov edx, 0x050F
+        mov ecx, 40
+        lea rsi, [wf_tlcx]
+        xor r9d, r9d
+        call wf_send
+        lea rdi, [wf_dqcx]              ; SCD_QUEUE_CONFIG_CMD: add, for station 0,
+        xor eax, eax
+        mov [rdi], rax
+        mov [rdi + 8], rax
+        mov dword [rdi + 4], 1
+        mov dword [rdi + 16], 5         ; kind of traffic 0, 256 entries
+        lea rax, [wf_dbc]
+        call phys
+        mov [rdi + 20], rax
+        lea rax, [wf_dtr]
+        call phys
+        mov [rdi + 28], rax
+        mov edx, 0x0517
+        mov ecx, 36
+        lea rsi, [wf_dqcx]
+        xor r9d, r9d
+        call wf_send
+.r:     ret
+
+; wf_dring: the firmware's answer about the ring for data frames (packet at rsi): keep
+; its number and where the card expects the first frame. From now on wf_wire uses it.
+wf_dring:
+        cmp byte [wf_apht], 0
+        je .r
+        movzx eax, word [rsi + 8]
+        test eax, eax
+        jz .r
+        cmp eax, [wf_txq]
+        je .r
+        mov [wf_dq], eax
+        movzx eax, word [rsi + 12]
+        mov [wf_dw], eax
+        and eax, WF_DTFDS - 1
+        mov [wf_drd], eax
+        mov dword [wf_dbad], 0
+        mov byte [wf_dok], 1
+        lea rsi, [wf_fasts]
+        lea rdi, [wf_line]
+        call wf_txt
+        mov eax, [wf_dq]
+        call wf_dec
+        jmp wf_say
+.r:     ret
 
 ; wf_wire: the linux brick lends a frame to send (WIRE: n = bytes, a = where, physical),
 ; as it leaves a network cable: to, from, kind, then the data. On the air it gets a head
@@ -2162,6 +2329,8 @@ wf_wire:
         push r12
         push rbx
         mov r12, [wf_regs]
+        cmp byte [wf_dok], 0
+        jne .fast
         call wf_txbuf
         mov rbx, rdi
         mov eax, 0x0108                 ; data, to the network,
@@ -2196,6 +2365,41 @@ wf_wire:
         pop rbx
         pop r12
 .r:     ret
+.fast:  mov eax, [wf_dw]                ; on the data ring: a QoS head (26 bytes, kind of
+        and eax, WF_DTFDS - 1           ; traffic 0), two bytes to fill up to a whole
+        mov byte [wf_dtxd + rax], 1     ; word, then LLC and the data. No rate is named:
+        shl eax, 11                     ; the firmware picks it
+        lea rdi, [wf_dtxb + rax + 32]
+        mov rbx, rdi
+        mov eax, 0x0188
+        cmp byte [wf_aprsn], 0
+        je .fh
+        mov eax, 0x4188                 ; ciphered
+.fh:    call wf_hdr
+        mov eax, [wf_dw]                ; its number is its place in the ring: the firmware
+        shl eax, 4                      ; counts on that when it sends several in one go
+        mov [rbx + 22], ax
+        mov eax, [rsi]                  ; where it goes in the end
+        mov [rbx + 16], eax
+        mov ax, [rsi + 4]
+        mov [rbx + 20], ax
+        mov dword [rdi], 0              ; QoS control, and the fill
+        mov dword [rdi + 4], 0x0003AAAA
+        mov word [rdi + 8], 0
+        mov ax, [rsi + 12]
+        mov [rdi + 10], ax
+        add rdi, 12
+        add rsi, 14
+        sub ecx, 14
+        cld
+        rep movsb
+        mov rcx, rdi
+        sub rcx, rbx
+        sub ecx, 2                      ; the frame's length leaves the fill out
+        call wf_dgo
+        pop rbx
+        pop r12
+        ret
 .drop:  mov edi, SENT
         mov esi, 1
         xor edx, edx
@@ -2444,7 +2648,42 @@ wf_sent:
         lea rsi, [wf_unsent]
         jmp wf_fail
 .r:     ret
-.on:    movzx edx, word [rsi + 52]      ; on the network: the ring is done up to here
+.on:    cmp byte [wf_dok], 0
+        je .old
+        movzx eax, word [rsi + 44]      ; the ring it tells of
+        cmp eax, [wf_dq]
+        jne .old
+        movzx eax, byte [rsi + 48]      ; 1 and 2: it went out
+        dec eax
+        cmp eax, 1
+        jbe .fine
+        inc dword [wf_dbad]
+        cmp dword [wf_dbad], 16         ; 16 in a row lost: the old way from here on
+        jb .cnt
+        mov byte [wf_dok], 0
+        push rsi
+        lea rsi, [wf_slow]
+        lea rdi, [wf_line]
+        call wf_txt
+        call wf_say
+        pop rsi
+        jmp .cnt
+.fine:  mov dword [wf_dbad], 0
+.cnt:   movzx edx, word [rsi + 52]
+        and edx, WF_DTFDS - 1
+        mov ecx, [wf_drd]
+        xor esi, esi
+.de:    cmp ecx, edx
+        je .dback
+        movzx eax, byte [wf_dtxd + rcx]
+        add esi, eax
+        mov byte [wf_dtxd + rcx], 0
+        inc ecx
+        and ecx, WF_DTFDS - 1
+        jmp .de
+.dback: mov [wf_drd], ecx
+        jmp .give
+.old:   movzx edx, word [rsi + 52]      ; on the network: the ring is done up to here
         and edx, WF_TFDS - 1            ; (iwl_mld_handle_tx_resp_notif). Give the linux
         mov ecx, [wf_txrd]              ; brick back its frames among those, sent or lost
         xor esi, esi
@@ -2457,13 +2696,58 @@ wf_sent:
         and ecx, WF_TFDS - 1
         jmp .e
 .back:  mov [wf_txrd], ecx
-        test esi, esi
+.give:  test esi, esi
         jz .r
         mov edi, SENT
         xor edx, edx
         xor ecx, ecx
         xor r8d, r8d
         jmp send
+
+; wf_ba: once several data frames wait, the firmware sends them in one go and the network
+; answers them all at once. It then tells of them here, not by TX_CMD's answer: a list
+; at 40 of rings and how far each is done, their count at 36 (as Linux's
+; iwl_mld_handle_compressed_ba_notif reads it). Give the linux brick its frames back.
+; Without this the ring never emptied: after 64 frames linux had no buffer left to send.
+wf_ba:  cmp byte [wf_state], WF_ON
+        jne .r
+        movzx r8d, word [rsi + 36]
+        mov eax, [rsi]
+        and eax, 0x3FFF
+        lea ecx, [r8 * 8 + 36]
+        cmp ecx, eax
+        ja .r                           ; the list does not fit the packet
+        lea r9, [rsi + 40]
+        xor esi, esi
+.t:     test r8d, r8d
+        jz .give
+        movzx eax, word [r9]
+        cmp eax, [wf_dq]
+        jne .n
+        mov dword [wf_dbad], 0
+        movzx edx, word [r9 + 2]
+        and edx, WF_DTFDS - 1
+        mov ecx, [wf_drd]
+.de:    cmp ecx, edx
+        je .dback
+        movzx eax, byte [wf_dtxd + rcx]
+        add esi, eax
+        mov byte [wf_dtxd + rcx], 0
+        inc ecx
+        and ecx, WF_DTFDS - 1
+        jmp .de
+.dback: mov [wf_drd], ecx
+.n:     add r9, 8
+        dec r8d
+        jmp .t
+.give:  test esi, esi
+        jz .r
+        mov edi, SENT
+        xor edx, edx
+        xor ecx, ecx
+        xor r8d, r8d
+        jmp send
+.r:     ret
 
 ; wf_deaf: the firmware counts the beacons it missed in a row (at 16), and those since
 ; it last heard anything from the network (at 12). A network that went away with no
@@ -2575,6 +2859,51 @@ wf_txgo:
         movzx r8d, r8w                  ; ring has WF_TFDS places. Wrapped at the ring's
         mov [wf_txw], r8d               ; size it told the card of 65408 frames to send,
         mov eax, [wf_txq]               ; and the network sent this card away
+        shl eax, 16
+        or eax, r8d
+        mov [r12 + WF_WRPTR], eax       ; the ring's new write index
+        ret
+
+; wf_dgo: send the data frame the data ring's next place holds (ecx bytes, the fill after
+; its 26-byte head not counted), as wf_txgo does on the other ring. The TX command names
+; no rate and no flags; it tells the firmware of the head's length and the fill (as
+; Linux's iwl_mld_fill_tx_cmd does). Changes rax rcx rdx rsi rdi r8.
+wf_dgo: mov r8d, [wf_dw]
+        and r8d, WF_DTFDS - 1
+        mov esi, r8d
+        shl esi, 11
+        lea rdi, [wf_dtxb + rsi]
+        mov eax, [wf_dq]                ; TX_CMD, group 0, then the sequence: ring, entry
+        shl eax, 8
+        or eax, r8d
+        shl eax, 16
+        mov al, 0x1C
+        mov [rdi], eax
+        mov [rdi + 4], cx               ; the frame's length
+        mov word [rdi + 6], 0           ; no flags: the firmware's rate, its cipher
+        mov dword [rdi + 8], 0x2D00     ; a head of 13 words, then a fill
+        xor eax, eax
+        mov [rdi + 12], rax
+        mov [rdi + 20], eax             ; no rate
+        mov [rdi + 24], rax
+        mov [wf_dbc + r8 * 2], cx       ; the byte count the card reads first
+        add ecx, 32 - 20 + 2            ; piece 2: all after the first 20 bytes
+        mov rax, rdi
+        call phys
+        mov edx, r8d
+        shl edx, 8
+        lea rdi, [wf_dtr + rdx]
+        mov word [rdi], 2
+        mov word [rdi + 2], 20
+        mov [rdi + 4], rax
+        add rax, 20
+        mov [rdi + 12], cx
+        mov [rdi + 14], rax
+        mov r8d, [wf_dw]
+        inc r8d
+        movzx r8d, r8w
+        mov [wf_dw], r8d
+        mov eax, [wf_dq]
         shl eax, 16
         or eax, r8d
         mov [r12 + WF_WRPTR], eax       ; the ring's new write index
@@ -2771,6 +3100,8 @@ wf_noair:       db "wifi: the card got no air time for the join; status ", 0
 wf_refused:     db "wifi: the network said no; status ", 0
 wf_away:        db "wifi: the network sent this card away; reason ", 0
 wf_unsent:      db "wifi: a frame to the network did not go out; status ", 0
+wf_fasts:       db "wifi: the firmware picks each frame's rate from here on; data frames go on ring ", 0
+wf_slow:        db "wifi: 16 frames in a row were lost at the firmware's rates; the fixed rate from here on", 0
 wf_joined:      db "wifi: joined, as station ", 0
 wf_badpw:       db "wifi: the network sent this card away, as the key messages did not match: "
                 db "is the password right? Reason ", 0
@@ -2822,7 +3153,10 @@ wf_stts:        resb 64                 ; how many it filled (16 bits, wrapping)
 wf_tfd:         resb WF_TFDS * 256      ; the command ring
 wf_txr:         resb WF_TFDS * 256      ; the ring for frames out
 wf_txbc:        resb 4096               ; and their byte counts
+wf_dtr:         resb WF_DTFDS * 256     ; the ring for data frames,
+wf_dbc:         resb 4096               ; their byte counts,
 wf_txb:         resb WF_TFDS * 2048     ; and their buffers
+wf_dtxb:        resb WF_DTFDS * 2048    ; and their buffers
 wf_eth:         resb WF_ETHS * 2048     ; frames in, as the linux brick reads them
 wf_iml:         resb WF_IMLMAX          ; the image loader
 wf_rb:          resb WF_RBS * 4096      ; the buffers in
@@ -2849,6 +3183,10 @@ wf_apvht:       resb 1                  ; and VHT,
 wf_apw:         resb 1                  ; how wide its channel is (0, 1, 2: 20, 40, 80 MHz),
 wf_appos:       resb 1                  ; where this card's 20 MHz lies in that,
 wf_aprsn:       resb 1                  ; whether it has an RSN element,
+wf_aphtc:       resw 1                  ; what it can take: its HT word,
+wf_aphtm:       resw 1                  ; its HT rates for one stream and for two,
+wf_apvhtm:      resw 1                  ; its VHT rates, two bits a stream,
+wf_apvhtc:      resd 1                  ; and its VHT word,
 wf_apakm:       resb 1                  ; the key kind it takes,
 wf_apcap:       resw 1                  ; capability,
 wf_apgc:        resd 1                  ; cipher for frames to all,
@@ -2865,6 +3203,14 @@ wf_txq:         resd 1                  ; the ring for frames out: its number,
 wf_txw:         resd 1                  ; its write index (the entry is its low bits),
 wf_txrd:        resd 1                  ; the first entry the card has not answered for,
 wf_txd:         resb WF_TFDS            ; and which entries hold a frame of linux's
+wf_dq:          resd 1                  ; the same for the ring for data frames,
+wf_dw:          resd 1
+wf_drd:         resd 1
+wf_dbad:        resd 1                  ; how many of its frames in a row were lost,
+wf_dtxd:        resb WF_DTFDS
+wf_dok:         resb 1                  ; and 1 once the firmware said the ring is there
+wf_tlcx:        resb 40                 ; TLC_MNG_CONFIG_CMD,
+wf_dqcx:        resb 36                 ; and the data ring's SCD_QUEUE_CONFIG_CMD
 wf_pn:          resq 8                  ; the last packet number heard, per kind of traffic,
 wf_gpn:         resq 1                  ; and in frames to all
 wf_ethw:        resd 1                  ; the next place in wf_eth

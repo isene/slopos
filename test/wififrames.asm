@@ -68,6 +68,8 @@ _start:
         je .buf
         cmp al, 9
         je .join
+        cmp al, 10
+        je .fast
         mov al, [rsi]                   ; 4: the state
         mov [wf_state], al
         jmp .rec
@@ -149,6 +151,21 @@ _start:
 .pkt:   lea r12, [regs]
         call wf_packet
         jmp .rec
+.fast:  lea r12, [regs]                 ; 10: on the network: what wf_fast tells the firmware
+        call wf_fast
+        mov byte [wf_state], WF_ON
+        mov rdi, [outp]
+        mov al, 0xF9
+        stosb
+        mov word [rdi], 41
+        add rdi, 2
+        mov al, [wf_dok]
+        stosb
+        lea rsi, [wf_tlcx]
+        mov ecx, 40
+        rep movsb
+        mov [outp], rdi
+        jmp .rec
 .buf:   lea rdi, [rbuf]                 ; a whole buffer from the card: packets in a row
         push rcx
         mov ecx, 4096
@@ -165,8 +182,11 @@ _start:
         mov [msg + 4], ecx
         mov [msg + 8], rsi
         mov ebx, [wf_txw]
+        mov r13d, [wf_dw]
         lea rdi, [msg]
         call wifi
+        cmp r13d, [wf_dw]
+        jne .dwire
         cmp ebx, [wf_txw]
         je .rec
         shl ebx, 11
@@ -179,6 +199,26 @@ _start:
         add rdi, 2
         add ecx, 32
         rep movsb
+        mov [outp], rdi
+        jmp .rec
+.dwire: and r13d, WF_DTFDS - 1          ; it went on the data ring: its TX command, head, fill
+        mov ebx, r13d                   ; and data, then the two pieces' lengths
+        shl r13d, 11
+        lea rsi, [wf_dtxb + r13]
+        mov rdi, [outp]
+        mov al, 0xF8
+        stosb
+        movzx ecx, word [rsi + 4]
+        add ecx, 34
+        lea eax, [rcx + 4]
+        mov [rdi], ax
+        add rdi, 2
+        rep movsb
+        shl ebx, 8
+        mov ax, [wf_dtr + rbx + 2]
+        stosw
+        mov ax, [wf_dtr + rbx + 12]
+        stosw
         mov [outp], rdi
         jmp .rec
 .end:   mov eax, 1

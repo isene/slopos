@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.185 (2026-12-11)
+
+- On a network with the fast modes the wifi card's firmware now picks each frame's
+  rate, where SlopOS sent every frame at 24 Mbit/s. Data frames go on a ring of their
+  own, and the firmware sends several in one go when they wait.
+- An upload of 2.2 MB takes 1.0 s on the real card, where it took 2.8 s. Linux takes
+  1.0 s on the same network.
+- If 16 frames in a row are lost that way, SlopOS goes back to the fixed rate.
+
 ## 0.0.184 (2026-12-11)
 
 - The wifi card gets 248 buffers for frames coming in, where it had 64. With the bigger
