@@ -454,6 +454,7 @@ type_line roam
 has "Enter join" && ok "roam, the Fe2O3 wifi picker, draws its list with no NetworkManager" \
     || bad "roam, the Fe2O3 wifi picker, draws its list with no NetworkManager"
 printf 'q' >&3
+sleep 1     # roam must be gone, or it eats the first key of the next line
 type_line "dash -c 'wifi; echo WF\$?; cat /dev/wifi; echo WG\$?'"
 has "on no network" && seen "WF0" && seen "WG0" \
     && ok "with no wifi card, wifi says it is on no network and /dev/wifi reads empty" \

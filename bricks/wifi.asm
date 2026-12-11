@@ -11,7 +11,7 @@
 ; disk the card sleeps at once. With no card, a TICK is one compare.
 WF_IO    equ 0xFFFF818000000000 ; where the card's registers show (PML4 slot 259)
 WF_RBN   equ 256                ; entries in each ring of buffers in
-WF_RBS   equ 64                 ; buffers in, 4 KiB each
+WF_RBS   equ 248                ; buffers in, 4 KiB each (64 ran full in a burst)
 WF_TFDS  equ 128                ; entries in the command ring, 256 bytes each
 WF_FWMAX equ 0x220000           ; room for the firmware's parts, each on pages of its own
 WF_IMLMAX equ 0x4000            ; room for its image loader

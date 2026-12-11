@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.184 (2026-12-11)
+
+- The wifi card gets 248 buffers for frames coming in, where it had 64. With the bigger
+  window of 0.0.180 a server sends longer bursts, and a download now and then got
+  under 1 MB in a minute. Three runs on the real card all finished 10 MB (11 to 45 s).
+
 ## 0.0.183 (2026-12-11)
 
 - An upload stopped after about 88 KB since 0.0.180. With the bigger window SlopOS sent
