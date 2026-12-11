@@ -94,6 +94,8 @@ pci:    mov eax, -1
         ret
 phys:   ret
 tick_want: ret
+msi_on: or eax, -1
+        ret
 print:  mov eax, 1
         mov edi, 2
         syscall

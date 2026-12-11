@@ -73,6 +73,8 @@ _start:
         cmp al, 11
         je .look
         cmp al, 12
+        je .read
+        cmp al, 13
         je .again
         mov al, [rsi]                   ; 4: the state
         mov [wf_state], al
@@ -208,7 +210,21 @@ _start:
         jmp .lk1
 .lk2:   mov [wf_stts], bx
         mov dword [wf_rxr], 0
-.again: lea r12, [regs]                 ; and one more look
+.read:  mov ebx, [wf_lent]              ; the linux brick reads what was lent: each FRAME
+.rd1:   test ebx, ebx                   ; passes the wifi brick. Then one more look
+        jz .again
+        mov dword [msg], FRAME
+        lea rax, [wf_eth]
+        mov [msg + 8], rax
+        lea rdi, [msg]
+        push rsi
+        push rcx
+        call wifi
+        pop rcx
+        pop rsi
+        dec ebx
+        jmp .rd1
+.again: lea r12, [regs]                 ; one more look, with nothing read in between
         call wf_rx
         mov rdi, [outp]
         mov al, 0xF6
@@ -308,6 +324,8 @@ pci:    mov eax, -1
         ret
 phys:   ret
 tick_want: ret
+msi_on: or eax, -1
+        ret
 print:  mov eax, 1
         mov edi, 2
         syscall

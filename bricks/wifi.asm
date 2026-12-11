@@ -60,13 +60,18 @@ WF_FHC   equ 0x2800             ; MSI-X causes from the DMA side (bit 0: ring 0 
 WF_FHM   equ 0x2804             ; and which of them are masked
 WF_HWC   equ 0x2808             ; MSI-X causes from the rest (bit 0: alive)
 WF_HWM   equ 0x280C
+WF_AUTO  equ 0x2810             ; a 1 lets vector n interrupt again: the card shuts it at each one
 WF_IVAR  equ 0x2880             ; a byte per cause: its vector, bit 7 = left set until cleared
 
 ; What this brick may hear and send, and the interrupt lines it may open (types.inc)
-wifi_hears equ bit(START) | bit(TICK) | bit(WIRE) | bit(NETS)
+wifi_hears equ bit(START) | bit(TICK) | bit(WIRE) | bit(NETS) | bit(FRAME) | bit(IRQ)
 wifi_sends equ bit(TEXT) | bit(FRAME) | bit(SENT)
-wifi_lines equ 0
+wifi_lines equ bit(16)          ; the card's own message (MSI-X)
 wifi:   mov eax, [rdi]
+        cmp eax, FRAME
+        je wf_read
+        cmp eax, IRQ
+        je wf_irq
         cmp eax, TICK
         je wf_tick
         cmp eax, WIRE
@@ -76,6 +81,36 @@ wifi:   mov eax, [rdi]
         cmp eax, START
         je wf_start
 .r:     ret
+
+; wf_read: a FRAME passes. If it is one this brick lent, the linux brick reads it right
+; after this brick has heard it, so its place in wf_eth is free for any later look.
+wf_read:
+        lea rax, [wf_eth]
+        call phys
+        mov rdx, [rdi + 8]
+        sub rdx, rax
+        cmp rdx, WF_ETHS << 11
+        jae wifi.r              ; another card's frame
+        cmp dword [wf_lent], 0
+        je wifi.r
+        dec dword [wf_lent]
+        ret
+
+; wf_irq: the card says buffers came in (its MSI-X message, line 16). On the network,
+; look at them now and not at the next TICK. While the card starts or joins, the TICK
+; does it, and counts how long the card stays silent.
+wf_irq: cmp dword [rdi + 4], 16
+        jne wifi.r
+        cmp byte [wf_state], WF_ON
+        jne wifi.r
+        cmp byte [wf_msion], 1  ; the first one since the card started: say that its
+        jne wf_tick.new         ; interrupt arrives, once
+        mov byte [wf_msion], 2
+        lea rsi, [wf_wakes]
+        lea rdi, [wf_line]
+        call wf_txt
+        call wf_say
+        jmp wf_tick.new
 
 ; wf_start: find the card, and let it sleep (D3hot) until the linux brick has read the
 ; files and says what /etc/wifi holds (NETS).
@@ -193,6 +228,7 @@ wf_conf:
         add r12, rsi
         mov [wf_regs], r12
         invlpg [r12]            ; started again: the CPU may remember the old page
+        call wf_msi
         call wf_hw
         lea rsi, [wf_noans]
         jc .say
@@ -466,9 +502,47 @@ wf_load:
 .bad:   stc
         ret
 
+; wf_msi: let the card interrupt with a message of its own (MSI-X): entry 0 of its table
+; gets the address and the value the base names. wf_msion = 1 if that went well; else
+; the brick finds new frames at each TICK only, as before. ebx = its slot, r12 = its
+; registers, which show BAR 0. Changes rax rcx rdx r8-r11.
+wf_msi: mov byte [wf_msion], 0
+        mov r10d, 0x11          ; the MSI-X capability
+        call wf_capn
+        test eax, eax
+        jz .r
+        mov r11d, eax
+        mov ecx, [wf_fn]
+        lea ecx, [rcx + r11 + 4]
+        call pci                ; where its table is: a BAR (the low 3 bits), an offset
+        test al, 7
+        jnz .r                  ; not in BAR 0
+        cmp eax, 0x100000
+        jae .r
+        mov r8d, eax
+        push r8
+        call msi_on
+        pop r8
+        cmp eax, -1
+        je .r
+        mov [r12 + r8], eax     ; entry 0: the address,
+        mov dword [r12 + r8 + 4], 0
+        mov [r12 + r8 + 8], edx ; the value,
+        mov dword [r12 + r8 + 12], 0    ; and not masked
+        mov ecx, [wf_fn]
+        add ecx, r11d
+        call pci
+        btr eax, 30             ; no entry masked by the card as a whole,
+        bts eax, 31             ; and MSI-X on
+        out dx, eax
+        mov byte [wf_msion], 1
+.r:     ret
+
 ; wf_cap: eax = where the card keeps its power switch (its PCI power capability), 0 for
-; none. ebx = its slot. Changes rcx rdx r8 r9.
-wf_cap: mov ecx, [wf_fn]
+; none. ebx = its slot. Changes rcx rdx r8 r9 r10. wf_capn: the same for capability r10b.
+wf_cap: mov r10d, 1
+wf_capn:
+        mov ecx, [wf_fn]
         or ecx, 4
         call pci
         bt eax, 20              ; it has a list of capabilities
@@ -483,7 +557,7 @@ wf_cap: mov ecx, [wf_fn]
         mov ecx, [wf_fn]
         or ecx, r8d
         call pci
-        cmp al, 1               ; the power capability
+        cmp al, r10b            ; the one asked for
         je .yes
         shr eax, 8
         movzx r8d, al           ; the next one
@@ -602,8 +676,12 @@ wf_hw:  call wf_ready
         mov byte [r12 + WF_IVAR + rax], 0x8F
         inc rsi
         loop .iv
-        mov dword [r12 + WF_FHM], 0x002B7FFF    ; all masked: the device sends nothing,
-        mov dword [r12 + WF_HWM], 0xFFFFFFFF    ; this brick reads the causes on each TICK
+        mov eax, 0x002B7FFF     ; all masked: the device sends nothing, this brick reads
+        cmp byte [wf_msion], 0  ; the causes on each TICK. With MSI-X on, buffers in on
+        je .mk                  ; ring 0 interrupt as well, so a frame need not wait
+        dec eax                 ; for the TICK
+.mk:    mov [r12 + WF_FHM], eax
+        mov dword [r12 + WF_HWM], 0xFFFFFFFF
         or dword [r12 + WF_GP], 1 << 26 ; the radio switch may wake it from L1
         clc
 .r:     ret
@@ -938,9 +1016,8 @@ wf_prphw:
 ; wf_rx: read each buffer the card filled, in order, say what it holds, and give it back.
 wf_rx:  push rbx
         mov dword [r12 + WF_FHC], 1     ; ring 0's cause
-        mov dword [wf_lent], 0
-.next:  cmp dword [wf_lent], WF_LOOK    ; the linux brick reads the lent frames after this
-        jae .r                          ; look: lend no more than wf_eth keeps apart, or a
+.next:  cmp dword [wf_lent], WF_LOOK    ; frames lent and not yet read (wf_read counts them
+        jae .r                          ; down): lend no more than wf_eth keeps apart, or a
         movzx eax, word [wf_stts]       ; late frame overwrites one not yet read
         and eax, WF_RBN - 1
         mov ecx, [wf_rxr]
@@ -959,7 +1036,10 @@ wf_rx:  push rbx
         call wf_buffer
         call wf_give
         jmp .next
-.r:     pop rbx
+.r:     cmp byte [wf_msion], 0
+        je .q
+        mov dword [r12 + WF_AUTO], 1    ; vector 0 may interrupt again
+.q:     pop rbx
         ret
 
 ; wf_buffer: a buffer the card filled, at rsi. In a burst the card puts several packets
@@ -3227,6 +3307,7 @@ wf_rfkill:      db "wifi: the card starts its firmware; the radio switch is off"
 wf_alive:       db "wifi: the firmware is alive, version ", 0
 wf_kinds:       db ", kind ", 0
 wf_set:         db "wifi: the firmware is set up; the card's address is ", 0
+wf_wakes: db "wifi: the card wakes this brick when frames come in", 0
 wf_sleeps:      db "wifi: the card sleeps until this brick can use it", 0
 wf_quiet:       db "wifi: no word from the firmware; int ", 0
 wf_error:       db "wifi: the card stopped with an error; int ", 0
@@ -3319,7 +3400,7 @@ wf_bac:         resb 16                 ; the command that starts a session of b
 wf_bat:         resb 4                  ; the network's ask: its talk's number, and its time
 wf_bap:         resw 1                  ; and what it asked for
 wf_ethw:        resd 1                  ; the next place in wf_eth
-wf_lent:        resd 1                  ; frames lent in this look
+wf_lent:        resd 1                  ; frames lent and not yet read
 wf_isup:        resb 1                  ; 1: this brick told linux it has a card
 wf_seq:         resd 1                  ; the next frame's sequence number, times 16
 wf_aid:         resd 1                  ; the station number the network gave
@@ -3361,6 +3442,7 @@ wf_again:       resd 1          ; TICKs until the next try, 0 for none
 wf_beat:        resb 1          ; counts the quiet TICKs between looks at the card's registers
 wf_hot:         resd 1          ; TICKs left of looking every 10 ms after a frame came or went
 wf_have:        resb 1          ; 1: there is a card
+wf_msion:       resb 1          ; 1: the card interrupts when buffers come in (MSI-X), 2: one came
 wf_redo:        resb 1          ; 1: a new /etc/wifi came while busy: stop, then start with it
 wf_ftry:        resb 1          ; 1: the join under way asked for the fast modes
 wf_rxb:         resq 1                  ; the buffer wf_buffer reads

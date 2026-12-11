@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.189 (2026-12-11)
+
+- The wifi card wakes SlopOS when frames come in, where SlopOS looked at the card at
+  each tick of 10 ms. The base has one interrupt vector for a card's own message
+  (MSI-X), and a brick asks for it with `msi_on`. The tick still looks too.
+- The wifi brick counts the frames the linux brick has not read yet, so two looks
+  close together cannot overwrite a frame.
+- A download of 100 MB takes 3.58 s (Linux 3.1 s); a ping takes 20 ms, as on Linux.
+
 ## 0.0.188 (2026-12-11)
 
 - A download of 100 MB over wifi takes 3.65 s, where it took about 5 s. Linux takes

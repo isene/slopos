@@ -770,6 +770,35 @@ irq_on: mov eax, [current]
         out dx, al
         ret
 
+; msi_on: a card may interrupt with a message of its own (MSI or MSI-X), if its brick's
+; manifest names line 16. eax = the address the card must write to, edx = the value; the
+; brick puts both in the card. The interrupt then comes as IRQ with n = 16. eax = -1 if
+; refused, or if this CPU has no APIC to take it. Changes rcx.
+msi_on: mov eax, [current]
+        test eax, eax
+        js .on
+        shl eax, 4
+        mov eax, [manifests + rax + 8]
+        bt eax, 16
+        jc .on
+        mov edi, 16
+        jmp irq_on.no
+.on:    cmp qword [apic_at], 0
+        je .none
+        mov ecx, 0x20
+        call apic_rd            ; this CPU's number: the card names it in the address
+        cmp qword [apic_at], 1
+        je .x2
+        shr eax, 24
+.x2:    cmp eax, 255
+        jae .none
+        shl eax, 12
+        or eax, 0xFEE00000
+        mov edx, 48             ; vector 48, sent to this one CPU
+        ret
+.none:  or eax, -1
+        ret
+
 ; refuse: the brick running asked for what its manifest does not name: a message of
 ; type edi (al = 0) or interrupt line edi (al = 1). The bus loop says so once the brick
 ; returns. eax = -1.
@@ -1108,7 +1137,8 @@ acpi_s5:
 
 ; ---- Interrupts ----
 
-; One 16-byte entry point per vector: 0-31 are CPU faults, 32-47 hardware lines.
+; One 16-byte entry point per vector: 0-31 are CPU faults, 32-47 hardware lines, 48 a
+; card's own message (MSI), which comes as line 16.
 %macro STUB 1
 %%s:
   %if !(%1 = 8 || (%1 >= 10 && %1 <= 14) || %1 = 17 || %1 = 21 || %1 = 29 || %1 = 30)
@@ -1124,7 +1154,7 @@ acpi_s5:
 %endmacro
 stubs:
 %assign v 0
-%rep 48
+%rep 49
         STUB v
   %assign v v + 1
 %endrep
@@ -1145,7 +1175,7 @@ idt_setup:
         add rdi, 16
         add rsi, 16
         inc ecx
-        cmp ecx, 48
+        cmp ecx, 49
         jb .e
         lidt [idtr]
         ret
@@ -1333,9 +1363,15 @@ irq:    push rax
         call post
         test esi, esi
         jz .tm
+        cmp esi, 16
+        je .msi
         mov eax, 10             ; a device spoke: the bricks get their next tick soon
         call tick_want
         jmp .pic
+.msi:   mov ecx, 0xB0           ; a card's own message came through the APIC, not the
+        xor eax, eax            ; 8259: tell the APIC we heard it. Its brick asks for a
+        call apic_wr            ; tick itself if it wants one
+        jmp .t
 .tm:    mov eax, [tick_step]    ; the timer: this many ms have passed
         add [tick_due], eax
         inc dword [tick_irqs]
@@ -1614,7 +1650,7 @@ gdt:    dq 0                    ; its accessed bit a split lock, which KVM traps
                                 ; writes this table, which is read-only after boot
 gdtr:   dw 55
         dq gdt
-idtr:   dw 48 * 16 - 1
+idtr:   dw 49 * 16 - 1
         dq idt
 start_msg:      times 32 db 0   ; START, as the base hands it to a brick started again
 swap_msg:       dd SWAP         ; SWAP, to a brick swapped in with its memory kept
@@ -1780,7 +1816,7 @@ pt_high:        resq 512 * IMG_MAX
 pd_low:         resq 512
 msg:            resb 32         ; the message being handed out
 queue:          resb Q_LEN * 32
-idt:            resb 48 * 16
+idt:            resb 49 * 16
 mm_buf:         resb MM_MAX
 irq_stack:      resb 16384
 irq_stack_top:

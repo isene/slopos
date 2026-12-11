@@ -1,4 +1,4 @@
-%define VERSION "0.0.188"      ; SlopOS's version: the shell says it, and uname -v
+%define VERSION "0.0.189"      ; SlopOS's version: the shell says it, and uname -v
 
 ; The message types. Each brick hears the types its manifest names (at the end of this file).
 ; A message is 32 bytes: dd type, dd n, then three data words a, b, c.
@@ -6,7 +6,8 @@ START   equ 0   ; sent at boot, and to a brick alone when it is started again
 KEY     equ 1   ; n = a typed character
 TEXT    equ 2   ; n = how many bytes (1 to 24); the bytes fill a, b, c
 CLEAR   equ 3   ; wipe the screen
-IRQ     equ 4   ; n = the hardware interrupt line (0 to 15) that fired
+IRQ     equ 4   ; n = the hardware interrupt line (0 to 15) that fired, or 16: a card's own
+                ; message (MSI), which a brick switches on with msi_on
 FAULT   equ 5   ; a brick broke and was unplugged: n = CPU fault (256: it hung), a = brick, b = address,
                 ; c = 1 if the base started it again
 RESUME  equ 6   ; the linux brick runs its program a bit further (it sends this to itself)
