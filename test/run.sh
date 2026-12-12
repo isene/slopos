@@ -797,9 +797,10 @@ has "timer: the PIT stands still, so the HPET ticks" \
     || bad "with no PIT the HPET ticks, at the right speed ($r: SlopOS's seconds, then this machine's)"
 n=$(lines | grep -c "slop@")
 type_line "echo kept > /kept.txt && reboot"     # at once: no time for the save each second
-count "slop@" $((n + 1)) && type_line "dash -c 'echo K2 \$(cat /kept.txt)'" && has "K2 kept" \
-    && ok "reboot saves the files that changed, then starts the machine again" \
-    || bad "reboot saves the files that changed, then starts the machine again"
+count "slop@" $((n + 1)) && has "reboot: saving the files" && has "reboot: files saved, starting again" \
+    && type_line "dash -c 'echo K2 \$(cat /kept.txt)'" && has "K2 kept" \
+    && ok "reboot says each step, saves the files that changed, then starts the machine again" \
+    || bad "reboot says each step, saves the files that changed, then starts the machine again"
 printf '\034' >&3            # the test image's disk brick breaks on Ctrl-\; Ctrl-U
 seen_re "brick disk broke: CPU fault 6 at 0xffffffff8[0-9a-f]+, started again" && printf '\025' >&3 \
     && seen "linux: the disk is back, so every file is saved to it again" \

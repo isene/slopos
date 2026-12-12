@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.191 (2026-12-12)
+
+- `shutdown`, `poweroff` and `reboot` say each step: "saving the files", then "files
+  saved, switching off". A machine that stays on shows which step it waits at.
+
 ## 0.0.190 (2026-12-11)
 
 - With the timer's long period on (`/dev/tick`), wifi is as fast as with the short
