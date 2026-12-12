@@ -11,6 +11,38 @@
 ; On one laptop, whose firmware it checks byte for byte, it then cuts the power of the
 ; NVIDIA card under root port 00:01.0, with the steps of the firmware's own PXP._OFF.
 QT_MAX  equ 32                  ; the cards it keeps track of
+; qt_demand: from Meteor Lake on the screen tells the chip's power unit what it needs
+; (PM demand: two words, bit 31 of the second sends them). The firmware asks for all the
+; memory bandwidth there is (0xFFFF), so memory never runs at its slow, frugal speed. Ask
+; for what i915 asks with one screen on (0x0200). On the Dell the battery gave 5.3 W
+; where it gave 5.9 W. A chip without the register reads something else there and is
+; left alone. rsi = the registers; keeps rsi and r8.
+qt_demand:
+        mov eax, [rsi + QT_PMD]
+        cmp eax, -1
+        je .r                   ; no such register
+        mov edx, eax
+        shr edx, 16
+        cmp edx, 0xFFFF
+        jne .r
+        mov edx, [rsi + QT_PMD + 4]
+        test edx, edx
+        js .r                   ; a demand is on its way
+        and eax, 0xFFFF
+        or eax, 0x0200 << 16
+        mov [rsi + QT_PMD], eax
+        or edx, 1 << 31
+        mov [rsi + QT_PMD + 4], edx
+        push rsi
+        push r8
+        lea rsi, [qt_pmdm]
+        mov edx, qt_pmdm_n
+        call print
+        pop r8
+        pop rsi
+.r:     ret
+
+QT_PMD  equ 0x45230             ; what the screen needs from the power unit, two dwords
 QT_FW   equ 0xA188              ; Intel GT: forcewake, written with its mask bit (16)
 QT_FWACK equ 0xDFC              ; its answer in bit 0 (Meteor Lake and later)
 QT_RCCTL equ 0xA090             ; RC6 control
@@ -225,6 +257,7 @@ qt_rc6: cmp r8w, 0x8086
         add rsi, rax
         mov [qt_mmio], rsi
         call qt_wm
+        call qt_demand
         mov eax, [rsi + QT_RC6CNT]
         mov [qt_rc6a], eax
         call .gt                ; the main GT
@@ -1163,6 +1196,8 @@ qt_hwpm:        db "quiet: the CPU picks its own speed, saving power", 10
 qt_hwpm_n       equ $ - qt_hwpm
 qt_wmm:         db "quiet: the screen can wait while memory sleeps (watermarks)", 10
 qt_wmm_n        equ $ - qt_wmm
+qt_pmdm:        db "quiet: the screen asks for the memory speed it needs, where it asked for the fastest", 10
+qt_pmdm_n       equ $ - qt_pmdm
 qt_apt:         db " other cores put to sleep", 10, 0
 qt_cut:         db " power cut (D3cold)", 0
 qt_uncut:       db " kept its power: the pad did not change", 0

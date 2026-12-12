@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.192 (2026-12-12)
+
+- On Meteor Lake the battery lasts longer: the Dell idles at 5.3 W, where it idled
+  at 5.9 W. The firmware told the chip's power unit that the screen needs all the
+  memory bandwidth there is, so memory never ran at its slow speed. The quiet brick
+  now asks for what Linux asks with one screen on.
+
 ## 0.0.191 (2026-12-12)
 
 - `shutdown`, `poweroff` and `reboot` say each step: "saving the files", then "files
