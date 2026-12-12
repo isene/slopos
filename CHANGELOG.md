@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.193 (2026-12-12)
+
+- A program that reads 8 bytes of a chip's register through `/dev/mem` gets both
+  halves. It got the low half twice on the Dell, since many registers are 4 bytes
+  wide. The read and the write now go as two of 4 bytes.
+
 ## 0.0.192 (2026-12-12)
 
 - On Meteor Lake the battery lasts longer: the Dell idles at 5.3 W, where it idled

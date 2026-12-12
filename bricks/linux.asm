@@ -8112,8 +8112,10 @@ lx_hwio:
         je .b2
         cmp edx, 4
         je .b4
-        mov rax, [rsi]
-        mov [rdi], rax
+        mov eax, [rsi]          ; 8 bytes go as two of 4: many chips' registers are 4
+        mov [rdi], eax          ; wide, and one 8-byte read of them gave the low half
+        mov eax, [rsi + 4]      ; twice on the Dell
+        mov [rdi + 4], eax
         jmp .did
 .b4:    mov eax, [rsi]
         mov [rdi], eax

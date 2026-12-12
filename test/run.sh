@@ -321,6 +321,9 @@ type_line "dash -c 'echo PCI\$(dd if=/dev/pci bs=4 count=1 status=none | od -An 
 has "PCI 12378086" && has "TSC " && ! lines | grep -qF "TSC 0000000000000000" && has "MSR 1" \
     && ok "/dev/pci and /dev/msr read hardware settings; a register the CPU lacks is an error, not a crash" \
     || bad "/dev/pci and /dev/msr read hardware settings; a register the CPU lacks is an error, not a crash"
+type_line "dash -c 'a=\$(dd if=/dev/mem bs=8 skip=536870910 count=1 status=none | od -An -tx4); b=\$(dd if=/dev/mem bs=4 skip=1073741820 count=2 status=none | od -An -tx4); echo M8 \${#a} \$([ \"\$a\" = \"\$b\" ] && echo same)'"
+has "M8 18 same" && ok "8 bytes read from /dev/mem are the same as two reads of 4" \
+    || bad "8 bytes read from /dev/mem are the same as two reads of 4"
 type_line "dash -c 'echo abcdefgh > /tmp/sb; echo SB \$(dd if=/tmp/sb bs=4 iflag=skip_bytes skip=3 count=1 status=none)'"
 has "SB defg" && ok "dd iflag=skip_bytes skips bytes, not blocks" \
     || bad "dd iflag=skip_bytes skips bytes, not blocks"
