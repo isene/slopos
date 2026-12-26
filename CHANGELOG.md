@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.368
+
+- frame 0.1.75: wide rows go to the screen buffer with streaming stores, so the buffer's
+  lines are no longer read into the cache before they are written. The Brix OS session
+  wrote the patch on the Dell: its copy test went from 1.1 ms to 0.8 ms a picture.
+- `borrow` is off again: it tore the page in gaze on the Dell. The cause is not found.
+
 ## 0.0.367
 
 - frame 0.1.74 with `borrow = 1`: a GL window is shown from the program's own buffer, so

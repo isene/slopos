@@ -15,7 +15,8 @@ sensitivity = 130
 refresh = 120
 # GTK programs (gaze too) are told when each picture reached the screen, so they draw at that rate
 frame_sync = 1
-# a GL window (gaze's page) is shown from the program's own buffer: one copy less per picture.
+# borrow = 1 would show a GL window (gaze's page) from the program's own buffer, one copy less
+# per picture. It tore the page on the Dell (0.0.367), so it is off until the cause is found.
 # It needs direct_scanout off, which cannot work here: this panel has no spare layer to give
 direct_scanout = 0
-borrow = 1
+borrow = 0
