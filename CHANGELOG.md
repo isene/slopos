@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.367
+
+- frame 0.1.74 with `borrow = 1`: a GL window is shown from the program's own buffer, so
+  one of the two copies of each picture is gone. A third of frame's own time went to that
+  copy while a page scrolled in gaze.
+- Graphics chip: the gpu brick looks 300 times for a batch's end right after its start.
+  On the Dell every batch ended in those looks: 104 pictures a second where 98 were.
+
 ## 0.0.366
 
 - Graphics chip: after each batch the gpu brick waited 0.2 ms, holding the only core, for

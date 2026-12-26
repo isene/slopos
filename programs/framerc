@@ -15,3 +15,7 @@ sensitivity = 130
 refresh = 120
 # GTK programs (gaze too) are told when each picture reached the screen, so they draw at that rate
 frame_sync = 1
+# a GL window (gaze's page) is shown from the program's own buffer: one copy less per picture.
+# It needs direct_scanout off, which cannot work here: this panel has no spare layer to give
+direct_scanout = 0
+borrow = 1
