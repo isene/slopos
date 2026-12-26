@@ -17511,7 +17511,6 @@ lx_flush:
         je linux.ret
 %endif
         mov byte [lx_fbusy], 1
-        call lx_dchk
         mov qword [lx_fbown], 0 ; the timed save: no program's disk call holds it
         mov dword [lx_fp], 0
         mov eax, 0x40           ; the pieces to write: those that changed and, with two
@@ -17524,7 +17523,9 @@ lx_flush:
         js .m
         test byte [lx_rampd + rcx * 8], al
         jz .c
-.all:   cmp byte [lx_dpp], 0
+.all:   call lx_dchk            ; only now, with something to save: at rest this walk
+        mov eax, 0x40           ; of every file's header ran once a second
+        cmp byte [lx_dpp], 0
         je .m
         mov eax, 0x240
 .m:     mov [lx_dnow], eax
@@ -17812,7 +17813,7 @@ lx_dwhat:
 lx_dchk:
         cmp dword [lx_dsec + 296], 0
         jne .q
-        push rsi                ; lx_flush changed only rax and rcx before this: its
+        push rsi                ; lx_flush changes only rax and rcx around this: its
         push rdi                ; callers go on with the rest
         push rdx
         push r8

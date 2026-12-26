@@ -1470,23 +1470,44 @@ tp_lodo:
         ret
 
 ; net_sum: add ecx bytes at rsi to the sum in eax, as the Internet checksum adds.
-; eax = the sum, in 16 bits. Changes rcx, rdx, rsi.
+; eax = the sum, in 16 bits. Changes rcx, rdx, rsi. It adds 8 bytes at a time: the sum
+; is the same whatever the size of the pieces, when each carry is added back in.
 net_sum:
-        sub ecx, 2
-        jb .odd
-        movzx edx, word [rsi]
-        add eax, edx
+        mov eax, eax
+        mov edx, ecx
+        shr ecx, 3
+        jz .tail
+.q:     add rax, [rsi]
+        adc rax, 0
+        add rsi, 8
+        dec ecx
+        jnz .q
+.tail:  test dl, 4
+        jz .t2
+        mov ecx, [rsi]
+        add rax, rcx
+        adc rax, 0
+        add rsi, 4
+.t2:    test dl, 2
+        jz .t1
+        movzx ecx, word [rsi]
+        add rax, rcx
+        adc rax, 0
         add rsi, 2
-        jmp net_sum
-.odd:   cmp ecx, -1
-        jne .fold
-        movzx edx, byte [rsi]
-        add eax, edx
-.fold:  mov edx, eax
-        shr edx, 16
+.t1:    test dl, 1
+        jz .f32
+        movzx ecx, byte [rsi]
+        add rax, rcx
+        adc rax, 0
+.f32:   mov rdx, rax
+        shr rdx, 32
+        mov eax, eax
+        add rax, rdx
+.fold:  mov rdx, rax
+        shr rdx, 16
         movzx eax, ax
-        add eax, edx
-        cmp eax, 0xFFFF
+        add rax, rdx
+        cmp rax, 0xFFFF
         ja .fold
         ret
 

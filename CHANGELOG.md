@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.365
+
+- Saved files: the check of the file list in memory runs only when a save has something
+  to write. Since 0.0.361 it read every file's header once a second, also at rest.
+- Network: the checksum adds 8 bytes a round, where it added 2, for every byte sent
+  or received.
+
 ## 0.0.364
 
 - Short sleeps end on time also while another program runs. Before, the timer woke
