@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.366
+
+- Graphics chip: after each batch the gpu brick waited 0.2 ms, holding the only core, for
+  the chip to save its state. That wait now counts from the batch's end and is taken
+  before the next batch starts, when most of it has passed already. While a page
+  scrolled, the brick used a third of the core this way.
+
 ## 0.0.365
 
 - Saved files: the check of the file list in memory runs only when a save has something

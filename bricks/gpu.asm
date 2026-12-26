@@ -75,6 +75,19 @@ gp_start:
         mov byte [gp_found], 1
         mov dword [gp_fask], GP_SPEED
         mov dword [gp_spin], GP_SPIN
+        rdtsc                   ; how long GP_SETTLE reads of port 0x80 take, in the CPU's
+        shl rdx, 32             ; own count of time
+        or rax, rdx
+        mov rbx, rax
+        mov ecx, GP_SETTLE
+.cal:   in al, 0x80
+        dec ecx
+        jnz .cal
+        rdtsc
+        shl rdx, 32
+        or rax, rdx
+        sub rax, rbx
+        mov [gp_stsc], rax
 .out:   pop rbx
         ret
 
@@ -477,6 +490,19 @@ gp_say: mov edi, GPUDONE
 gp_submit:
         push rbx
         push r12
+        ; The last batch's engine gets GP_SETTLE to save the rest of its context before
+        ; this one may change those pages. The wait counts from that batch's end, so it
+        ; has mostly passed by now: the brick held the only core for it after every
+        ; batch before (a third of that core while a page scrolled).
+.st:    rdtsc
+        shl rdx, 32
+        or rax, rdx
+        sub rax, [gp_etsc]
+        cmp rax, [gp_stsc]
+        jae .sd
+        in al, 0x80
+        jmp .st
+.sd:
         cmp qword [gp_regs], 0
         jne .have
         call gp_map
@@ -641,11 +667,8 @@ gp_submit:
         pop rbx
         ret
 .fast:  inc dword [gp_nfast]
-        mov ebx, GP_SETTLE      ; the head is saved early: give the engine the time to
-.set:   in al, 0x80             ; save the rest of the context before the next batch
-        dec ebx                 ; may change those pages
-        jnz .set
-        pop r12
+        call gp_mark            ; the head is saved early: gp_submit gives the engine the
+        pop r12                 ; time to save the rest before the next batch
         pop rbx
         jmp gp_ok
 
@@ -678,11 +701,16 @@ gp_soon:
         mov eax, GP_SOON
         jmp tick_want
 .ended: inc dword [gp_nsoon]
-        mov ecx, GP_SETTLE
-.set:   in al, 0x80
-        dec ecx
-        jnz .set
+        call gp_mark
         jmp gp_ok
+
+; gp_mark: a batch ended now: keep the time, for gp_submit's wait. Changes rax, rdx.
+gp_mark:
+        rdtsc
+        shl rdx, 32
+        or rax, rdx
+        mov [gp_etsc], rax
+        ret
 
 ; gp_xtick: a program's batch runs: has its number landed? The TICK after that the
 ; engine has put the context away, and the next batch may start. After GP_TRIES looks
@@ -1008,6 +1036,8 @@ gp_lostf:  resb 1               ; and 1 while it waits to be said again
            alignb 4
 gp_nsoon:  resd 1               ; within ms after that (SOON)
 gp_ntick:  resd 1               ; and at a TICK
+gp_etsc:   resq 1               ; when the last batch ended (the CPU's count of time),
+gp_stsc:   resq 1               ; and how much of that count GP_SETTLE is
 gp_eoff:   resd 1               ; how far the last engine's registers are from the render engine's
 gp_q:      resq 3 * GP_QN
            alignb 4096
